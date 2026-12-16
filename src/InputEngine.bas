@@ -10,6 +10,7 @@ Private downPending As Object     ' action -> True until the end of the next ste
 Private injected As Object        ' action -> True while a test holds it
 Private downCounts As Object      ' action -> times ActionDown fired this run
 Private suppressed As Collection  ' OnKey codes this workbook switched off
+Private droppedCount As Long
 
 ' Called by BeginRun. Injected actions survive Retry and Stop; tests clear them.
 Public Sub PrepareInput(ByVal sceneID As String)
@@ -120,6 +121,26 @@ Private Function WithModifiers(ByVal code As String) As Variant
 End Function
 
 ' --- Keeping keys away from the sheet --------------------------------------------------------
+' OnKey does not stop a letter typed while the frame loop runs: DoEvents passes its
+' keystroke on and the cell starts editing, which halts the loop. So before every DoEvents
+' the loop drops the keystrokes waiting in Excel's queue (key down, key up, characters).
+' The game reads keys with GetAsyncKeyState and never needs them. Alt combinations
+' (system keys) pass, so Alt+Tab and the ribbon still work.
+Public Sub DropKeystrokes()
+    Dim msg As WinMessage
+    Const WM_KEYDOWN As Long = &H100
+    Const WM_DEADCHAR As Long = &H103
+    Const PM_REMOVE As Long = 1
+    Do While PeekMessage(msg, 0, WM_KEYDOWN, WM_DEADCHAR, PM_REMOVE) <> 0
+        droppedCount = droppedCount + 1
+    Loop
+End Sub
+
+' For tests: keystrokes dropped since the workbook opened.
+Public Function DroppedKeystrokes() As Long
+    DroppedKeystrokes = droppedCount
+End Function
+
 ' Letters and Space would open cell editing and arrows would move the selection, so the
 ' scene's keys are switched off while its Realtime run has the Game sheet in front.
 Public Sub UpdateKeySuppression()

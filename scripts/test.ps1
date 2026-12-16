@@ -52,7 +52,8 @@ function Get-Launchers {
     $found = @()
     for ($i = 1; $i -le $homeTab.Shapes.Count; $i++) {
         $shape = $homeTab.Shapes.Item($i)
-        if ($shape.Name -like 'Launch_*') { $found += "$($shape.Name)=$($shape.TextFrame2.TextRange.Text)" }
+        # The caption is a play mark and the title, then the SceneID on its own line.
+        if ($shape.Name -like 'Launch_*') { $found += "$($shape.Name)=$($shape.TextFrame2.TextRange.Text -replace '\r|\n|\v', '/')" }
     }
     $found -join ','
 }
@@ -77,7 +78,7 @@ function Assert-Rejected($sheet,$address,$case) {
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'opens on Home'
 $names = @(); foreach ($sheet in $wb.Worksheets) { $names += $sheet.Name }
 Assert-Equal ($names -join ',') 'Home,Scene,Game,Hierarchy,Inspector,Components,Prefabs,Assets,Animation,UI,Scripts,Variables,Functions,Input,Settings,Debug,Profiler,CopilotGuide' 'tabs'
-Assert-Equal (Get-Launchers) 'Launch_Main=新しいシーン' 'one launcher for the empty scene'
+Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main' 'one launcher for the empty scene'
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'empty project validates'
 Assert-Equal $homeTab.Range('D4').Text $debug.Range('B4').Text 'home status'
 
@@ -176,7 +177,7 @@ Assert-Equal $log.ListRows.Count 6 'tab switch row'
 $sceneTable = $wb.Sheets.Item('Settings').ListObjects.Item('SceneSettings')
 $turn = $sceneTable.ListRows.Add()
 $turn.Range.Value2 = @('Maze','Turn',16,16,16,16,'Fixed','',0,20,5,7,'',$false,0,0,0)
-Assert-Equal (Get-Launchers) 'Launch_Main=新しいシーン,Launch_Maze=Maze' 'new scene gets a launcher'
+Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main,Launch_Maze=▶ Maze/Maze' 'new scene gets a launcher'
 Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 0' 'two scenes'
 $homeTab.Activate()
 $null = Invoke-With PlayScene 'Maze'
@@ -187,7 +188,7 @@ Assert-Equal (Invoke-Macro CurrentSteps) 0 'turn scene does not tick'
 Assert-Equal (Invoke-Macro ClockActive) 'False' 'turn scene has no clock'
 $null = Invoke-Macro StopGame
 $turn.Delete()
-Assert-Equal (Get-Launchers) 'Launch_Main=新しいシーン' 'launcher removed with its row'
+Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main' 'launcher removed with its row'
 
 # --- Validation points at the offending cell ------------------------------------------------
 $settings = $wb.Sheets.Item('Settings')
@@ -516,6 +517,37 @@ $null = Invoke-With PlayScene 'Main'
 $null = Invoke-With StepScene 0
 Assert-Equal (Invoke-Macro SuppressedKeys) '' 'keys back after an error'
 Assert-Equal (Get-LastLog) 'Main|Error' 'error logged'
+
+# A letter typed while the frame loop runs never reaches the sheet: key down, character and
+# key up are posted to the grid window as a keyboard would, and the loop drops all three.
+# Had the cell started editing, the macro calls below would be rejected.
+Add-Type -Namespace EngineTest -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l);
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr p);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(System.IntPtr parent, EnumProc f, System.IntPtr p);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+public static System.IntPtr Find(System.IntPtr top, string cls) {
+    System.IntPtr found = System.IntPtr.Zero;
+    EnumChildWindows(top, (h, p) => { var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64); if (sb.ToString() == cls) { found = h; return false; } return true; }, System.IntPtr.Zero);
+    return found;
+}
+'@
+$grid = [EngineTest.Win]::Find([IntPtr]$excel.ActiveWindow.Hwnd, 'EXCEL7')
+if ($grid -eq [IntPtr]::Zero) { throw 'grid window not found' }
+$null = Invoke-With SetManualClock $false
+$droppedBefore = [int](Invoke-Macro DroppedKeystrokes)
+Start-Budget 2500
+$null = Invoke-With PlayScene 'Main'
+# OnTime starts the loop up to a second late; post well inside its 2.5 s.
+Start-Sleep -Milliseconds 1500
+$null = [EngineTest.Win]::PostMessage($grid, 0x100, [IntPtr]0x41, [IntPtr]0x001E0001)
+$null = [EngineTest.Win]::PostMessage($grid, 0x102, [IntPtr]0x61, [IntPtr]0x001E0001)
+$null = [EngineTest.Win]::PostMessage($grid, 0x101, [IntPtr]0x41, [IntPtr]([long]3223191553))
+Start-Sleep -Milliseconds 4000
+Assert-Equal ([int](Invoke-Macro DroppedKeystrokes) - $droppedBefore) 3 'keystrokes dropped while the loop runs'
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'no cell editing started'
+$null = Invoke-Macro StopGame
+$null = Invoke-With SetManualClock $true
 
 # A Controller needs a moving body; Platformer needs Dynamic; Chase needs a target.
 foreach ($case in @(

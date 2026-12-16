@@ -87,10 +87,16 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
     Dim r As Long, area As Range, shp As Shape
     r = firstLauncherRow + (slot \ 3) * 3
     Set area = home.Range(Choose(slot Mod 3 + 1, "B", "D", "F") & r & ":" & Choose(slot Mod 3 + 1, "C", "E", "H") & r + 1)
-    Set shp = AddButton(home, area, entry(1), "LaunchFromHome", ColorGo)
+    ' A play mark and the SceneID under the title, so a title such as 新しいシーン does not
+    ' read as a command that makes a scene.
+    Set shp = AddButton(home, area, ChrW(&H25B6) & " " & entry(1) & vbLf & entry(0), "LaunchFromHome", ColorGo)
     shp.Name = "Launch_" & entry(0)
     shp.AlternativeText = entry(0)
-    shp.TextFrame2.TextRange.Font.Size = 11
+    ' vbLf is a line break, not a paragraph: size the ID line by its characters.
+    With shp.TextFrame2.TextRange
+        .Font.Size = 11
+        .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 8
+    End With
 End Sub
 
 Public Sub LaunchFromHome()

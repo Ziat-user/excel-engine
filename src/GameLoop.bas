@@ -99,7 +99,10 @@ Public Sub PumpFrame()
         Loop
         If clockOn And playing Then DrawFrame
         If stopAt > 0 And t >= stopAt Then clockOn = False
-        If clockOn And playing Then DoEvents
+        If clockOn And playing Then
+            DropKeystrokes
+            DoEvents
+        End If
     Loop
     inFrame = False
     Application.EnableCancelKey = 1
@@ -199,6 +202,7 @@ Public Function MeasureFrames(ByVal n As Long) As Variant
         PollInput
         StepWorld
         DrawFrame
+        DropKeystrokes
         DoEvents
     Next
     inFrame = False

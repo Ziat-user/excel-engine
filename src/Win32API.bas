@@ -8,6 +8,22 @@ Public Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef 
 Public Declare PtrSafe Function GetAsyncKeyState Lib "user32" (ByVal vKey As Long) As Integer
 Public Declare PtrSafe Function GetForegroundWindow Lib "user32" () As LongPtr
 
+' MSG with C alignment; the trailing Long pads it to the 64-bit size and is unused.
+Public Type WinPoint
+    X As Long
+    Y As Long
+End Type
+Public Type WinMessage
+    hwnd As LongPtr
+    message As Long
+    wParam As LongPtr
+    lParam As LongPtr
+    time As Long
+    pt As WinPoint
+    padding As Long
+End Type
+Public Declare PtrSafe Function PeekMessage Lib "user32" Alias "PeekMessageW" (ByRef msg As WinMessage, ByVal hwnd As LongPtr, ByVal filterMin As Long, ByVal filterMax As Long, ByVal removeFlags As Long) As Long
+
 Public Function ClockSeconds() As Double
     Static frequency As Currency
     Dim value As Currency
