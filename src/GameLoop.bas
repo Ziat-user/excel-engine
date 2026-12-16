@@ -119,6 +119,10 @@ Public Sub StepWorld()
     If Not playing Then Exit Sub
     t = ClockSeconds()
     BeginScriptStep
+    ' Time passes for clips and shakes before any event, so one started in this step shows
+    ' its first frame in full.
+    AdvanceAnimations stepSeconds
+    StepShake stepSeconds
     StepTimers stepSeconds
     FireActionDowns
     FireInputEvents
@@ -128,6 +132,7 @@ Public Sub StepWorld()
     FireContacts
     CommitChanges
     FireAfterUpdate
+    StepCamera
     EndInputStep
     physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1

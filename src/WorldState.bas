@@ -58,6 +58,10 @@ Public Type ActorState
     Prefab As String
     Pooled As Boolean       ' a Spawn slot; free while not Alive
     Spawning As Boolean     ' Spawn reserved; live from the next commit
+    ' Animation: SpriteID above is the picture shown now.
+    AnimID As String        ' the clip playing, "" for none
+    AnimFrame As Long
+    AnimMs As Double        ' time spent in the current frame
 End Type
 
 Public Actors() As ActorState
@@ -65,6 +69,14 @@ Public ActorCount As Long
 Public ActorIndex As Object        ' ID -> index into Actors
 Public WorldW As Double, WorldH As Double, Gravity As Double
 Private randomState As Double
+' Tiles of Map_<SceneID>: solid cells block bodies like Static boxes of one unit.
+Public HasTiles As Boolean, TileSolid() As Boolean
+' Camera: the world coordinates of the left and top edges of the view.
+Public CamLeft As Double, CamTop As Double
+Private follow As Boolean, camTarget As Long, viewCols As Long, viewRows As Long
+Private shakeMs As Double, shakeAmpX As Double, shakeAmpY As Double, shakeX As Double, shakeY As Double
+Private Const CameraEase As Double = 0.2
+Private Const CameraSnap As Double = 0.01
 
 Public Sub ResetWorld(ByVal sceneID As String)
     Dim s As Object, key As Variant, i As Long, k As Long, n As Long
@@ -92,6 +104,7 @@ Public Sub ResetWorld(ByVal sceneID As String)
     For i = 1 To ActorCount
         Actors(i).Alive = ChainActive(i)
     Next
+    LoadTileGrid sceneID
     ' Spawn slots: PoolSize hidden actors for every prefab this scene's rules spawn.
     If ScenePools.Exists(sceneID) Then
         For Each key In ScenePools(sceneID).Keys
@@ -167,6 +180,13 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .SW = ComponentValue(id, prefab, "Sprite.W")
             .SH = ComponentValue(id, prefab, "Sprite.H")
             .FlipX = ComponentValue(id, prefab, "Sprite.FlipX")
+            If HasComponent(id, prefab, "Animator") Then
+                .AnimID = CStr(ComponentValue(id, prefab, "Animator.AnimID"))
+                If Len(.AnimID) > 0 Then
+                    .AnimFrame = 1
+                    .SpriteID = AnimClips(.AnimID)(1)("SpriteID")
+                End If
+            End If
         End If
         .Facing = IIf(.FlipX, -1, 1)
         .HomeX = .X
@@ -226,6 +246,161 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "HP": ActorValue = Actors(i).HP
         Case "DestroyedAt": ActorValue = Actors(i).DestroyedAt
         Case "Tag": ActorValue = Actors(i).Tag
+        Case "SpriteID": ActorValue = Actors(i).SpriteID
+        Case "AnimID": ActorValue = Actors(i).AnimID
+        Case Else: Require False, field & " は読めません"
+    End Select
+End Function
+
+Private Sub LoadTileGrid(ByVal sceneID As String)
+    Dim grid As Variant, c As Long, r As Long
+    HasTiles = SceneMaps.Exists(sceneID)
+    If Not HasTiles Then Exit Sub
+    grid = SceneMaps(sceneID)
+    ReDim TileSolid(1 To WorldW, 1 To WorldH)
+    For r = 1 To WorldH
+        For c = 1 To WorldW
+            If Len(grid(r, c)) > 0 Then TileSolid(c, r) = TileKinds(grid(r, c))("Solid")
+        Next
+    Next
+End Sub
+
+' True if the cell (c, r) holds a solid tile. Outside the map there are none.
+Public Function SolidAt(ByVal c As Long, ByVal r As Long) As Boolean
+    If Not HasTiles Then Exit Function
+    If c < 1 Or r < 1 Or c > WorldW Or r > WorldH Then Exit Function
+    SolidAt = TileSolid(c, r)
+End Function
+
+' --- Animation ---------------------------------------------------------------------------------
+
+' Frames advance by the step length, so a Retry shows the same picture at the same step.
+Public Sub AdvanceAnimations(ByVal dt As Double)
+    Dim i As Long, clip As Collection
+    For i = 1 To ActorCount
+        If Actors(i).Alive And Len(Actors(i).AnimID) > 0 Then
+            Set clip = AnimClips(Actors(i).AnimID)
+            With Actors(i)
+                .AnimMs = .AnimMs + dt * 1000
+                Do While .AnimMs >= clip(.AnimFrame)("DurationMs") - 0.000001
+                    .AnimMs = .AnimMs - clip(.AnimFrame)("DurationMs")
+                    .AnimFrame = .AnimFrame Mod clip.Count + 1
+                Loop
+                .SpriteID = clip(.AnimFrame)("SpriteID")
+            End With
+        End If
+    Next
+End Sub
+
+' The same clip keeps playing; another one starts from its first frame.
+Public Sub PlayAnimation(ByVal i As Long, ByVal animID As String)
+    If Not Actors(i).HasSprite Then Exit Sub
+    If Actors(i).AnimID = animID Then Exit Sub
+    Actors(i).AnimID = animID
+    Actors(i).AnimFrame = 1
+    Actors(i).AnimMs = 0
+    Actors(i).SpriteID = AnimClips(animID)(1)("SpriteID")
+End Sub
+
+Public Sub ShowSprite(ByVal i As Long, ByVal spriteID As String)
+    If Not Actors(i).HasSprite Then Exit Sub
+    Actors(i).AnimID = ""
+    Actors(i).SpriteID = spriteID
+End Sub
+
+' --- Camera ------------------------------------------------------------------------------------
+
+' Called by BeginRun after OnStart: a Follow camera starts on its target.
+Public Sub ResetCamera(ByVal sceneID As String)
+    Dim s As Object, l As Double, t As Double
+    Set s = Scenes(sceneID)
+    viewCols = s("ViewW")
+    viewRows = s("ViewH")
+    follow = (s("CameraMode") = "Follow")
+    camTarget = 0
+    If follow Then camTarget = ActorIndex(CStr(s("CameraTarget")))
+    CamLeft = 0.5
+    CamTop = 0.5
+    If DesiredCamera(l, t) Then
+        CamLeft = l
+        CamTop = t
+    End If
+End Sub
+
+' Centered on the target, but never past the edges of the world. False without a live target.
+Private Function DesiredCamera(ByRef l As Double, ByRef t As Double) As Boolean
+    If camTarget = 0 Then Exit Function
+    If Not Actors(camTarget).Alive Then Exit Function
+    l = Within(Actors(camTarget).X - viewCols / 2, 0.5, WorldW + 0.5 - viewCols)
+    t = Within(Actors(camTarget).Y - viewRows / 2, 0.5, WorldH + 0.5 - viewRows)
+    DesiredCamera = True
+End Function
+
+Private Function Within(ByVal v As Double, ByVal low As Double, ByVal high As Double) As Double
+    Within = v
+    If Within > high Then Within = high
+    If Within < low Then Within = low
+End Function
+
+' Each step the camera covers a fifth of the way to its goal and snaps on when close.
+Public Sub StepCamera()
+    Dim l As Double, t As Double
+    If Not DesiredCamera(l, t) Then Exit Sub
+    CamLeft = Approach(CamLeft, l)
+    CamTop = Approach(CamTop, t)
+End Sub
+
+Private Function Approach(ByVal current As Double, ByVal goal As Double) As Double
+    If Abs(goal - current) < CameraSnap Then Approach = goal Else Approach = current + (goal - current) * CameraEase
+End Function
+
+' Before OnStart, so a shake started there is kept.
+Public Sub ResetShake()
+    shakeMs = 0
+    shakeX = 0
+    shakeY = 0
+End Sub
+
+Public Sub StartShake(ByVal ms As Double, ByVal ampX As Double, ByVal ampY As Double)
+    shakeMs = ms
+    shakeAmpX = ampX
+    shakeAmpY = ampY
+End Sub
+
+' A fresh random offset every step while shaking, drawn from the scene's seeded sequence.
+' It runs at the start of a step, so a shake of 200 ms started in any event of step k is
+' drawn in steps k+1 to k+10.
+Public Sub StepShake(ByVal dt As Double)
+    If shakeMs <= 0.000001 Then
+        shakeMs = 0
+        shakeX = 0
+        shakeY = 0
+        Exit Sub
+    End If
+    shakeX = (NextRandom() * 2 - 1) * shakeAmpX
+    shakeY = (NextRandom() * 2 - 1) * shakeAmpY
+    shakeMs = shakeMs - dt * 1000
+End Sub
+
+' Where the view is drawn from. Tiles move in whole cells, so with tiles the edge is rounded
+' to a cell boundary and actors are drawn against the same edge.
+Public Function DrawLeft() As Double
+    DrawLeft = CamLeft + shakeX
+    If HasTiles Then DrawLeft = 0.5 + Int(DrawLeft)
+End Function
+
+Public Function DrawTop() As Double
+    DrawTop = CamTop + shakeY
+    If HasTiles Then DrawTop = 0.5 + Int(DrawTop)
+End Function
+
+' For tests.
+Public Function CameraValue(ByVal field As String) As Double
+    Select Case field
+        Case "Left": CameraValue = CamLeft
+        Case "Top": CameraValue = CamTop
+        Case "DrawLeft": CameraValue = DrawLeft()
+        Case "DrawTop": CameraValue = DrawTop()
         Case Else: Require False, field & " は読めません"
     End Select
 End Function

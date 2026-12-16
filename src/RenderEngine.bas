@@ -10,6 +10,11 @@ Private panelColumn As Long, viewW As Long, viewH As Long
 ' The drawn* arrays remember what the shape shows, so a frame only writes what changed.
 Private actorShapes() As Shape
 Private drawnLeft() As Double, drawnTop() As Double, drawnVisible() As Boolean, drawnFlip() As Boolean
+Private drawnSprite() As String
+Private masters As Object          ' SpriteID -> its master shape on the Game sheet
+Private imageMasters As Object     ' SpriteID -> True when its master is a picture
+' The view edges the tiles were last written for.
+Private tilesLeft As Double, tilesTop As Double
 ' Excel rounds row heights and column widths, so the drawing scale is measured from the
 ' viewport cells rather than taken from CellPoints.
 Private originX As Double, originY As Double, unitX As Double, unitY As Double
@@ -33,8 +38,9 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     End If
     On Error GoTo problem
     Application.ScreenUpdating = False
+    ' Every shape but the masters, which keep their pictures across runs.
     For i = sh.Shapes.Count To 1 Step -1
-        sh.Shapes(i).Delete
+        If Left$(sh.Shapes(i).Name, 7) <> "Master_" Then sh.Shapes(i).Delete
     Next
     sh.Cells.UnMerge
     sh.Cells.Clear
@@ -86,6 +92,8 @@ Public Sub PrepareScreen(ByVal sceneID As String)
         .VerticalAlignment = -4160
     End With
     PrepareHud sh, sceneID
+    PrepareTiles sh, sceneID
+    PrepareMasters sh
     Application.ScreenUpdating = True
     Exit Sub
 problem:
@@ -104,6 +112,7 @@ Public Sub CreateActorShapes()
     ReDim drawnTop(1 To slots)
     ReDim drawnVisible(1 To slots)
     ReDim drawnFlip(1 To slots)
+    ReDim drawnSprite(1 To slots)
     With GameSheet()
         originX = .Cells(ViewTop, ViewLeft).Left
         originY = .Cells(ViewTop, ViewLeft).Top
@@ -127,36 +136,203 @@ Public Sub CreateActorShapes()
     Next
 End Sub
 
+' A copy of the sprite's master, sized to the actor.
 Private Function MakeActorShape(ByVal i As Long) As Shape
-    Dim sprite As Object, shp As Shape, glyph As String
-    Set sprite = Sprites(Actors(i).SpriteID)
-    Set shp = GameSheet().Shapes.AddShape(ShapeType(sprite("Shape")), 0, 0, Actors(i).SW * unitX, Actors(i).SH * unitY)
+    Dim shp As Shape
+    Set shp = masters(Actors(i).SpriteID).Duplicate
     If Actors(i).Pooled Then shp.Name = "Pool_" & Actors(i).Prefab & "_" & i Else shp.Name = "Actor_" & Actors(i).ID
-    shp.Fill.ForeColor.RGB = RgbOf(sprite, "")
-    shp.Line.Visible = False
-    glyph = CStr(sprite("Glyph"))
-    If Len(glyph) > 0 Then
-        With shp.TextFrame2
-            .MarginLeft = 0
-            .MarginRight = 0
-            .MarginTop = 0
-            .MarginBottom = 0
-            .WordWrap = False
-            .TextRange.Text = glyph
-            .TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * Actors(i).SH * 0.6)
-            .TextRange.Font.Bold = True
-            .TextRange.Font.Fill.ForeColor.RGB = ColorChrome
-        End With
-        shp.TextFrame.HorizontalAlignment = -4108
-        shp.TextFrame.VerticalAlignment = -4108
-    End If
+    shp.AlternativeText = ""
+    shp.LockAspectRatio = 0
+    shp.Width = Actors(i).SW * unitX
+    shp.Height = Actors(i).SH * unitY
+    SizeGlyph i, shp
     shp.Visible = False
     If Actors(i).FlipX Then shp.Flip 0
     drawnFlip(i) = Actors(i).FlipX
+    drawnSprite(i) = Actors(i).SpriteID
     ' Far from any real position, so the first frame always places the shape.
     drawnLeft(i) = -1E+30
     drawnTop(i) = -1E+30
     Set MakeActorShape = shp
+End Function
+
+Private Sub SizeGlyph(ByVal i As Long, ByVal shp As Shape)
+    If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * Actors(i).SH * 0.6)
+End Sub
+
+' Another picture. Between two shapes only what differs is written, which is cheap. A picture
+' is copied from its master with PickUp and Apply, which carries the fill but not the shape
+' type or glyph.
+Private Sub ApplySprite(ByVal i As Long)
+    Dim shp As Shape, was As Object, fresh As Object, m As Shape
+    Set shp = actorShapes(i)
+    Set was = Sprites(drawnSprite(i))
+    Set fresh = Sprites(Actors(i).SpriteID)
+    If imageMasters.Exists(Actors(i).SpriteID) Or imageMasters.Exists(drawnSprite(i)) Then
+        Set m = masters(Actors(i).SpriteID)
+        m.PickUp
+        shp.Apply
+        If shp.AutoShapeType <> m.AutoShapeType Then shp.AutoShapeType = m.AutoShapeType
+        ' Apply also copies the master's font size.
+        SetGlyph shp, m.TextFrame2.TextRange.Text
+        SizeGlyph i, shp
+    Else
+        If RgbOf(fresh, "") <> RgbOf(was, "") Then shp.Fill.ForeColor.RGB = RgbOf(fresh, "")
+        If fresh("Shape") <> was("Shape") Then shp.AutoShapeType = ShapeType(fresh("Shape"))
+        ' Shape masters are remade whenever the table changes, so the table tells what is drawn.
+        If CStr(fresh("Glyph")) <> CStr(was("Glyph")) Then
+            shp.TextFrame2.TextRange.Text = CStr(fresh("Glyph"))
+            SizeGlyph i, shp
+        End If
+    End If
+    drawnSprite(i) = Actors(i).SpriteID
+End Sub
+
+' --- Masters -----------------------------------------------------------------------------------
+' One hidden shape per SpriteID on the Game sheet, kept across Play and saved with the book.
+' An image is a rectangle filled with the picture, so the book shows it without the file.
+' AlternativeText records what the master was made from; a change remakes it.
+
+Private Sub PrepareMasters(ByVal sh As Worksheet)
+    Dim i As Long, shp As Shape, key As Variant, path As String, stamp As String, missing As String, kept As Boolean
+    Set masters = Dict()
+    For i = sh.Shapes.Count To 1 Step -1
+        Set shp = sh.Shapes(i)
+        If Left$(shp.Name, 7) = "Master_" Then
+            If Sprites.Exists(Mid$(shp.Name, 8)) And Not masters.Exists(Mid$(shp.Name, 8)) Then
+                masters.Add Mid$(shp.Name, 8), shp
+            Else
+                shp.Delete
+            End If
+        End If
+    Next
+    For Each key In Sprites.Keys
+        path = ImageFile(Sprites(key))
+        If Len(path) = 0 Then
+            KeepMaster sh, CStr(key), ShapeStamp(Sprites(key))
+        Else
+            stamp = ImageStamp(path)
+            kept = False
+            If Len(stamp) > 0 Then kept = KeepMaster(sh, CStr(key), stamp & "|" & CStr(Sprites(key)("Glyph")), path)
+            If kept Then
+            ElseIf HoldsImage(CStr(key)) Then
+                ' The file is gone or unreadable: the picture saved in the book stays.
+                SetGlyph masters(key), CStr(Sprites(key)("Glyph"))
+            Else
+                ' No picture at all: draw the shape instead.
+                missing = missing & ", " & key
+                KeepMaster sh, CStr(key), ShapeStamp(Sprites(key))
+            End If
+        End If
+    Next
+    Set imageMasters = Dict()
+    For Each key In masters.Keys
+        If Left$(masters(key).AlternativeText, 6) = "image|" Then imageMasters.Add key, True
+    Next
+    If Len(missing) > 0 Then ShowStatus "警告：画像を読み込めないので図形で表示します（" & Mid$(missing, 3) & "）"
+End Sub
+
+' Make the master again unless it was made from the same thing. The old master goes only once
+' the new one is made, so a picture that cannot be read leaves it in place. False then.
+Private Function KeepMaster(ByVal sh As Worksheet, ByVal spriteID As String, ByVal stamp As String, Optional ByVal path As String) As Boolean
+    Dim shp As Shape, sprite As Object, failed As Boolean
+    KeepMaster = True
+    If masters.Exists(spriteID) Then
+        If masters(spriteID).AlternativeText = stamp Then Exit Function
+    End If
+    Set sprite = Sprites(spriteID)
+    If Len(path) > 0 Then
+        Set shp = sh.Shapes.AddShape(1, 0, 0, 20, 20)
+        On Error Resume Next
+        shp.Fill.UserPicture path
+        failed = (Err.Number <> 0)
+        Err.Clear
+        On Error GoTo 0
+        If failed Then
+            shp.Delete
+            KeepMaster = False
+            Exit Function
+        End If
+        ' Fill.RotateWithObject is left alone: setting it made Excel crash now and then.
+    Else
+        Set shp = sh.Shapes.AddShape(1, 0, 0, 20, 20)
+    End If
+    DrawSprite shp, sprite, Len(path) > 0
+    If masters.Exists(spriteID) Then
+        masters(spriteID).Delete
+        masters.Remove spriteID
+    End If
+    shp.Name = "Master_" & spriteID
+    shp.AlternativeText = stamp
+    shp.Visible = False
+    masters.Add spriteID, shp
+End Function
+
+' Shape type, color, glyph and its look. A picture keeps its fill and its rectangle.
+Private Sub DrawSprite(ByVal shp As Shape, ByVal sprite As Object, Optional ByVal picture As Boolean)
+    If Not picture Then
+        If ShapeType(sprite("Shape")) <> 1 Then shp.AutoShapeType = ShapeType(sprite("Shape"))
+        shp.Fill.ForeColor.RGB = RgbOf(sprite, "")
+    End If
+    shp.Line.Visible = False
+    With shp.TextFrame2
+        .MarginLeft = 0
+        .MarginRight = 0
+        .MarginTop = 0
+        .MarginBottom = 0
+        .WordWrap = False
+        .TextRange.Font.Bold = True
+        .TextRange.Font.Fill.ForeColor.RGB = ColorChrome
+    End With
+    shp.TextFrame.HorizontalAlignment = -4108
+    shp.TextFrame.VerticalAlignment = -4108
+    SetGlyph shp, CStr(sprite("Glyph"))
+End Sub
+
+Private Sub SetGlyph(ByVal shp As Shape, ByVal glyph As String)
+    If shp.TextFrame2.TextRange.Text <> glyph Then shp.TextFrame2.TextRange.Text = glyph
+End Sub
+
+Private Function ShapeStamp(ByVal sprite As Object) As String
+    ShapeStamp = "shape|" & sprite("Shape") & "|" & RgbOf(sprite, "") & "|" & CStr(sprite("Glyph"))
+End Function
+
+Private Function HoldsImage(ByVal spriteID As String) As Boolean
+    If masters.Exists(spriteID) Then HoldsImage = (Left$(masters(spriteID).AlternativeText, 6) = "image|")
+End Function
+
+' ImagePath relative to the workbook's folder, unless it starts with a drive or \\.
+Private Function ImageFile(ByVal sprite As Object) As String
+    Dim path As String
+    path = Replace(CStr(sprite("ImagePath")), "/", "\")
+    If Len(path) = 0 Then Exit Function
+    If Mid$(path, 2, 1) = ":" Or Left$(path, 2) = "\\" Then ImageFile = path Else ImageFile = ThisWorkbook.Path & "\" & path
+End Function
+
+' The file's path, size and time, or "" when it cannot be read or is not a PNG, JPEG, GIF or
+' BMP picture. Fill.UserPicture takes any file without an error, so the first bytes are checked.
+Private Function ImageStamp(ByVal path As String) As String
+    Dim f As Integer, head(0 To 3) As Byte, opened As Boolean
+    On Error GoTo unreadable
+    If FileLen(path) < 4 Then Exit Function
+    f = FreeFile
+    Open path For Binary Access Read Shared As #f
+    opened = True
+    Get #f, 1, head
+    Close #f
+    opened = False
+    If head(0) = &H89 And head(1) = &H50 And head(2) = &H4E And head(3) = &H47 Then
+    ElseIf head(0) = &HFF And head(1) = &HD8 Then
+    ElseIf head(0) = &H47 And head(1) = &H49 And head(2) = &H46 Then
+    ElseIf head(0) = &H42 And head(1) = &H4D Then
+    Else
+        Exit Function
+    End If
+    ImageStamp = "image|" & path & "|" & FileLen(path) & "|" & Format$(FileDateTime(path), "yyyymmddhhnnss")
+    Exit Function
+unreadable:
+    If opened Then Close #f
+    ImageStamp = ""
 End Function
 
 Private Function ShapeType(ByVal kind As String) As Long
@@ -171,16 +347,22 @@ End Function
 ' Move each shape to its actor. The fixed camera shows world X 0.5 to ViewW + 0.5 and
 ' Y 0.5 to ViewH + 0.5; actors wholly outside are hidden.
 Public Sub RenderFrame()
-    Dim i As Long, l As Double, t As Double, seen As Boolean
+    Dim i As Long, l As Double, t As Double, seen As Boolean, edgeL As Double, edgeT As Double
     UpdateHud
+    edgeL = DrawLeft()
+    edgeT = DrawTop()
+    If HasTiles Then
+        If edgeL <> tilesLeft Or edgeT <> tilesTop Then WriteTiles edgeL, edgeT
+    End If
     If ActorCount = 0 Then Exit Sub
     For i = 1 To ActorCount
         If Not actorShapes(i) Is Nothing Then
-            seen = Actors(i).Alive And Actors(i).X + Actors(i).SW / 2 > 0.5 And Actors(i).X - Actors(i).SW / 2 < viewW + 0.5 _
-                And Actors(i).Y + Actors(i).SH / 2 > 0.5 And Actors(i).Y - Actors(i).SH / 2 < viewH + 0.5
+            seen = Actors(i).Alive And Actors(i).X + Actors(i).SW / 2 > edgeL And Actors(i).X - Actors(i).SW / 2 < edgeL + viewW _
+                And Actors(i).Y + Actors(i).SH / 2 > edgeT And Actors(i).Y - Actors(i).SH / 2 < edgeT + viewH
             If seen Then
-                l = originX + (Actors(i).X - Actors(i).SW / 2 - 0.5) * unitX
-                t = originY + (Actors(i).Y - Actors(i).SH / 2 - 0.5) * unitY
+                If Actors(i).SpriteID <> drawnSprite(i) Then ApplySprite i
+                l = originX + (Actors(i).X - Actors(i).SW / 2 - edgeL) * unitX
+                t = originY + (Actors(i).Y - Actors(i).SH / 2 - edgeT) * unitY
                 If Abs(l - drawnLeft(i)) > 0.05 Then
                     actorShapes(i).Left = l
                     drawnLeft(i) = l
@@ -201,6 +383,49 @@ Public Sub RenderFrame()
         End If
     Next
 End Sub
+
+' --- Tiles -------------------------------------------------------------------------------------
+' The view cells hold each tile's number (TileIndex), hidden by the number format, and one
+' conditional format per number paints the cell in its sprite's color. A whole view is one
+' write, made only when the view moves to another cell.
+
+Private Sub PrepareTiles(ByVal sh As Worksheet, ByVal sceneID As String)
+    Dim view As Range, key As Variant, color As Long
+    tilesLeft = -1E+30
+    tilesTop = -1E+30
+    If Not SceneMaps.Exists(sceneID) Then Exit Sub
+    Set view = sh.Cells(ViewTop, ViewLeft).Resize(viewH, viewW)
+    view.NumberFormat = ";;;"
+    For Each key In TileIndex.Keys
+        color = ColorEdge
+        If Not IsEmpty(TileKinds(key)("SpriteID")) Then color = RgbOf(Sprites(TileKinds(key)("SpriteID")), "")
+        ' Type xlCellValue, Operator xlEqual.
+        view.FormatConditions.Add(1, 3, "=" & TileIndex(key)).Interior.Color = color
+    Next
+End Sub
+
+Private Sub WriteTiles(ByVal edgeL As Double, ByVal edgeT As Double)
+    Dim grid As Variant, codes() As Variant, r As Long, c As Long, wr As Long, wc As Long
+    grid = SceneMaps(sceneNow)
+    ReDim codes(1 To viewH, 1 To viewW)
+    For r = 1 To viewH
+        wr = CLng(edgeT - 0.5) + r
+        For c = 1 To viewW
+            wc = CLng(edgeL - 0.5) + c
+            If wr >= 1 And wr <= WorldH And wc >= 1 And wc <= WorldW Then
+                If Len(grid(wr, wc)) > 0 Then codes(r, c) = TileIndex(grid(wr, wc))
+            End If
+        Next
+    Next
+    GameSheet().Cells(ViewTop, ViewLeft).Resize(viewH, viewW).Value2 = codes
+    tilesLeft = edgeL
+    tilesTop = edgeT
+End Sub
+
+' For tests: the tile number drawn in view cell (row, column), counted from 1.
+Public Function ViewTile(ByVal r As Long, ByVal c As Long) As Variant
+    ViewTile = GameSheet().Cells(ViewTop + r - 1, ViewLeft + c - 1).Value2
+End Function
 
 ' One row a slot under MESSAGE: the label, then the value or a gauge.
 Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)

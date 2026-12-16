@@ -298,6 +298,9 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
             End If
             If Live(t) Then Actors(t).Pending = True
         Case "SetActive": SetActive ActorIndex(row("Target")), CBool(v)
+        Case "PlayAnim": PlayAnimation Subject(row, self, other), CStr(v)
+        Case "SetSprite": ShowSprite Subject(row, self, other), CStr(v)
+        Case "CameraShake": StartShake CDbl(v), Nz(row("X")), Nz(row("Y"))
         Case "Spawn": Spawn row, self
         Case "ShowText": ShowMessage CStr(v)
         Case "Win", "GameOver": If Len(GameResult) = 0 Then GameResult = row("Action")

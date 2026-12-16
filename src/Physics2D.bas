@@ -146,6 +146,47 @@ Private Function Blocks(ByVal mover As Long, ByVal other As Long) As Boolean
     End Select
 End Function
 
+' Solid tiles the mover entered: each is a Static box of one unit centered on its cell.
+' Only the cells under the mover are looked at, so a large map costs no more.
+Private Sub TileStop(ByVal i As Long, ByVal delta As Double, ByVal horizontal As Boolean, ByRef hit As Boolean, ByRef stopAt As Double)
+    Dim c As Long, r As Long, edge As Double
+    For r = Int(Actors(i).Y - Actors(i).BH / 2 + 0.5) To Int(Actors(i).Y + Actors(i).BH / 2 + 0.5)
+        For c = Int(Actors(i).X - Actors(i).BW / 2 + 0.5) To Int(Actors(i).X + Actors(i).BW / 2 + 0.5)
+            If SolidAt(c, r) Then
+                If Abs(Actors(i).X - c) < (Actors(i).BW + 1) / 2 - Contact And Abs(Actors(i).Y - r) < (Actors(i).BH + 1) / 2 - Contact Then
+                    If horizontal Then
+                        edge = c - Sgn(delta) * (Actors(i).BW + 1) / 2
+                    Else
+                        edge = r - Sgn(delta) * (Actors(i).BH + 1) / 2
+                    End If
+                    If Not hit Then
+                        stopAt = edge
+                    ElseIf (edge - stopAt) * Sgn(delta) < 0 Then
+                        stopAt = edge
+                    End If
+                    hit = True
+                End If
+            End If
+        Next
+    Next
+End Sub
+
+' Standing on a solid tile: its top face meets the bottom of the body.
+Private Function OnTile(ByVal i As Long) As Boolean
+    Dim c As Long, r As Long, bottom As Double
+    bottom = Actors(i).Y + Actors(i).BH / 2
+    r = Int(bottom + 1)
+    If Abs(bottom - (r - 0.5)) > Contact * 10 Then Exit Function
+    For c = Int(Actors(i).X - Actors(i).BW / 2 + 0.5) To Int(Actors(i).X + Actors(i).BW / 2 + 0.5)
+        If SolidAt(c, r) Then
+            If Abs(Actors(i).X - c) < (Actors(i).BW + 1) / 2 - Contact Then
+                OnTile = True
+                Exit Function
+            End If
+        End If
+    Next
+End Function
+
 ' Faces meet on this axis and the boxes overlap across the other.
 Private Function Touching(ByVal a As Long, ByVal b As Long, ByVal horizontal As Boolean) As Boolean
     If horizontal Then
@@ -186,6 +227,7 @@ Private Sub MoveAxis(ByVal i As Long, ByVal delta As Double, ByVal horizontal As
             End If
         End If
     Next
+    If HasTiles Then TileStop i, delta, horizontal, hit, stopAt
     If hit Then
         If horizontal Then
             Actors(i).BlockedX = True
@@ -207,7 +249,7 @@ End Sub
 
 ' A Kinematic body pushes the Dynamic bodies it enters out of its way.
 Private Sub Carry(ByVal mover As Long, ByVal horizontal As Boolean, ByVal direction As Long)
-    Dim j As Long
+    Dim j As Long, hit As Boolean, stopAt As Double
     For j = 1 To ActorCount
         If j <> mover And Actors(j).Alive And Actors(j).HasBody Then
             If Actors(j).BodyKind = BodyDynamic Then
@@ -217,6 +259,14 @@ Private Sub Carry(ByVal mover As Long, ByVal horizontal As Boolean, ByVal direct
                         Actors(j).X = Actors(mover).X + direction * (Actors(mover).BW + Actors(j).BW) / 2
                     Else
                         Actors(j).Y = Actors(mover).Y + direction * (Actors(mover).BH + Actors(j).BH) / 2
+                    End If
+                    ' A pushed body stops at a solid tile rather than entering it.
+                    If HasTiles Then
+                        hit = False
+                        TileStop j, direction, horizontal, hit, stopAt
+                        If hit Then
+                            If horizontal Then Actors(j).X = stopAt Else Actors(j).Y = stopAt
+                        End If
                     End If
                 End If
             End If
@@ -241,6 +291,12 @@ Private Function Supported(ByVal i As Long) As Boolean
         End If
     End If
     If Actors(i).BodyKind = BodyTrigger Then Exit Function
+    If HasTiles Then
+        If OnTile(i) Then
+            Supported = True
+            Exit Function
+        End If
+    End If
     For j = 1 To ActorCount
         If Blocks(i, j) Then
             If Abs(bottom - (Actors(j).Y - Actors(j).BH / 2)) <= Contact * 10 Then

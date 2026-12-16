@@ -42,7 +42,7 @@ Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal Target As Range)
     Select Case Sh.Name
         Case "Settings", "Hierarchy", "Prefabs", "Components", "Assets", "Animation", "UI", "Scripts", "Variables", "Input"
         Case Else
-            If Left$(Sh.Name, 4) <> "Map_" Then Exit Sub
+            If StrComp(Left$(Sh.Name, 4), "Map_", vbTextCompare) <> 0 Then Exit Sub
     End Select
     MarkStale
     If Sh.Name = "Settings" Or Sh.Name = "UI" Then RefreshHome

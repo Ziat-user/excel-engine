@@ -63,7 +63,9 @@ Private Sub BeginRun()
     CreateActorShapes
     StepCount = 0
     ShowMessage "プレイ中"
+    ResetShake
     FireStart
+    ResetCamera sceneNow
     RenderFrame
     playing = True
     started = Now

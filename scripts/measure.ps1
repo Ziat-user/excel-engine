@@ -1,6 +1,7 @@
 ﻿# Measures the frame time with 1, 32, 64 and 128 moving boxes (stage 1 of docs/v2実装計画.md).
+# -Animate gives every box a four-frame clip that changes its picture every 100 ms (stage 4).
 # Excel repaints only when visible, so this opens a visible Excel window for the run.
-param([string]$Path = "$PSScriptRoot/../ExcelEngine.xlsm", [int[]]$Counts = @(1,32,64,128), [int]$Frames = 150, [int]$LoopMs = 3000)
+param([string]$Path = "$PSScriptRoot/../ExcelEngine.xlsm", [int[]]$Counts = @(1,32,64,128), [int]$Frames = 150, [int]$LoopMs = 3000, [switch]$Animate)
 $ErrorActionPreference = 'Stop'
 $target = (Resolve-Path -LiteralPath $Path).Path
 
@@ -30,6 +31,13 @@ try {
     $objects = $wb.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects')
     $overrides = $wb.Sheets.Item('Components').ListObjects.Item('Overrides')
     $null = $excel.Run("${book}SetManualClock", $true)
+    if ($Animate) {
+        Set-TableRows $wb.Sheets.Item('Assets').ListObjects.Item('Sprites') @(
+            @('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,'')
+            @('Spin1','','Rect',230,80,80,''), @('Spin2','','Oval',80,230,80,''), @('Spin3','','Triangle',80,80,230,''), @('Spin4','','RoundedRect',230,230,80,'')
+        )
+        Set-TableRows $wb.Sheets.Item('Animation').ListObjects.Item('Clips') @(@('Spin',1,'Spin1',100), @('Spin',2,'Spin2',100), @('Spin',3,'Spin3',100), @('Spin',4,'Spin4',100))
+    }
     foreach ($count in $Counts) {
         # Elastic Dynamic boxes without gravity, spread over the 20 x 12 view and bouncing off
         # the world edges and each other, so every shape moves and collides.
@@ -49,6 +57,7 @@ try {
             $overrideRows += ,@($id,'Body','VY',(2 + ($i * 5) % 9))
             $overrideRows += ,@($id,'Body','Bounds','Bounce')
             $overrideRows += ,@($id,'Sprite','SpriteID','Box')
+            if ($Animate) { $overrideRows += ,@($id,'Animator','AnimID','Spin') }
         }
         Set-TableRows $objects $objectRows
         Set-TableRows $overrides $overrideRows

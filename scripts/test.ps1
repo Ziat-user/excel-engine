@@ -10,9 +10,22 @@ $log = $debug.ListObjects.Item('PlayLog')
 function Assert-Equal($actual,$expected,$case) {
     if ("$actual" -cne "$expected") { throw "$case expected [$expected] got [$actual]" }
 }
-function Invoke-Macro([string]$name) { $excel.Run("$book$name") }
-function Invoke-With([string]$name,$argument) { $excel.Run("$book$name",$argument) }
-function Invoke-With2([string]$name,$first,$second) { $excel.Run("$book$name",$first,$second) }
+# A failed Run names the macro and the test line, since Excel itself may be gone by then.
+function Invoke-Run([string]$name, [object[]]$arguments) {
+    try {
+        switch ($arguments.Count) {
+            0 { return $excel.Run("$book$name") }
+            1 { return $excel.Run("$book$name", $arguments[0]) }
+            default { return $excel.Run("$book$name", $arguments[0], $arguments[1]) }
+        }
+    } catch {
+        $caller = (Get-PSCallStack | Select-Object -Skip 2 -First 1).ScriptLineNumber
+        throw "$name($($arguments -join ', ')) failed at test.ps1 line ${caller}: $($_.Exception.Message)"
+    }
+}
+function Invoke-Macro([string]$name) { Invoke-Run $name @() }
+function Invoke-With([string]$name,$argument) { Invoke-Run $name @(,$argument) }
+function Invoke-With2([string]$name,$first,$second) { Invoke-Run $name @($first,$second) }
 function Get-Actor([string]$id,[string]$field) { Invoke-With2 ActorValue $id $field }
 # Replace a table's rows. Rows are arrays; '' leaves a cell blank.
 function Set-TableRows($table,$rows) {
@@ -20,7 +33,9 @@ function Set-TableRows($table,$rows) {
     $matrix = [object[,]]::new($rows.Count,$width)
     for ($r = 0; $r -lt $rows.Count; $r++) {
         for ($c = 0; $c -lt $width; $c++) {
+            # Cmdlet output such as a Join-Path string arrives wrapped, which COM cannot pass.
             $value = $rows[$r][$c]
+            if ($null -ne $value) { $value = $value.psobject.BaseObject }
             if ("$value" -ne '') { $matrix[$r,$c] = $value }
         }
     }
@@ -812,6 +827,292 @@ Clear-Stage3
 $null = Invoke-With SetManualClock $false
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'stage 3 rows removed'
 
+# --- Stage 4: images, animation, camera and tiles ----------------------------------------------
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+$spriteTable = $wb.Sheets.Item('Assets').ListObjects.Item('Sprites')
+$tileTable = $wb.Sheets.Item('Assets').ListObjects.Item('Tiles')
+$clipTable = $wb.Sheets.Item('Animation').ListObjects.Item('Clips')
+$defaultSprites = @(@('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,''))
+function Get-Shape([string]$name) { $game.Shapes.Item($name) }
+function Rgb([int]$r,[int]$g,[int]$b) { $r + 256 * $g + 65536 * $b }
+Add-Type -AssemblyName System.Drawing
+function Write-Png([string]$path,[int]$size) {
+    $bmp = New-Object System.Drawing.Bitmap $size, $size
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([System.Drawing.Color]::FromArgb(255, 220, 60, 60))
+    $g.Dispose()
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+}
+$imageDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$null = New-Item -ItemType Directory $imageDir
+$png = Join-Path $imageDir 'hero.png'
+# A relative ImagePath is read from the workbook's folder.
+$besideName = "_test_$([guid]::NewGuid().ToString('N')).png"
+$beside = Join-Path $wb.Path $besideName
+$broken = Join-Path $imageDir 'broken.png'
+try {
+    Write-Png $beside 8
+    Set-Content -LiteralPath $broken -Value 'not a picture' -Encoding ASCII
+    # A PNG becomes a hidden master filled with the picture; the actor shows a copy. A missing
+    # file with no saved master falls back to the sprite's shape with a warning.
+    Write-Png $png 8
+    Set-TableRows $spriteTable ($defaultSprites + @(@('HeroPic',$png,'Rect',255,0,0,'A'), @('Ghost','C:\no\such\ghost.png','Oval',10,200,10,''), @('Bad',$broken,'Rect',0,0,255,''), @('Near',$besideName,'Rect',0,0,0,'')))
+    Set-TableRows $objectTable @(
+        ,@('Pic','Main','','','',$true,'Player',3,3,0)
+        ,@('Miss','Main','','','',$true,'',5,3,0)
+        ,@('Junk','Main','','','',$true,'',7,3,0)
+        ,@('Rel','Main','','','',$true,'',9,3,0)
+    )
+    Set-TableRows $overrideTable @(@('Pic','Sprite','SpriteID','HeroPic'), @('Miss','Sprite','SpriteID','Ghost'), @('Junk','Sprite','SpriteID','Bad'), @('Rel','Sprite','SpriteID','Near'))
+    Set-TableRows $rulesTable @(
+        ,@('ToBox','Main',1,'OnActionDown','Player','SetSprite','Self','Box','','')
+        ,@('ToPic','Main',1,'OnActionDown','Player','SetSprite','Self','HeroPic','','')
+    )
+    Set-TableRows $condTable @(@('ToBox','Action','EQ','Fire'), @('ToPic','Action','EQ','Jump'))
+    Assert-Valid 'シーン 1 ・オブジェクト 4 ・ルール 2' 'image sprites validate without reading files'
+    $null = Invoke-With PlayScene 'Main'
+    Assert-Equal $wb.ActiveSheet.Name 'Game' 'missing image does not stop play'
+    $master = Get-Shape 'Master_HeroPic'
+    Assert-Equal "$($master.Visible)|$($master.Fill.Type)" '0|6' 'hidden master filled with the picture'
+    Assert-Equal "$((Get-Shape 'Actor_Pic').Visible)|$((Get-Shape 'Actor_Pic').Fill.Type)" '-1|6' 'actor shows the picture'
+    Assert-Equal "$((Get-Shape 'Actor_Miss').Fill.Type)|$((Get-Shape 'Actor_Miss').Fill.ForeColor.RGB)|$((Get-Shape 'Actor_Miss').AutoShapeType)" "1|$(Rgb 10 200 10)|9" 'missing image drawn as its shape'
+    Assert-Equal "$((Get-Shape 'Actor_Junk').Fill.Type)|$((Get-Shape 'Actor_Junk').Fill.ForeColor.RGB)" "1|$(Rgb 0 0 255)" 'unreadable image drawn as its shape'
+    Assert-Equal (Get-Shape 'Actor_Rel').Fill.Type 6 'relative ImagePath read beside the book'
+    Assert-Equal $debug.Range('B4').Text '警告：画像を読み込めないので図形で表示します（Ghost, Bad）' 'missing image warning'
+    # Switching to a shape and back copies the picture and keeps the glyph's size.
+    $pic = Get-Shape 'Actor_Pic'
+    $size = $pic.TextFrame2.TextRange.Font.Size
+    Set-Held @('Fire')
+    $null = Invoke-With StepScene 1
+    $null = Invoke-Macro ClearInjectedActions
+    Assert-Equal "$($pic.Fill.Type)|$($pic.Fill.ForeColor.RGB)|$($pic.TextFrame2.TextRange.Text)" "1|$(Rgb 200 200 210)|" 'picture switched to a shape'
+    Set-Held @('Jump')
+    $null = Invoke-With StepScene 1
+    $null = Invoke-Macro ClearInjectedActions
+    Assert-Equal "$($pic.Fill.Type)|$($pic.TextFrame2.TextRange.Text)|$($pic.TextFrame2.TextRange.Font.Size)" "6|A|$size" 'shape switched back to the picture'
+    # A changed file is taken in again; an unchanged one is kept.
+    $masterId = $master.ID
+    $null = Invoke-Macro Retry
+    Assert-Equal (Get-Shape 'Master_HeroPic').ID $masterId 'unchanged image kept'
+    Write-Png $png 16
+    $null = Invoke-Macro StopGame
+    $null = Invoke-With PlayScene 'Main'
+    if ((Get-Shape 'Master_HeroPic').ID -eq $masterId) { throw 'changed image not taken in again' }
+    $masterId = (Get-Shape 'Master_HeroPic').ID
+    $null = Invoke-Macro StopGame
+    # A file broken after it was taken in leaves the saved picture; a new Glyph still shows.
+    Set-Content -LiteralPath $png -Value 'broken now' -Encoding ASCII
+    $spriteTable.DataBodyRange.Cells.Item(3, 7).Value2 = 'B'
+    $null = Invoke-With PlayScene 'Main'
+    Assert-Equal "$((Get-Shape 'Master_HeroPic').ID)|$((Get-Shape 'Actor_Pic').Fill.Type)|$((Get-Shape 'Actor_Pic').TextFrame2.TextRange.Text)" "$masterId|6|B" 'saved picture kept when the file breaks'
+    $null = Invoke-Macro StopGame
+    Write-Png $png 16
+    # The saved book carries the picture: the copy holds it under xl/media and names the master
+    # in its drawing. The copy is read as a zip rather than opened in this Excel.
+    $copyDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+    $null = New-Item -ItemType Directory $copyDir
+    try {
+        $copyPath = [string](Join-Path $copyDir 'Pictures.xlsm')
+        $wb.SaveCopyAs($copyPath)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($copyPath)
+        try {
+            $media = @($zip.Entries | Where-Object { $_.FullName -like 'xl/media/*' }).Count
+            $named = $false
+            foreach ($entry in @($zip.Entries | Where-Object { $_.FullName -like 'xl/drawings/drawing*.xml' })) {
+                $reader = New-Object System.IO.StreamReader($entry.Open())
+                if ($reader.ReadToEnd() -match 'name="Master_HeroPic"[^>]*descr="image\|') { $named = $true }
+                $reader.Dispose()
+            }
+        } finally {
+            $zip.Dispose()
+        }
+        Assert-Equal "$($media -gt 0)|$named" 'True|True' 'picture saved in the book'
+    } finally {
+        Remove-Item -LiteralPath $copyDir -Recurse -Force
+    }
+    # Without the file, the saved picture is still drawn.
+    Remove-Item -LiteralPath $png
+    $null = Invoke-With PlayScene 'Main'
+    Assert-Equal "$((Get-Shape 'Master_HeroPic').ID)|$((Get-Shape 'Actor_Pic').Fill.Type)" "$masterId|6" 'picture kept without the file'
+    $null = Invoke-Macro StopGame
+    $null = Invoke-With SetManualClock $true
+} finally {
+    Remove-Item -LiteralPath $imageDir -Recurse -Force
+    if (Test-Path -LiteralPath $beside) { Remove-Item -LiteralPath $beside }
+}
+Clear-Stage3
+
+# Animation: two frames of 100 ms switch every 5 steps; PlayAnim and SetSprite change them.
+Set-TableRows $spriteTable ($defaultSprites + @(,@('Red','','Oval',255,0,0,'!')))
+Set-TableRows $clipTable @(@('Blink',1,'Box',100), @('Blink',2,'Wall',100), @('Flash',1,'Red',40), @('Flash',2,'Box',20))
+Set-TableRows $objectTable @(,@('Lamp','Main','','','',$true,'Lamp',3,5,0))
+Set-TableRows $overrideTable @(@('Lamp','Sprite','SpriteID','Box'), @('Lamp','Animator','AnimID','Blink'))
+Set-TableRows $rulesTable @(
+    ,@('Flash','Main',1,'OnActionDown','Lamp','PlayAnim','Self','Flash','','')
+    ,@('Freeze','Main',1,'OnActionDown','Lamp','SetSprite','Self','Wall','','')
+)
+Set-TableRows $condTable @(@('Flash','Action','EQ','Fire'), @('Freeze','Action','EQ','Jump'))
+Assert-Valid 'シーン 1 ・オブジェクト 1 ・ルール 2' 'animation validates'
+$null = Invoke-With PlayScene 'Main'
+$frames = @()
+$colors = @()
+for ($n = 0; $n -lt 12; $n++) { $null = Invoke-With StepScene 1; $frames += Get-Actor Lamp SpriteID; $colors += (Get-Shape 'Actor_Lamp').Fill.ForeColor.RGB }
+Assert-Equal ($frames -join ',') 'Box,Box,Box,Box,Wall,Wall,Wall,Wall,Wall,Box,Box,Box' 'frames switch every 100 ms'
+Assert-Equal "$($colors[3])|$($colors[4])|$($colors[9])" "$(Rgb 200 200 210)|$(Rgb 88 98 118)|$(Rgb 200 200 210)" 'shape follows the frames'
+Assert-Equal (Get-Shape 'Actor_Lamp').Fill.ForeColor.RGB (Rgb 200 200 210) 'shape shows the current frame'
+$null = Invoke-Macro Retry
+$again = @()
+for ($n = 0; $n -lt 12; $n++) { $null = Invoke-With StepScene 1; $again += Get-Actor Lamp SpriteID }
+Assert-Equal ($again -join ',') ($frames -join ',') 'Retry replays the animation'
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$lamp = Get-Shape 'Actor_Lamp'
+Assert-Equal "$(Get-Actor Lamp AnimID)|$(Get-Actor Lamp SpriteID)|$($lamp.Fill.ForeColor.RGB)|$($lamp.AutoShapeType)|$($lamp.TextFrame2.TextRange.Text)" "Flash|Red|$(Rgb 255 0 0)|9|!" 'PlayAnim switches picture, shape and glyph'
+# Its first frame of 40 ms lasts two steps, counted from the step it started in.
+$null = Invoke-With StepScene 1
+$second = Get-Actor Lamp SpriteID
+$null = Invoke-With StepScene 1
+Assert-Equal "$second|$(Get-Actor Lamp SpriteID)" 'Red|Box' 'a clip started by an action shows its first frame in full'
+Set-Held @('Jump')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Get-Actor Lamp AnimID)|$(Get-Actor Lamp SpriteID)|$((Get-Shape 'Actor_Lamp').Fill.ForeColor.RGB)|$((Get-Shape 'Actor_Lamp').AutoShapeType)" "|Wall|$(Rgb 88 98 118)|1" 'SetSprite stops the animation'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+Clear-TableRows $clipTable
+
+# A Follow camera catches up with its target and stops at the edge of the world.
+$settings.Range('D6').Value2 = 40
+$settings.Range('H6').Value2 = 'Follow'
+$settings.Range('I6').Value2 = 'Hero'
+Set-TableRows $objectTable @(
+    ,@('Hero','Main','','','',$true,'Player',5,6,0)
+    ,@('Far','Main','','','',$true,'',35,6,0)
+)
+Set-TableRows $overrideTable @(@('Hero','Body','Type','Kinematic'), @('Hero','Sprite','SpriteID','Box'), @('Far','Sprite','SpriteID','Wall'))
+Set-TableRows $rulesTable @(
+    ,@('Go','Main',1,'OnActionDown','Player','MoveTo','Self','',38,6)
+    ,@('Quake','Main',1,'OnActionDown','Player','CameraShake','',200,1,'')
+    ,@('Opening','Main',1,'OnStart','','CameraShake','',40,1,'')
+)
+Set-TableRows $condTable @(@('Go','Action','EQ','Fire'), @('Quake','Action','EQ','Jump'))
+Assert-Valid 'シーン 1 ・オブジェクト 2 ・ルール 3' 'camera scene validates'
+$null = Invoke-With PlayScene 'Main'
+Assert-Equal (Invoke-With CameraValue 'Left') 0.5 'camera starts at the left edge'
+Assert-Equal (Get-Shape 'Actor_Far').Visible 0 'actor outside the view hidden'
+# A shake of 40 ms started by OnStart is drawn in the first two steps.
+$null = Invoke-With StepScene 2
+if ([double](Invoke-With CameraValue 'DrawLeft') -eq 0.5) { throw 'OnStart shake lost' }
+$null = Invoke-With StepScene 1
+Assert-Equal (Invoke-With CameraValue 'DrawLeft') 0.5 'OnStart shake ends'
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 2
+$moving = [double](Invoke-With CameraValue 'Left')
+if ($moving -le 0.5 -or $moving -ge 20.5) { throw "camera at $moving is not on its way" }
+$null = Invoke-With StepScene 60
+Assert-Equal (Invoke-With CameraValue 'Left') 20.5 'camera caught up and stopped at the world edge'
+Assert-Equal (Get-Shape 'Actor_Far').Visible -1 'actor inside the view shown'
+$unit = $game.Cells.Item(4, 3).Left - $game.Cells.Item(4, 2).Left
+# Excel keeps shape positions to about a tenth of a point.
+$offset = (Get-Shape 'Actor_Hero').Left - $game.Cells.Item(4, 2).Left
+if ([Math]::Abs($offset - 17 * $unit) -gt 0.5) { throw "actor drawn at $offset, not $(17 * $unit)" }
+# A shake of 200 ms is drawn in the ten steps after the one it started in.
+Set-Held @('Jump')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 10
+if ([double](Invoke-With CameraValue 'DrawLeft') -eq 20.5) { throw 'camera does not shake for the whole 200 ms' }
+$null = Invoke-With StepScene 1
+Assert-Equal (Invoke-With CameraValue 'DrawLeft') 20.5 'shake ends'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+
+# Tiles: a Map_Main sheet gives a floor and a wall the bodies stop on, drawn in the view cells.
+$mapSheet = $wb.Worksheets.Add([Type]::Missing, $wb.Sheets.Item($wb.Sheets.Count))
+$mapSheet.Name = 'Map_Main'
+for ($c = 1; $c -le 40; $c++) { $mapSheet.Cells.Item(1, $c).Value2 = 'X{0:00}' -f $c }
+$mapRange = $mapSheet.Range($mapSheet.Cells.Item(1,1), $mapSheet.Cells.Item(13,40))
+$mapTable = $mapSheet.ListObjects.Add(1, $mapRange, $null, 1)
+$mapTable.Name = 'Map_Main'
+for ($c = 1; $c -le 40; $c++) { $mapSheet.Cells.Item(13, $c).Value2 = '#' }
+foreach ($r in 10,11,12) { $mapSheet.Cells.Item($r, 10).Value2 = '#' }
+$mapSheet.Cells.Item(12, 15).Value2 = '.'
+Set-TableRows $tileTable @(@('#','壁',$true,'Wall',''), @('.','飾り',$false,'Box',''))
+Set-TableRows $objectTable @(,@('Hero','Main','','','',$true,'Player',5,5,0))
+Set-TableRows $overrideTable @(@('Hero','Body','Type','Dynamic'), @('Hero','Body','VX',5), @('Hero','Sprite','SpriteID','Box'))
+Set-TableRows $rulesTable @(,@('Go','Main',1,'OnActionDown','Player','MoveTo','Self','',35,11))
+Set-TableRows $condTable @(,@('Go','Action','EQ','Fire'))
+Assert-Valid 'シーン 1 ・オブジェクト 1 ・ルール 1' 'tile map validates'
+$null = Invoke-With PlayScene 'Main'
+$null = Invoke-With StepScene 100
+Assert-Equal "$(Get-Actor Hero X)|$(Get-Actor Hero Y)|$(Get-Actor Hero Grounded)" '9|11|True' 'stopped by the wall tile on the floor tiles'
+Assert-Equal "$(Invoke-With2 ViewTile 12 1)|$(Invoke-With2 ViewTile 11 10)|$(Invoke-With2 ViewTile 11 15)|$(Invoke-With2 ViewTile 1 1)" '1|1|2|' 'tile numbers in the view'
+Assert-Equal $game.Cells.Item(4, 2).FormatConditions.Count 2 'one format per tile kind'
+Assert-Equal "$($game.Cells.Item(15, 2).DisplayFormat.Interior.Color)|$($game.Cells.Item(14, 16).DisplayFormat.Interior.Color)" "$(Rgb 88 98 118)|$(Rgb 200 200 210)" 'tiles painted in their sprite colors'
+if ($game.Cells.Item(4, 2).DisplayFormat.Interior.Color -eq (Rgb 88 98 118)) { throw 'empty cell painted as a wall' }
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 3
+$edge = [double](Invoke-With CameraValue 'DrawLeft')
+if ($edge - [Math]::Floor($edge) -ne 0.5) { throw "view edge $edge is not on a cell boundary" }
+$null = Invoke-With StepScene 60
+Assert-Equal "$(Invoke-With CameraValue 'DrawLeft')|$(Invoke-With2 ViewTile 12 1)|$(Invoke-With2 ViewTile 11 10)" '20.5|1|' 'tiles scroll with the camera'
+$null = Invoke-Macro StopGame
+# A Kinematic body pushes a Dynamic one up to the wall tile, not into it.
+Set-TableRows $objectTable @(
+    ,@('Hero','Main','','','',$true,'',7,11,0)
+    ,@('Pusher','Main','','','',$true,'',5,11,0)
+)
+Set-TableRows $overrideTable @(@('Hero','Body','Type','Dynamic'), @('Pusher','Body','Type','Kinematic'), @('Pusher','Body','VX',4))
+Clear-TableRows $rulesTable
+Clear-TableRows $condTable
+$null = Invoke-With PlayScene 'Main'
+$null = Invoke-With StepScene 60
+Assert-Equal (Get-Actor Hero X) 9 'pushed body stops at the wall tile'
+$null = Invoke-Macro StopGame
+# The map must match the world and use known codes.
+$mapSheet.Cells.Item(12, 3).Value2 = 'Z'
+Assert-Rejected Map_Main C12 'unknown tile code'
+$mapSheet.Cells.Item(12, 3).ClearContents()
+$settings.Range('D6').Value2 = 39
+Assert-Rejected Map_Main A1 'map wider than the world'
+$settings.Range('D6').Value2 = 20
+$excel.DisplayAlerts = $false
+$mapSheet.Delete()
+$settings.Range('H6').Value2 = 'Fixed'
+$settings.Range('I6').ClearContents()
+Clear-Stage3
+Clear-TableRows $tileTable
+
+# The new actions are checked at load.
+Set-TableRows $clipTable @(,@('Blink',1,'Box',100))
+foreach ($r in @(
+    @{ rules = @(,@('R','Main',1,'OnStart','Player','PlayAnim','Self','Nope','','')); cell = 'I6'; case = 'PlayAnim of an unknown clip' }
+    @{ rules = @(,@('R','Main',1,'OnStart','Player','SetSprite','Self','Nope','','')); cell = 'I6'; case = 'SetSprite of an unknown sprite' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','CameraShake','',100,'','')); cell = 'J6'; case = 'CameraShake without a size' }
+)) {
+    Clear-Stage3
+    Set-TableRows $rulesTable $r.rules
+    Assert-Rejected Scripts $r.cell $r.case
+}
+Clear-Stage3
+Set-TableRows $objectTable @(,@('Rock','Main','','','',$true,'',5,5,0))
+Set-TableRows $overrideTable @(,@('Rock','Animator','AnimID','Blink'))
+Assert-Rejected Hierarchy B6 'Animator without a Sprite'
+Clear-Stage3
+Clear-TableRows $clipTable
+Set-TableRows $spriteTable $defaultSprites
+$null = Invoke-With SetManualClock $false
+Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'stage 4 rows removed'
+
 # --- A copy saved during play reopens on Home ------------------------------------------------
 Start-Budget 200
 $game.Activate()
@@ -833,4 +1134,4 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 3 tests passed'
+Write-Output 'Stage 4 tests passed'

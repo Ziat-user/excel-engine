@@ -22,6 +22,8 @@ Public KeyBindings As Object       ' SceneID -> Dictionary(Key -> Action)
 Public Rules As Object             ' RuleID -> Collection of rows in Order order
 Public RuleConditions As Object    ' RuleID -> Collection of rows
 Public ScenePools As Object        ' SceneID -> Dictionary(PrefabID -> PoolSize) for prefabs its rules spawn
+Public SceneMaps As Object         ' SceneID -> TileCode grid (1 To WorldH, 1 To WorldW), "" for none
+Public TileIndex As Object         ' TileCode -> 1, 2, ... in Tiles order, written into the view
 ' False from the start of LoadProject until every table has passed. The dictionaries are
 ' filled one table at a time, so after a failure they mix old and new definitions.
 Public ProjectReady As Boolean
@@ -42,7 +44,6 @@ Private Const MaxViewH As Long = 48
 ' Events and actions the runtime does not run yet. Accepting them would let a rule do
 ' nothing without telling anyone, so they fail validation until their stage.
 Private Const LaterEvents As String = "OnTurn|OnInteract|OnChoice"
-Private Const LaterActions4 As String = "PlayAnim|SetSprite|CameraShake"
 Private Const LaterActions5 As String = "PlaySE|PlayBGM|StopBGM|ShowDialogue|LoadScene"
 Private Const ContactEvents As String = "OnCollisionEnter|OnTriggerEnter"
 Private objectCounts As Object     ' SceneID -> objects placed in it
@@ -54,6 +55,7 @@ Public Sub LoadProject()
     LoadSprites
     LoadAudio
     LoadTiles
+    LoadMaps
     LoadClips
     LoadSchema
     LoadPrefabTypes
@@ -215,6 +217,74 @@ Private Sub LoadTiles()
         IdField row, "Tag", False
         TileKinds.Add code, row
     Next
+End Sub
+
+' Map_<SceneID> is optional: a sheet of that name with a table of the same name, columns
+' X01 to X<WorldW> and WorldH rows of TileCodes.
+Private Sub LoadMaps()
+    Dim key As Variant, sh As Worksheet, name As String, tbl As ListObject, body As Range
+    Dim w As Long, h As Long, headers As String, c As Long, r As Long, data As Variant, grid() As String, v As Variant, formulas As Variant
+    Set SceneMaps = Dict()
+    Set TileIndex = Dict()
+    For Each key In TileKinds.Keys
+        TileIndex.Add key, TileIndex.Count + 1
+    Next
+    For Each key In Scenes.Keys
+        name = "Map_" & key
+        Set sh = Nothing
+        On Error Resume Next
+        Set sh = ThisWorkbook.Worksheets(name)
+        On Error GoTo 0
+        If Not sh Is Nothing Then
+            w = Scenes(key)("WorldW")
+            h = Scenes(key)("WorldH")
+            headers = ""
+            For c = 1 To w
+                headers = headers & IIf(c > 1, " ", "") & MapColumn(c)
+            Next
+            Set tbl = TableOf(name, name, headers)
+            Set body = tbl.DataBodyRange
+            If body Is Nothing Then RequireCell False, tbl.HeaderRowRange.Cells(1, 1), name & " の行数は WorldH（" & h & "）にしてください"
+            RequireCell body.Rows.Count = h, body.Cells(1, 1), name & " の行数は WorldH（" & h & "）にしてください"
+            If body.Cells.Count = 1 Then
+                ReDim data(1 To 1, 1 To 1)
+                data(1, 1) = body.Value2
+            Else
+                data = body.Value2
+            End If
+            ReDim grid(1 To h, 1 To w)
+            ' HasFormula is Null when only some cells hold one; then find the first.
+            formulas = body.HasFormula
+            If IsNull(formulas) Then formulas = True
+            For r = 1 To h
+                For c = 1 To w
+                    v = data(r, c)
+                    If formulas Then
+                        If body.Cells(r, c).HasFormula Then RequireCell False, body.Cells(r, c), "数式は使えません。TileCode を入力してください"
+                    End If
+                    RequireCell Not IsError(v), body.Cells(r, c), "エラー値は使えません"
+                    ' A cell holding "" counts as blank, as in the other tables.
+                    If Not IsEmpty(v) Then If Len(CStr(v)) = 0 Then v = Empty
+                    If Not IsEmpty(v) Then
+                        ' A digit typed as a code is stored as a number.
+                        grid(r, c) = CStr(v)
+                        RequireCell TileKinds.Exists(grid(r, c)), body.Cells(r, c), grid(r, c) & " は Assets の Tiles にない TileCode です"
+                    End If
+                Next
+            Next
+            SceneMaps.Add key, grid
+        End If
+    Next
+End Sub
+
+Private Function MapColumn(ByVal c As Long) As String
+    MapColumn = "X" & Format$(c, "00")
+End Function
+
+Private Sub RequireCell(ByVal ok As Boolean, ByVal cell As Range, ByVal message As String)
+    If ok Then Exit Sub
+    FailAddress = cell.Worksheet.Name & "!" & cell.Address(False, False)
+    Err.Raise vbObjectError + 102, , FailAddress & " " & message
 End Sub
 
 Private Sub LoadClips()
@@ -387,6 +457,13 @@ Private Sub CheckControllers()
     For Each key In PrefabTypes.Keys
         CheckController "", CStr(key), PrefabTypes(key), "PrefabID", CStr(key)
     Next
+    ' An Animator changes the picture, so it needs a Sprite to show it.
+    For Each key In Objects.Keys
+        If HasComponent(CStr(key), CStr(Objects(key)("PrefabID")), "Animator") Then RequireAt HasComponent(CStr(key), CStr(Objects(key)("PrefabID")), "Sprite"), Objects(key), "ID", key & " の Animator には Sprite が必要です"
+    Next
+    For Each key In PrefabTypes.Keys
+        If HasComponent("", CStr(key), "Animator") Then RequireAt HasComponent("", CStr(key), "Sprite"), PrefabTypes(key), "PrefabID", key & " の Animator には Sprite が必要です"
+    Next
 End Sub
 
 Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String)
@@ -532,7 +609,6 @@ Private Sub LoadRules()
         IdField row, "Source", False
         RequireAt Not IsOneOf(row("Event"), ContactEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった個体の Tag）が必要です"
         ChoiceField row, "Action", RuleActions
-        RequireAt Not IsOneOf(row("Action"), LaterActions4), row, "Action", row("Action") & " は画像とカメラと一緒に対応する予定で、まだ使えません"
         RequireAt Not IsOneOf(row("Action"), LaterActions5), row, "Action", row("Action") & " は音声と会話とシーン移動と一緒に対応する予定で、まだ使えません"
         RequireAt IsEmpty(row("X")) Or VarType(row("X")) = vbDouble, row, "X", "X は数値か空欄です"
         RequireAt IsEmpty(row("Y")) Or VarType(row("Y")) = vbDouble, row, "Y", "Y は数値か空欄です"
@@ -634,6 +710,19 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             IdField row, "Target"
             If act = "SetTimer" Then RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
             If act = "SetTimer" Then RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
+        Case "PlayAnim", "SetSprite"
+            CheckSubject row, True, contact
+            If act = "PlayAnim" Then
+                RequireAt AnimClips.Exists(v), row, "Value", "Animation の Clips にない AnimID です"
+            Else
+                RequireAt Sprites.Exists(v), row, "Value", "Assets の Sprites にない SpriteID です"
+            End If
+        Case "CameraShake"
+            RequireAt VarType(v) = vbDouble, row, "Value", "CameraShake の Value は揺らすミリ秒の数値です"
+            RequireAt v > 0, row, "Value", "CameraShake の Value は 1 以上のミリ秒です"
+            RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", "CameraShake には X か Y の揺れ幅（マス）が必要です"
+            RequireAt Nonnegative(row("X")), row, "X", "揺れ幅は 0 以上です"
+            RequireAt Nonnegative(row("Y")), row, "Y", "揺れ幅は 0 以上です"
         Case "SetVelocity", "AddVelocity", "MoveTo", "Jump", "Damage"
             CheckSubject row, act <> "Jump", contact
             If act = "MoveTo" Then RequireAt Not IsEmpty(row("X")) And Not IsEmpty(row("Y")), row, "X", "MoveTo には X と Y の座標が必要です"
@@ -661,6 +750,14 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             row("Value") = CStr(v)
     End Select
 End Sub
+
+Private Function Nonnegative(ByVal v As Variant) As Boolean
+    If IsEmpty(v) Then
+        Nonnegative = True
+    Else
+        Nonnegative = (v >= 0)
+    End If
+End Function
 
 ' Self needs a Source; Other only exists in contact events.
 Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByVal contact As Boolean)

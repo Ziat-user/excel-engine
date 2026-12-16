@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。計画と進み具合は [v2 実装計画](docs/v2実装計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 3）
+## 現在の状態（段階 4）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には空の 2D シーン **Main** の起動ボタンと「全体を検証」があります。
 
@@ -15,8 +15,10 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 
 - **ルール** — Scripts の Rules と Conditions に書いたルールを、イベント（OnStart、OnAfterUpdate、OnActionDown、OnActionHeld、OnCollisionEnter、OnTriggerEnter、OnTimer、OnDestroy）ごとに実行します。Source に Tag を書いたルールは、その Tag の個体ごとに Self として評価します。変数・フラグ・タイマー、Spawn（Prefabs の Types の PoolSize の数だけ枠を用意）・Destroy・SetActive・Damage、ShowText、Win・GameOver が使えます。表だけでブロック崩しを組めます。
 - **HUD** — UI の HUD に書いた変数を、Game の右側に数値かゲージで表示します。
+- **画像とアニメーション** — Assets の Sprites の ImagePath に PNG を書くと、画像で表示します。画像はブックに取り込まれるので、元のファイルがなくても表示できます。Animator と Animation の Clips でコマ送りし、ルールの PlayAnim・SetSprite で絵を替えます。
+- **カメラとタイルマップ** — CameraMode が Follow のシーンは、CameraTarget の個体を追ってスクロールします。CameraShake で画面を揺らせます。`Map_<SceneID>` シートに TileCode を並べると、背景のタイルになり、Solid のタイルは床や壁として当たります。
 
-音声、画像、アニメーション、会話、シーンの移動、Turn モードと GridTurn はまだありません。これらの命令やイベントを書くと、検証で「対応予定」と表示します。1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
+音声、会話、シーンの移動、Turn モードと GridTurn はまだありません。これらの命令やイベントを書くと、検証で「対応予定」と表示します。1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
 
 ## 再生成と検証
 
@@ -29,6 +31,6 @@ powershell.exe -NoProfile -File .\scripts\verify.ps1
 
 1 行目は [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) のハッシュを照合し、src の UTF-8 ソースと `scripts/tables.ps1` の表を組み込んで、別の Excel でテストします。2 行目は既存の ExcelEngine.xlsm を読み取り専用で開き、保存せずにテストします。どちらも、テスト中に Excel がクラッシュしていないかを Windows のイベントログで確認します。
 
-描画性能は `powershell.exe -NoProfile -File .\scripts\measure.ps1` で測れます。Excel を表示して箱 1・32・64・128 個を動かし、1 フレームの時間と実際のループの FPS を表にします。
+描画性能は `powershell.exe -NoProfile -File .\scripts\measure.ps1` で測れます。Excel を表示して箱 1・32・64・128 個を動かし、1 フレームの時間と実際のループの FPS を表にします。`-Animate` を付けると、箱ごとにアニメーションを再生します。
 
 [汎用エンジン設計](docs/汎用エンジン設計.md) ・ [1.0 の設計](docs/DESIGN.md) ・ [RPG 拡張案](docs/拡張.md)
