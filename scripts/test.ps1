@@ -1614,6 +1614,31 @@ $inspector.Activate()
 $inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = $null
 $null = Invoke-Macro ApplyInspector
 Assert-Equal (Get-Inspected Body W) '1|Schema|' 'bad override removed again'
+# An override with no value stays when other rows are applied.
+$null = Invoke-With ShowInspector 'Hero'
+$inspector.Cells.Item((Get-InspectorRow Controller TargetTag), 6).Value2 = '（空欄）'
+$null = Invoke-Macro ApplyInspector
+$null = Invoke-Macro ApplyInspector
+Assert-Equal "$(Get-Inspected Controller TargetTag)|$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)|$($overrideTable.DataBodyRange.Cells.Item(1,4).Text)" '|上書き|（空欄）|1|Hero|' 'an empty override is kept'
+# The table belongs to the object shown: another ID in C4 is refused until it is shown.
+$inspector.Range('C4').Value2 = 'Elder'
+$inspector.Cells.Item((Get-InspectorRow Controller TargetTag), 6).Value2 = $null
+$null = Invoke-Macro ApplyInspector
+if ((Get-Status) -notlike '*Elder は表示中の個体と違います*') { throw "an unshown object was edited: $(Get-Status)" }
+Assert-Equal "$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)" '1|Hero' 'the refused edit changes nothing'
+# With two objects overridden, removing one leaves the other.
+$null = Invoke-With ShowInspector 'Elder'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = 0.9
+$null = Invoke-Macro ApplyInspector
+Assert-Equal "$($overrideTable.ListRows.Count)|$(Get-Inspected Body W)" '2|0.9|上書き|0.9' 'a second object overridden'
+$null = Invoke-With ShowInspector 'Hero'
+$inspector.Cells.Item((Get-InspectorRow Controller TargetTag), 6).Value2 = $null
+$null = Invoke-Macro ApplyInspector
+Assert-Equal "$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)|$($overrideTable.DataBodyRange.Cells.Item(1,3).Text)" '1|Elder|W' 'the other override stays'
+$null = Invoke-With ShowInspector 'Elder'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = $null
+$null = Invoke-Macro ApplyInspector
+Assert-Equal "$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)|$(Get-Inspected Body W)" '1||1|Schema|' 'every override removed'
 
 # Export: no macros, no shapes, the definition sheets, the maps and CopilotGuide.
 $exportPath = Join-Path $ioDir 'project.xlsx'
@@ -1649,6 +1674,7 @@ try {
 } finally { $exported.Close($false); $exported = $null }
 $hashBefore = Invoke-Macro DefinitionHash
 Assert-Imported $exportPath 'edited export imports'
+Assert-Equal "$($inspector.Range('B6').Text)|$($inspector.Range('B7').Text)" '|' 'an import clears the Inspector'
 $backup = [regex]::Match((Get-Status), 'バックアップ：(.+?\.xlsx)').Groups[1].Value
 if (-not (Test-Path -LiteralPath $backup)) { throw "no backup at $backup" }
 Assert-Equal "$($ui.ListObjects.Item('Labels').DataBodyRange.Cells.Item(1,2).Text)|$($objectTable.ListRows.Count)" 'まち|8' 'edits arrive'
@@ -1681,17 +1707,39 @@ $notBook = Join-Path $ioDir 'text.xlsx'
 Set-Content -LiteralPath $notBook -Value 'not a workbook'
 $broken += @{ path = $notBook; expect = 'エラー Excel のブックとして開けません*'; case = 'not a workbook' }
 $broken += @{ path = (Join-Path $ioDir 'missing.xlsx'); expect = 'エラー ファイルがありません*'; case = 'missing file' }
+$broken += @{ path = (Join-Path $ioDir 'macro.xlsm'); expect = 'エラー 読み込めるのは .xlsx のファイルだけです*'; case = 'not xlsx' }
 foreach ($b in $broken) {
     $status = Import-Book $b.path
     if ($status -notlike $b.expect) { throw "$($b.case): $status" }
+    Assert-Equal "$($excel.Workbooks.Count)|$($excel.ActiveWorkbook.Name)" "1|$($wb.Name)" "$($b.case) closes the source"
     Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore "$($b.case) leaves the definitions"
 }
-# A failure while writing puts everything back, maps included.
-$null = Invoke-With SetImportFault 5
-$status = Import-Book (Join-Path $templateDir 'Breakout.xlsx')
-$null = Invoke-With SetImportFault 0
-if ($status -notlike 'エラー 読み込みに失敗したので元に戻しました：テスト用の書き込みの失敗') { throw "fault while writing: $status" }
-Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'a failed write is rolled back'
+# A Map_ sheet that is not the engine's is not replaced.
+$stray = $wb.Worksheets.Add()
+$stray.Name = 'Map_Stage1'
+$stray.Range('A1').Value2 = 'notes'
+$status = Import-Book (Join-Path $templateDir 'Platformer.xlsx')
+if ($status -notlike 'エラー このブックの Map_Stage1 シートには同じ名前の表がない*') { throw "stray map sheet: $status" }
+Assert-Equal "$($wb.Worksheets.Item('Map_Stage1').Range('A1').Text)|$(Invoke-Macro DefinitionHash)" "notes|$hashBefore" 'the stray sheet and the definitions stay'
+$excel.DisplayAlerts = $false
+$wb.Worksheets.Item('Map_Stage1').Delete()
+# A map keeps its empty rows through a failed write: the map must still have WorldH rows.
+$wb.Sheets.Item('Map_Town').ListObjects.Item('Map_Town').DataBodyRange.Rows.Item(3).ClearContents()
+$null = Invoke-Macro CheckProject
+if ((Get-Status) -notlike '検証 OK*') { throw "a map with an empty row: $(Get-Status)" }
+$hashBefore = Invoke-Macro DefinitionHash
+# A failure while writing puts everything back, maps included: once among the tables, once
+# after the old maps are gone and a new one is made (17 tables, then the map).
+foreach ($fault in 5, 18) {
+    $null = Invoke-With SetImportFault $fault
+    $status = Import-Book (Join-Path $templateDir 'Platformer.xlsx')
+    $null = Invoke-With SetImportFault 0
+    if ($status -notlike 'エラー 読み込みに失敗したので元に戻しました：テスト用の書き込みの失敗') { throw "fault $fault while writing: $status" }
+    Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore "a failed write is rolled back (fault $fault)"
+    if (@($wb.Worksheets | Where-Object { $_.Name -eq 'Map_Stage1' }).Count) { throw "fault ${fault}: the new map stays" }
+}
+$null = Invoke-Macro CheckProject
+if ((Get-Status) -notlike '検証 OK*') { throw "after the rollback: $(Get-Status)" }
 Assert-Equal (Get-Launchers) 'Launch_Town=▶ ダンジョン RPG/Town,Launch_Cave=▶ 洞くつ/Cave' 'Home shows the restored scenes'
 Remove-Item -LiteralPath $ioDir -Recurse -Force
 $null = Invoke-With SetManualClock $false

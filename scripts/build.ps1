@@ -177,7 +177,7 @@ try {
         @('Scene','マップと配置の編集画面は段階 4 で作ります。'),
         @('Functions','2.0 のランタイムは数式を読みません。このシートを残すかは未決です。')
     )) { Set-Label $wb.Sheets.Item($note[0]) 'B4:H4' $note[1] }
-    # Inspector: an ObjectID in C4, then one row per Schema property from row 7 (src/Inspector.bas).
+    # Inspector: an ObjectID in C4, then one row per Schema property from row 7 (src/InspectorPanel.bas).
     $inspector = $wb.Sheets.Item('Inspector')
     Set-Section $inspector 'B4' 'ObjectID'
     $idCell = $inspector.Range('C4')
@@ -185,7 +185,7 @@ try {
     $idCell.NumberFormat = '@'
     Add-Action $inspector 'D4' '表示' 'ShowInspectorFromSheet' $press
     Add-Action $inspector 'E4:F4' '上書きを反映' 'ApplyInspector' $go
-    Set-Label $inspector 'B5:H5' '上書きの列を書き換えて「上書きを反映」を押すと Components の Overrides に書き戻します。空にした行は上書きを消し、ひな型か Schema の値に戻ります。'
+    Set-Label $inspector 'B5:H5' '上書きの列を書き換えて「上書きを反映」を押すと Components の Overrides に書き戻します。空にした行は上書きを消し、ひな型か Schema の値に戻ります。値のない上書きは（空欄）と書きます。'
     $inspector.Range('G:G').ColumnWidth = 60
     $guide = $wb.Sheets.Item('CopilotGuide')
     foreach ($w in @(@('B',22),@('C',20),@('D',30),@('E',40),@('F',12),@('G',12),@('H',30),@('I',60))) { $guide.Range("$($w[0]):$($w[0])").ColumnWidth = $w[1] }

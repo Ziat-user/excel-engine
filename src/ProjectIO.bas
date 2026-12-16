@@ -30,15 +30,19 @@ End Sub
 ' writing or validating puts every table and map back as it was.
 Public Sub ImportProject(ByVal path As String)
     Dim book As Workbook, incoming As Collection, saved As Collection, backup As String
-    Dim phase As Long, reason As String, events As Boolean
+    Dim phase As Long, reason As String, events As Boolean, alerts As Boolean, updating As Boolean
     events = Application.EnableEvents
+    alerts = Application.DisplayAlerts
+    updating = Application.ScreenUpdating
     On Error GoTo problem
     Require Not playing, "プレイ中は読み込めません。Stop してから読み込んでください"
     Require Len(path) > 0, "読み込むファイルを選んでください"
+    Require LCase$(Right$(path, 5)) = ".xlsx", "読み込めるのは .xlsx のファイルだけです：" & path
     Require Len(Dir$(path)) > 0, "ファイルがありません：" & path
     Application.EnableEvents = False
     Set book = OpenSource(path)
     phase = 1
+    Require book.FileFormat = 51, "マクロなしの Excel ブック（.xlsx）ではありません"
     Set SourceBook = book
     LoadProject
     Set incoming = ReadImages(book, True)
@@ -46,6 +50,7 @@ Public Sub ImportProject(ByVal path As String)
     CloseSource book
     Set book = Nothing
     phase = 2
+    CheckMapSheets incoming
     backup = BackupPath()
     SaveDefinitions backup
     Set saved = ReadImages(ThisWorkbook, False)
@@ -53,6 +58,8 @@ Public Sub ImportProject(ByVal path As String)
     WriteImages incoming, True
     LoadProject
     Application.EnableEvents = events
+    ' What the Inspector showed belongs to the old definitions.
+    ClearInspectorView
     RefreshHome
     ShowStatus "検証 OK    /    読み込みました（バックアップ：" & backup & "）    /    " & ProjectSummary()
     Exit Sub
@@ -66,19 +73,56 @@ recover:
     If Not book Is Nothing Then CloseSource book
     If phase = 1 Then reason = "読み込むブックの " & reason
     If phase = 3 Then
-        WriteImages saved, False
-        reason = "読み込みに失敗したので元に戻しました：" & reason
+        If RestoreImages(saved) Then
+            reason = "読み込みに失敗したので元に戻しました：" & reason
+        Else
+            reason = "読み込みに失敗し、元にも戻せませんでした。バックアップ（" & backup & "）を読み込んでください：" & reason
+        End If
     End If
     ' The dictionaries may hold the source's tables: load this workbook's again.
     LoadProject
     Application.EnableEvents = events
+    Application.DisplayAlerts = alerts
+    Application.ScreenUpdating = updating
     RefreshHome
     FailAddress = ""
     On Error GoTo 0
     ReportError reason
 End Sub
 
-' For tests: make the next imports fail after writing n tables (0 to stop).
+' Writes the saved images back and checks them; False if either fails.
+Private Function RestoreImages(ByVal saved As Collection) As Boolean
+    On Error GoTo failed
+    WriteImages saved, False
+    LoadProject
+    RestoreImages = True
+    Exit Function
+failed:
+    RestoreImages = False
+End Function
+
+' A Map_ sheet without its own table is not the engine's, so it is neither saved nor
+' replaced: an incoming map of the same name is refused before anything is written.
+Private Sub CheckMapSheets(ByVal incoming As Collection)
+    Dim image As Variant, sh As Worksheet
+    For Each image In incoming
+        If IsMapSheet(image(0)) Then
+            Set sh = Nothing
+            On Error Resume Next
+            Set sh = ThisWorkbook.Worksheets(image(0))
+            On Error GoTo 0
+            If Not sh Is Nothing Then Require HasOwnTable(sh), "このブックの " & sh.Name & " シートには同じ名前の表がないので、地図を置き換えられません。シートの名前を変えるか消してください"
+        End If
+    Next
+End Sub
+
+' Map sheets are found as Excel finds sheets, without regard to case.
+Private Function IsMapSheet(ByVal sheetName As String) As Boolean
+    IsMapSheet = StrComp(Left$(sheetName, 4), "Map_", vbTextCompare) = 0
+End Function
+
+' For tests: make the next imports fail after writing n tables and maps (0 to stop). The
+' maps are written last, after the old ones are deleted.
 Public Sub SetImportFault(ByVal n As Long)
     importFault = n
 End Sub
@@ -120,8 +164,8 @@ Private Sub SaveDefinitions(ByVal path As String)
         If book Is Nothing Then
             count = Workbooks.Count
             sh.Copy
-            Set book = Workbooks(Workbooks.Count)
             Require Workbooks.Count = count + 1, "書き出し用のブックを作れませんでした"
+            Set book = Workbooks(Workbooks.Count)
         Else
             sh.Copy After:=book.Worksheets(book.Worksheets.Count)
         End If
@@ -129,6 +173,7 @@ Private Sub SaveDefinitions(ByVal path As String)
     For Each sh In book.Worksheets
         ' A selected cell with a drop-down list carries a hidden "Drop Down" shape that
         ' Excel makes again on save; with A1 selected there is none.
+        sh.Visible = -1
         sh.Activate
         sh.Range("A1").Select
         For i = sh.Shapes.Count To 1 Step -1
@@ -136,6 +181,7 @@ Private Sub SaveDefinitions(ByVal path As String)
         Next
         FreezeFormulas sh
     Next
+    DropReferences book
     book.Worksheets(1).Activate
     book.SaveAs path, 51
     GoTo cleanup
@@ -161,36 +207,77 @@ Private Function ExportedSheets() As Collection
         ExportedSheets.Add ThisWorkbook.Worksheets(CStr(name))
     Next
     For Each sh In ThisWorkbook.Worksheets
-        If sh.Name Like "Map_*" Then ExportedSheets.Add sh
+        If IsMapSheet(sh.Name) Then
+            If HasOwnTable(sh) Then ExportedSheets.Add sh
+        End If
     Next
     ExportedSheets.Add ThisWorkbook.Worksheets("CopilotGuide")
 End Function
 
+' Names and links copied with the sheets could point back at this workbook; the
+' definitions need neither.
+Private Sub DropReferences(ByVal book As Workbook)
+    Dim i As Long, links As Variant, link As Variant
+    On Error Resume Next
+    For i = book.Names.Count To 1 Step -1
+        book.Names(i).Delete
+    Next
+    links = book.LinkSources(1)
+    If Not IsEmpty(links) Then
+        For Each link In links
+            book.BreakLink link, 1
+        Next
+    End If
+    On Error GoTo 0
+End Sub
+
 Private Sub FreezeFormulas(ByVal sh As Worksheet)
-    Dim cells As Range, cell As Range, v As Variant
+    Dim cells As Range, cell As Range, v As Variant, whole As Range
     On Error Resume Next
     Set cells = sh.UsedRange.SpecialCells(-4123)
     On Error GoTo 0
     If cells Is Nothing Then Exit Sub
     For Each cell In cells
-        v = cell.Value2
-        If VarType(v) = vbString Then cell.NumberFormat = "@"
-        cell.Value2 = v
+        ' An array formula, or one that spills, is replaced as a whole.
+        Set whole = Nothing
+        If cell.HasArray Then Set whole = cell.CurrentArray
+        On Error Resume Next
+        If whole Is Nothing Then If cell.HasSpill Then Set whole = cell.SpillingToRange
+        On Error GoTo 0
+        If whole Is Nothing Then
+            v = cell.Value2
+            If VarType(v) = vbString Then cell.NumberFormat = "@"
+            cell.Value2 = v
+        Else
+            v = whole.Value2
+            whole.Value2 = v
+        End If
     Next
 End Sub
 
 Private Function BackupPath() As String
     Dim folder As String
+    Dim stem As String, n As Long
     folder = Environ$("TEMP") & "\ExcelEngine"
     If Len(Dir$(folder, vbDirectory)) = 0 Then MkDir folder
-    BackupPath = folder & "\backup-" & Format$(Now, "yyyymmdd-hhnnss") & ".xlsx"
+    stem = folder & "\backup-" & Format$(Now, "yyyymmdd-hhnnss")
+    BackupPath = stem & ".xlsx"
+    ' Two imports within a second keep both backups.
+    Do While Len(Dir$(BackupPath)) > 0
+        n = n + 1
+        BackupPath = stem & "-" & n & ".xlsx"
+    Loop
 End Function
 
 ' --- Reading a workbook ----------------------------------------------------------------
 
 ' Opened read-only, with macros off, so a workbook that carries code cannot run it.
 Private Function OpenSource(ByVal path As String) As Workbook
-    Dim security As Long, updating As Boolean
+    Dim security As Long, updating As Boolean, other As Workbook
+    ' Excel cannot open two workbooks of one name, and closing it here would lose its edits.
+    For Each other In Workbooks
+        Require StrComp(other.Name, Dir$(path), vbTextCompare) <> 0, "同じ名前のブック（" & other.Name & "）が開いています。閉じてから読み込んでください"
+    Next
     updating = Application.ScreenUpdating
     security = Application.AutomationSecurity
     Application.ScreenUpdating = False
@@ -212,31 +299,42 @@ Private Sub CloseSource(ByVal book As Workbook)
     ThisWorkbook.Activate
 End Sub
 
-' Every definition table but Schema, then each Map_ sheet whose table has its name. From a
-' source being imported, only the maps of its scenes (Scenes holds them after LoadProject).
+' Every definition table but Schema, then the maps. From a source being imported, the map
+' of each of its scenes, found as LoadMaps found it (Scenes holds them after LoadProject)
+' and named Map_<SceneID>; from this workbook, each Map_ sheet with a table of its name.
 Private Function ReadImages(ByVal book As Workbook, ByVal sceneMapsOnly As Boolean) As Collection
-    Dim entry As Variant, parts As Variant, sh As Worksheet, tbl As ListObject
+    Dim entry As Variant, parts As Variant, sh As Worksheet, key As Variant, image As Variant
     Set ReadImages = New Collection
     For Each entry In Split(DefinitionTables, "|")
         parts = Split(entry)
-        If entry <> "Components Schema" Then ReadImages.Add ImageOf(book.Worksheets(parts(0)).ListObjects(parts(1)))
+        If entry <> "Components Schema" Then ReadImages.Add ImageOf(book.Worksheets(parts(0)).ListObjects(parts(1)), False)
     Next
-    For Each sh In book.Worksheets
-        If sh.Name Like "Map_*" Then
-            Set tbl = Nothing
+    If sceneMapsOnly Then
+        For Each key In Scenes.Keys
+            Set sh = Nothing
             On Error Resume Next
-            Set tbl = sh.ListObjects(sh.Name)
+            Set sh = book.Worksheets("Map_" & key)
             On Error GoTo 0
-            If Not tbl Is Nothing Then
-                If Not sceneMapsOnly Or Scenes.Exists(Mid$(sh.Name, 5)) Then ReadImages.Add ImageOf(tbl)
+            If Not sh Is Nothing Then
+                image = ImageOf(sh.ListObjects("Map_" & key), True)
+                image(0) = "Map_" & key
+                image(1) = "Map_" & key
+                ReadImages.Add image
             End If
-        End If
-    Next
+        Next
+    Else
+        For Each sh In book.Worksheets
+            If IsMapSheet(sh.Name) Then
+                If HasOwnTable(sh) Then ReadImages.Add ImageOf(sh.ListObjects(sh.Name), True)
+            End If
+        Next
+    End If
 End Function
 
-' Blank rows are left out, as the loaders skip them.
-Private Function ImageOf(ByVal tbl As ListObject) As Variant
-    Dim names() As String, c As Long, r As Long, n As Long, data As Variant, kept As Variant, blank As Boolean
+' Blank rows are left out of the tables, as the loaders skip them. A map keeps every row:
+' an empty row is part of the map, which must have WorldH rows.
+Private Function ImageOf(ByVal tbl As ListObject, ByVal keepBlankRows As Boolean) As Variant
+    Dim names() As String, c As Long, r As Long, n As Long, data As Variant, kept As Variant
     ReDim names(0 To tbl.ListColumns.Count - 1)
     For c = 1 To tbl.ListColumns.Count
         names(c - 1) = tbl.ListColumns(c).Name
@@ -248,9 +346,14 @@ Private Function ImageOf(ByVal tbl As ListObject) As Variant
         Else
             data = tbl.DataBodyRange.Value2
         End If
-        For r = 1 To UBound(data, 1)
-            If Not BlankRow(data, r) Then n = n + 1
-        Next
+        If keepBlankRows Then
+            kept = data
+            n = 0
+        Else
+            For r = 1 To UBound(data, 1)
+                If Not BlankRow(data, r) Then n = n + 1
+            Next
+        End If
         If n > 0 Then
             ReDim kept(1 To n, 1 To UBound(data, 2))
             n = 0
@@ -282,45 +385,52 @@ End Function
 
 ' Tables keep their place and are resized to the rows. The maps are replaced: every Map_
 ' sheet with its table goes, and each image makes a new sheet.
+' The caller restores DisplayAlerts if a sheet cannot be deleted.
 Private Sub WriteImages(ByVal images As Collection, ByVal faulty As Boolean)
     Dim image As Variant, written As Long, sh As Worksheet, i As Long, alerts As Boolean
     For Each image In images
-        If Not image(0) Like "Map_*" Then
+        If Not IsMapSheet(image(0)) Then
             WriteTable ThisWorkbook.Worksheets(image(0)).ListObjects(image(1)), image(4)
             written = written + 1
-            If faulty And importFault > 0 And written >= importFault Then Err.Raise vbObjectError + 120, , "テスト用の書き込みの失敗"
+            If faulty Then CheckFault written
         End If
     Next
     alerts = Application.DisplayAlerts
     Application.DisplayAlerts = False
     For i = ThisWorkbook.Worksheets.Count To 1 Step -1
         Set sh = ThisWorkbook.Worksheets(i)
-        If sh.Name Like "Map_*" Then
-            If HasOwnTable(sh) Or IsImaged(images, sh.Name) Then sh.Delete
+        If IsMapSheet(sh.Name) Then
+            If HasOwnTable(sh) Then sh.Delete
         End If
     Next
     Application.DisplayAlerts = alerts
     For Each image In images
-        If image(0) Like "Map_*" Then AddMap image
+        If IsMapSheet(image(0)) Then
+            AddMap image
+            written = written + 1
+            If faulty Then CheckFault written
+        End If
     Next
+End Sub
+
+Private Sub CheckFault(ByVal written As Long)
+    If importFault > 0 And written >= importFault Then Err.Raise vbObjectError + 120, , "テスト用の書き込みの失敗"
 End Sub
 
 Private Function HasOwnTable(ByVal sh As Worksheet) As Boolean
     Dim tbl As ListObject
     For Each tbl In sh.ListObjects
-        If tbl.Name = sh.Name Then HasOwnTable = True
-    Next
-End Function
-
-Private Function IsImaged(ByVal images As Collection, ByVal sheetName As String) As Boolean
-    Dim image As Variant
-    For Each image In images
-        If image(0) = sheetName Then IsImaged = True
+        If StrComp(tbl.Name, sh.Name, vbTextCompare) = 0 Then HasOwnTable = True
     Next
 End Function
 
 Private Sub WriteTable(ByVal tbl As ListObject, ByVal values As Variant)
     Dim rows As Long, body As Range, r As Long, c As Long
+    ' A filter or a total row would keep the table from being resized.
+    If Not tbl.AutoFilter Is Nothing Then
+        If tbl.AutoFilter.FilterMode Then tbl.AutoFilter.ShowAllData
+    End If
+    If tbl.ShowTotals Then tbl.ShowTotals = False
     If Not tbl.DataBodyRange Is Nothing Then tbl.DataBodyRange.ClearContents
     If Not IsEmpty(values) Then rows = UBound(values, 1)
     ' A table with no rows keeps one blank row, as the build makes it.

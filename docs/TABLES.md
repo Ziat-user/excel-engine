@@ -1,76 +1,133 @@
-# Excel Engine 1.0 ｜ 表の編集仕様
+# Excel Engine 2.0 ｜ 表の編集仕様
 
-対象は Windows 版 Excel の ExcelEngine.xlsm です。見出しとテーブル名、列の順序を保ち、値だけを編集してください。ID と命令は半角英数字で、大文字と小文字を区別します。数値は数値型、TRUE と FALSE は論理値で入力します。数式を使うのは Functions の計算欄や参照・集計欄です。VBA は命令文字列をコードとして評価しません。
+対象は Windows 版 Excel の ExcelEngine.xlsm と、そこから書き出した .xlsx です。ゲームはすべて表の値で組み立てます。VBA は表の文字列をコードとして実行しません。
 
-## 地形・配置・見た目
+同じ内容は、ブックの CopilotGuide シートにも、エンジンの一覧から生成されます。1.0 の表（タグ `v1.0`）とは互換がありません。
 
-| シート・表 | 入力と制約 |
-|---|---|
-| Scene・Map_Library | Turn シーンの地形は、どのシートでも Map_<SceneID> という名前のテーブルに置きます。B4:Q20 固定、見出し X01〜X16。B5 が (1,1)、右下が (16,16)。床 F、壁 W、開始 S、取得物 K、出口 G。S・K・G は各 1 個、行の並べ替えは禁止。取得前は G を通れません。 |
-| Hierarchy・GameObjects | ID は全体で一意、SceneID は Settings の SceneSettings に登録した ID。ParentID は同じシーン内で循環禁止。Active が FALSE の親の子も無効です。座標は絶対座標です。PrefabID は空欄可。 |
-| Prefabs・Defaults | PrefabID、Component、Property の組は一意。同じ種類の個体に共通の値です。 |
-| Components・Schema / Overrides | 型定義は維持します。ObjectID、Component、Property の組は一意。Transform.X / Y は 1〜16 の整数。CellRenderer.Glyph は空白、数字、F、W、式の開始文字を除く 1 文字。ShapeRenderer.Sprite は Assets の識別子です。 |
-| Assets・Sprites | Tag を素材 ID として使用。Red、Green、Blue は 0〜255。標準の Ball、Paddle、Brick に加え Bonus を収録しています。 |
-| Tilemap・Backdrop | 左は Scene の参照表示。右の Background と Grid の RGB で Realtime シーンの背景・罫線色を指定します。 |
-| Animation・Frames | 上から順に Ball の表示色を切り替えます。DurationMs は 10〜10000、全体で 600000 ミリ秒まで。 |
-| UI・Labels | SceneID ごとに Title、Goal、ScoreLabel、CounterLabel を 1 行で設定します。 |
+## 1. 共通の約束
 
-設定の優先順位は **Schema → 地図の基準座標 → Defaults → Overrides** です。Turn シーンは Player・Pickup・Exit を各 1 個と任意の Barrier、Realtime シーンは Ball・Paddle を各 1 個と 1 個以上の Brick が必要です。壁や有効な個体との重なりを避けます。ブロックの衝突サイズには表示記号の代わりに Physics を使います。
+- **形を変えない**：見出しの行、表の名前、列の順は変えません。行は表のすぐ下に書くと表が広がります。空の行は無視されます。
+- **値だけを書く**：数式とエラー値は使えません。数値は数値で、TRUE と FALSE は論理値で入れます。
+- **ID の書き方**：ID・Tag・変数名・フラグ名・タイマー名は、半角英字で始め、英数字と `_` だけで 64 文字以内にします。大文字と小文字を区別します。
+- **座標と単位**：座標はマス単位で、個体の中心を表します。X は右へ、Y は下へ増えます。マス (c, r) の中心が (c, r) です。速さはマス毎秒、時間はミリ秒です。
+- **個体の数**：1 シーンの個体は、Spawn の枠と合わせて 128 個までです。
+- **検証**：Home の「全体を検証」で全表を調べます。問題があればそのセルを選び、理由を Home と Debug!B4 に出します。
 
-## 入力・物理・計算
+## 2. 表の一覧
 
-| シート・表 | 入力と制約 |
-|---|---|
-| Input・Bindings | Left、Right、Up、Down に各 1 操作を割り当てます。左右は MoveLeft / MoveRight、Turn シーンの上下は MoveUp / MoveDown、Realtime シーンの残り 2 操作は Launch / Pause です。 |
-| Settings・SceneSettings | シーンの登録簿です。SceneID は一意、Mode は Turn か Realtime。ほかの表の SceneID はここに登録したものに限ります。最初の行が開始シーンで、Game タブを開くと始まります。Turn は Renderer が Cell で、地図 Map_<SceneID> が必要です。Realtime は StepMs が 10〜50、MaxSteps が 1〜12 の整数です。Renderer は Hybrid / Shape / Cell / Off。Sound と Effects は論理値です。各行が Home の起動ボタンになり、登録されていない SceneID は「未対応のシーン」と表示します。 |
-| Physics・Bodies | Tag ごとの矩形の幅と高さは 0.2〜16 マス。Ball の VX、VY は毎秒 −60〜60 マス、初期 VY は負数。Gravity は −30〜30、パドル反射の Bounce は 0.2〜1。壁は完全反射、パドルでは初速の高さ方向の速さを下限とします。Paddle は入力で水平移動し Brick は静止します。 |
-| Functions | H6〜H8 は DISTANCE、CLAMP、LERP の例。C12:D12 はエンジンが残数と初期数を書き込み、H12 の 0〜1 の値をゲージに反映します。座標への式の入力は受け付けません。 |
-
-Realtime シーンの時計は Excel の予約処理で起動し、経過時間を固定幅に分割します。遅延分の処理は MaxSteps で打ち切ります。衝突判定は 1 回の移動をさらに 0.1 マス以下に分けます。フレーム数は PC や Excel の負荷で変わります。極端な速度・重力や配置ではクリアできない場合があります。
-
-## Scripts・Rules と Variables・GameVariables
-
-SceneID と RuleID で処理をまとめ、各グループを最初に登場した順に評価します。Event と Condition はグループ内で統一し、Order は 1 からの連番です。成立時はグループの条件を再判定せずに実行します。1 更新の上限は 256 命令です。
-
-- **OnStart** は開始と Retry のとき、**OnAfterUpdate** は更新後、**OnTimer** はタイマー満了時に発火します。共通条件は論理値 TRUE。Realtime シーンの OnAfterUpdate では Count(Brick)=0 を使えます。
-- **OnCollisionEnter** では Library の Other.Tag=Pickup / Other.Tag=Exit、Realtime シーンの Other.Tag=Brick / Other.Tag=Paddle を指定できます。標準の Hit は 1 回加点して接触相手を削除します。
-- 変数は Number 型です。Score（Game）は結果画面まで保持され、StepLimit（Scene）は Turn シーンの歩数制限です。新規プレイと Retry は初期値に戻ります。Init で指定した値は初期値より優先します。
-
-| Action | Target | Argument |
+| シート・表 | 列 | 規則 |
 |---|---|---|
-| SetVariable / AddVariable | 宣言済みの変数名 | 設定値 / 加算値 |
-| Destroy | Other | 空欄。接触した Brick を無効化 |
-| Spawn | 同じシーンの無効な Brick の ID | 空欄。あらかじめ定義した個体を有効化。動く個体と重なる間は保留 |
-| SetVelocity | VX または VY | Ball の速度 |
-| SetTimer | Timer | 1〜100000 更新。シーンのタイマーは 1 個で再設定可 |
-| ShowText | Message | 表示するテキスト |
-| LoadScene | Result | 空欄。Realtime シーンの OnAfterUpdate から結果表示に移行 |
+| Settings・SceneSettings | SceneID, Mode, WorldW, WorldH, ViewW, ViewH, CameraMode, CameraTarget, Gravity, StepMs, MaxSteps, Seed, BGM, AudioEnabled, BGRed, BGGreen, BGBlue | 1 行が 1 シーンです。最初の行が、Game タブを開いたときのシーンです。<br>Mode は Turn / Realtime、CameraMode は Fixed / Follow。CameraTarget は追う個体の ID、BGM は Audio の AudioID です。<br>ViewW・ViewH は 64・48 まで、StepMs は 10〜50 です。 |
+| Hierarchy・GameObjects | ID, SceneID, Name, ParentID, PrefabID, Active, Tag, X, Y, SortOrder | 配置座標を持つ唯一の表です。ID は全体で一意にします。<br>Tag と SortOrder が空欄なら、ひな型の値を使います。親が無効なら子も無効です。 |
+| Prefabs・Types | PrefabID, Tag, SortOrder, PoolSize | ひな型の Tag と描画順（大きいほど手前）です。<br>PoolSize は Spawn 用の枠の数で、0 なら Spawn できません。 |
+| Prefabs・Defaults | PrefabID, Component, Property, Value | ひな型の部品の値を、1 行に 1 項目ずつ書きます。座標は書けません。 |
+| Components・Schema | Component, Property, Type, Default, Min, Max, Options, Description | エンジンが受け付ける項目の一覧です。<br>Type と Options は変えられません。Default・Min・Max・Description は編集できます。 |
+| Components・Overrides | ObjectID, Component, Property, Value | 個体ごとの上書きです。行を消すと、ひな型か Schema の値に戻ります。 |
+| Assets・Sprites | SpriteID, ImagePath, Shape, Red, Green, Blue, Glyph | ImagePath は PNG です。ブックのフォルダからの相対パスか、絶対パスで書きます。<br>空欄か読めないときは、Shape（Rect / RoundedRect / Oval / Triangle）と RGB（0〜255）の図形で表示します。<br>`Box` は Schema の既定の見た目なので残します。 |
+| Assets・Audio | AudioID, Kind, FilePath, Volume, Loop | Kind は BGM / SE、Volume は 0〜100 です。Loop を TRUE にできるのは BGM だけです。<br>ファイルがなくてもプレイは止まらず、Debug に警告を出します。 |
+| Assets・Tiles | TileCode, Name, Solid, SpriteID, Tag | Map シートに書く記号です。Solid が TRUE なら床や壁として当たります。 |
+| Animation・Clips | AnimID, FrameIndex, SpriteID, DurationMs | AnimID ごとに、FrameIndex 1 から順に繰り返します。 |
+| UI・Labels | SceneID, Title, Goal | Title は Home のボタン名、Goal は画面に出す目標です。 |
+| UI・HUD | SceneID, Slot, Label, Variable, MaxVariable | プレイ中に右に出す変数です。MaxVariable を書くとゲージになります。 |
+| UI・Dialogues | LineID, Speaker, Text, NextID | 会話の台詞です。NextID が空なら会話が終わります。 |
+| UI・Choices | LineID, Order, ChoiceID, Label, NextID | 台詞の選択肢です。選ぶと NextID へ進み、OnChoice が発火します。<br>選択肢を付ける台詞は、Dialogues の NextID を空欄にします。 |
+| Scripts・Rules | RuleID, SceneID, Order, Event, Source, Action, Target, Value, X, Y | 第 4 節 |
+| Scripts・Conditions | RuleID, Left, Op, Right | 第 4 節 |
+| Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene です（第 5 節）。 |
+| Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait などです。キーは Left・Right・Up・Down・Space・Enter・A〜Z・0〜9 などです。 |
+| Map_&lt;SceneID&gt;・Map_&lt;SceneID&gt; | X01〜X&lt;WorldW&gt; | 任意で、シーンごとのタイルマップです。シート名と表の名前を同じにします。<br>行数は WorldH、列数は WorldW にそろえ、セルに TileCode を書きます。 |
+| Debug・PlayLog、Profiler・Measurements | | エンジンが書きます。書き出し・読み込みの対象外です。 |
 
-例として Brick01 を FALSE にし、Breakout に OnStart / TRUE / SetTimer / Timer / 2 と OnTimer / TRUE / Spawn / Brick01 / 空欄 を別々の RuleID で追加すると 2 更新後に 20 個目が出現します。
+## 3. 部品
 
-## Turn シーンを追加する
+| Component | Property |
+|---|---|
+| Sprite | SpriteID, W, H, FlipX |
+| Body | Type（Static / Dynamic / Kinematic / Trigger）, W, H, VX, VY, GravityScale, Drag, Bounce, Bounds（None / Clamp / Bounce / Destroy） |
+| Controller | Type（None / Platformer / TopDown / GridTurn / Paddle / Patrol / Chase / Projectile）, Speed, JumpSpeed, Range, TargetTag, LifetimeMs |
+| Health | HP |
+| Animator | AnimID |
 
-VBA を変えずに、地図のシートと同じ SceneID の行を追加します。追加後に Home の「全体を検証」で確認します。
+- **値の決まり方**：値は Schema の Default、Prefabs の Defaults、Components の Overrides の順に上書きされます。Inspector シートで、実効値と出所を確かめ、上書きを編集できます。
+- **持つ部品**：個体が持つ部品は、ひな型の Defaults か、自身の Overrides に 1 行以上ある部品だけです。
+- **Body の当たり方**：
+  - Dynamic はほかのすべての固い個体に止められます。
+  - Kinematic は Static にだけ止められ、Dynamic を押します。
+  - Trigger は何にも止められず、重なったことだけを知らせます。
+- **Controller の条件**：Controller には Dynamic か Kinematic の Body が必要です。Platformer と Patrol は Dynamic に限ります。GridTurn は Turn のシーンだけ、ほかは Realtime のシーンだけで使えます。GridTurn の個体は、X・Y を整数（マスの中心）にし、Body の W・H を 1 以下にします。
 
-1. **Scene** シートをコピーし、コピーしたシートのテーブル名を Map_<SceneID> に変えます（SceneID は英数字と _）。B5:Q20 に F・W・S・K・G で地形を描きます。シートの Play はその地図のシーンを始めます。
-2. **Settings・SceneSettings** に SceneID と Mode = Turn、Renderer = Cell の行を追加します。
-3. **UI・Labels** に Title、Goal、ScoreLabel、CounterLabel を追加します。
-4. **Hierarchy・GameObjects** に Tag が Player、Pickup、Exit の個体を各 1 個追加します。PrefabID に Hero・Collectible・Gateway を使えます。Name は画面の案内文に使います（例：「鍵を取得！」）。
-5. **Input・Bindings** に MoveLeft、MoveRight、MoveUp、MoveDown を割り当てた 4 行を追加します。
-6. 得点が必要なら **Scripts・Rules** に OnCollisionEnter の Other.Tag=Pickup / Other.Tag=Exit などのルールを追加します。
+## 4. ルール
 
-## Realtime シーンを追加する
+- **ルールのまとまり**：
+  - RuleID が同じ行が 1 つのルールです。Order（1 からの連番）の順に実行します。
+  - 同じ RuleID の行は、SceneID・Event・Source をそろえます。
+- **Source**：Self になる個体の Tag です。空欄ならシーン全体のルールで、Self は使えません。
+- **Conditions**：
+  - 同じ RuleID の行がすべて成り立ったときだけ実行します（AND）。行がなければ常に実行します。OR にしたいときは RuleID を分けます。
+  - 条件は発火したときに 1 回だけ評価します。
+- **上限**：1 回の更新で実行する命令は 256 個までです。
 
-VBA を変えずに、同じ SceneID の行を次の表に足します。追加後に Home の「全体を検証」で確認します。
+### 4.1 イベント
 
-1. **Settings・SceneSettings** に SceneID と Mode = Realtime の行を追加します。Home に起動ボタンとデモボタンが現れます。
-2. **UI・Labels** に Title、Goal、ScoreLabel、CounterLabel を追加します。Title がボタン名になります。
-3. **Hierarchy・GameObjects** に Tag が Ball と Paddle の個体を各 1 個、Brick を 1 個以上追加します。PrefabID に Orb・Bat・Brick を使うと既存の見た目と初期位置を流用できます。Brick の座標は Components・Overrides の Transform.X / Y で指定します。
-4. **Input・Bindings** に Left、Right、Up、Down の 4 行を追加します。
-5. 得点や勝敗が必要なら **Scripts・Rules** に同じ SceneID のルールを追加します。ルールがなくても起動できます。
+| Event | いつ | Self と Other |
+|---|---|---|
+| OnStart | シーンが始まったとき（Play・Retry・LoadScene） | |
+| OnAfterUpdate | Realtime は毎ステップの最後、Turn は 1 ターンの最後 | |
+| OnTurn | Turn のシーンで 1 ターン進んだとき | |
+| OnActionDown / OnActionHeld | 操作のキーを押したとき / 押している間 | 条件 `Action` で操作名を見る |
+| OnCollisionEnter | Realtime で、Source の個体がぶつかり始めたとき | Other は相手 |
+| OnTriggerEnter | Source の個体と別の個体が重なり始めたとき（どちらかが Trigger） | Other は相手 |
+| OnInteract | Turn で、GridTurn の個体が Source の個体にぶつかったとき | Self はぶつかられた個体、Other は動いた個体 |
+| OnChoice | 会話の選択肢を選んだとき（Source は空欄） | 条件 `Choice` で ChoiceID を見る |
+| OnTimer | SetTimer のタイマーが満了したとき | 条件 `Timer` でタイマー名を見る |
+| OnDestroy | Source の個体が消える直前 | |
 
-Physics・Assets・Animation・Tilemap の設定は Tag ごとに全 Realtime シーンで共有します。
+### 4.2 命令
 
-## 診断
+| Action | Target | Value | X, Y |
+|---|---|---|---|
+| SetVariable / AddVariable | 変数名 | 設定値 / 加算値 | |
+| SetFlag / ClearFlag | フラグ名 | | |
+| SetVelocity / AddVelocity | Self / Other | | VX, VY（Realtime だけ） |
+| MoveTo | Self / Other | | 座標（Turn は整数） |
+| Jump | Self | 初速 | |
+| Spawn | PrefabID | 向きへの速さ（空欄ならひな型の VX, VY） | Self からの相対位置（Source がなければ絶対座標） |
+| Destroy | Self / Other / ObjectID | | |
+| SetActive | ObjectID | TRUE / FALSE | |
+| Damage | Self / Other | 減らす HP（0 以下で消える） | |
+| PlaySE / PlayBGM / StopBGM | AudioID（StopBGM は空欄） | | |
+| PlayAnim / SetSprite | Self / Other | AnimID / SpriteID | |
+| CameraShake | | 継続ミリ秒 | 揺れ幅 |
+| ShowText | | 表示する文 | |
+| ShowDialogue | | LineID | |
+| SetTimer | タイマー名 | Realtime はミリ秒、Turn はターン数 | |
+| LoadScene | SceneID | | |
+| Win / GameOver | | | |
 
-Home の「全体を検証」で設定を確認し、Debug の B4 と該当表を参照します。プレイ履歴は Turn シーンが PlayLog、Realtime シーンが ArcadeLog に残り、どちらもシーン列があります。マップ版は Turn シーンごとに数え、実効地形と役割の位置が変わると増えます。Profiler の Measurements は Realtime シーンの直近 1 回分で、SceneID 列に対象を示します。Frames は描画回数、Steps は固定幅の更新回数、各 Ms 列は累計時間、MaxDrawMs は最大描画時間です。
+### 4.3 条件
+
+- **Left**：
+  - 個体：`Self.Tag` `Other.Tag` `Self.HP` `Other.HP` `Self.Grounded`
+  - 状態：`Var.<変数名>` `Flag.<名前>` `Count.<Tag>`（生きている個体の数）
+  - イベント：`Action` `Timer` `Choice`
+- **Op**：`EQ` `NE` `LT` `LE` `GT` `GE`
+- **Right**：比べる値です。
+
+## 5. シーン、変数、会話
+
+- **Turn のシーン**：GridTurn の個体が 1 マス動くか、Wait を押したときだけ 1 ターン進みます。キーを押し続けると、300 ミリ秒の後に 150 ミリ秒おきに繰り返します。
+- **会話**：会話の間は世界が止まり、Confirm・MoveUp・MoveDown だけを読みます。
+- **LoadScene**：ステップの終わりに、会話が閉じてから移ります。
+- **変数とフラグの持ち越し**：
+  - Home からの Play はいつも新しいゲームです。
+  - LoadScene では、Scope が Game の変数とフラグを持ち越し、Scene の変数を Initial に戻します。
+  - Retry は、そのシーンに入ったときの状態に戻します。
+
+## 6. 書き出しと読み込み
+
+- **書き出し**：Home の「書き出し」は、第 2 節の定義の表、Map シート、CopilotGuide を、マクロとボタンのない .xlsx に保存します。
+- **読み込み**：Home の「読み込み」とテンプレートのボタンは、.xlsx の定義でこのブックの定義をすべて置き換えます。
+  1. まず全体の検証と同じ規則で調べます。問題があれば何も書き換えません。
+  2. 書き込む前に、今の定義を `%TEMP%\ExcelEngine\backup-<日時>.xlsx` に保存します。
+  3. 書き込みに失敗したら元に戻します。
+- **読み込まないもの**：Components の Schema と CopilotGuide は読み込みません。

@@ -2,9 +2,16 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。計画と進み具合は [v2 実装計画](docs/v2実装計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 5）
+## 現在の状態（段階 6）
 
-[ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には空の 2D シーン **Main** の起動ボタンと「全体を検証」があります。
+[ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には次のものがあります。
+
+- 空の 2D シーン **Main** の起動ボタン
+- 「全体を検証」
+- 書き出しと読み込み
+- 4 本のテンプレートのボタン
+
+テンプレートのボタンを押すと、遊べる作品が読み込まれます。
 
 - **全体を検証** — すべての定義表を読み込み、型、ID の重複、参照先を確認します。問題があれば、そのセルを選択して Home と Debug に理由を表示します。
 - **起動ボタン** — Settings の SceneSettings の 1 行につき 1 つ作られます。押すと Game にビューポートが表示され、Hierarchy の個体が Sprite の図形で描かれます。Realtime のシーンでは固定幅の更新が進み、Body を持つ個体が動きます。Turn のシーンでは、1 マス動くか待つたびに 1 ターンが進みます。Retry と Stop は Game の右上にあります。
@@ -22,7 +29,16 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **会話** — UI の Dialogues と Choices に台詞と選択肢を書き、ルールの ShowDialogue で開きます。Confirm で進み、MoveUp・MoveDown で選択肢を選びます。選ぶと OnChoice が発火し、条件の `Choice` で選んだ ChoiceID を参照できます。会話の間は世界が止まります。
 - **シーンの移動** — ルールの LoadScene で別のシーンへ移ります。Variables の Scope が Game の変数とフラグは持ち越し、Scene の変数は初期値に戻します。Home から Play すると、どのシーンでも新しいゲームとして始まります。
 
-1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
+- **書き出しと読み込み** — 「書き出し」は、定義の表と Map シートと CopilotGuide を、マクロもボタンもない .xlsx に保存します。Copilot などで値を編集した .xlsx を「読み込み」で戻せます。
+  - 読み込みでは、まず全体の検証と同じ規則で .xlsx を調べます。1 か所でも問題があれば何も書き換えません。
+  - 書き込む前に、今の定義を一時フォルダ（`%TEMP%\ExcelEngine`）にバックアップします。書き込みに失敗したら元に戻します。
+- **テンプレート** — Breakout（ブロック崩し）、Platformer（横スクロール）、TopDownShooter（見下ろしシューティング）、DungeonRPG（会話とシーン移動のあるターン制）の 4 本です。`templates/` の .xlsx を読み込みと同じ方法で取り込むので、今の定義はすべて置き換わります。画像と音は `assets/` を相対パスで使います。
+- **Inspector** — ObjectID を書いて「表示」を押すと、部品の全項目の実効値と出所（Schema・Prefab・上書き）が並びます。上書きの列を書き換えて「上書きを反映」を押すと Components の Overrides に書き戻します。空にすると継承値に戻ります。
+- **CopilotGuide** — Copilot 向けの説明です。表と列、部品と項目、イベント・命令・条件の一覧を、エンジンの一覧から生成します。
+
+1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の書き方は [表の仕様](docs/TABLES.md) にまとめています。1.0 の表とは互換がありません。
+
+ブックは `assets/` と `templates/` と同じフォルダに置いて使います。配るときはフォルダごと渡してください。
 
 ## 再生成と検証
 
@@ -34,6 +50,11 @@ powershell.exe -NoProfile -File .\scripts\verify.ps1
 ```
 
 1 行目は [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) のハッシュを照合し、src の UTF-8 ソースと `scripts/tables.ps1` の表を組み込んで、別の Excel でテストします。2 行目は既存の ExcelEngine.xlsm を読み取り専用で開き、保存せずにテストします。どちらも、テスト中に Excel がクラッシュしていないかを Windows のイベントログで確認します。
+
+サンプルの素材とテンプレートは次の 2 本で作り直せます。
+
+- `scripts/gen-assets.ps1`：`assets/` の PNG と WAV を描きます。
+- `scripts/make-templates.ps1`：`scripts/templates/*.ps1` の行から `templates/*.xlsx` を作ります。新しくビルドしたブックに行を流し込み、検証を通してから、エンジンの書き出しで保存します。
 
 描画性能は `powershell.exe -NoProfile -File .\scripts\measure.ps1` で測れます。Excel を表示して箱 1・32・64・128 個を動かし、1 フレームの時間と実際のループの FPS を表にします。`-Animate` を付けると、箱ごとにアニメーションを再生します。
 

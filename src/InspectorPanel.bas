@@ -9,14 +9,24 @@ Private Const IdCell As String = "C4"
 Private Const HeadRow As Long = 7
 Private Const FirstColumn As Long = 2
 Private Const InspectorColumns As Long = 6         ' Component, Property, 実効値, 出所, 上書き, 説明
+Private Const ShownCell As String = "B6"            ' the object the table below belongs to
+Private Const ShownPrefix As String = "表示中の個体："
+' An override of an empty value (AnimID or TargetTag left blank on purpose); a blank cell
+' means no override at all.
+Public Const EmptyOverride As String = "（空欄）"
 
 Private Function InspectorSheet() As Worksheet
     Set InspectorSheet = ThisWorkbook.Worksheets("Inspector")
 End Function
 
 Public Sub ShowInspectorFromSheet()
-    ShowInspector Trim$(CStr(InspectorSheet().Range(IdCell).Value2))
+    ShowInspector CellText(InspectorSheet().Range(IdCell).Value2)
 End Sub
+
+' An error value reads as blank.
+Private Function CellText(ByVal v As Variant) As String
+    If Not IsError(v) Then CellText = Trim$(CStr(v))
+End Function
 
 Public Sub ShowInspector(ByVal objectID As String)
     Dim key As Variant, parts As Variant, prefab As String, data() As Variant, i As Long, c As Long, area As Range
@@ -26,6 +36,7 @@ Public Sub ShowInspector(ByVal objectID As String)
     Require Len(objectID) > 0, "Inspector の " & IdCell & " に ObjectID を書いてください"
     Require Objects.Exists(objectID), objectID & " は Hierarchy にない ID です"
     WriteText InspectorSheet().Range(IdCell), objectID
+    WriteText InspectorSheet().Range(ShownCell), ShownPrefix & objectID
     prefab = CStr(Objects(objectID)("PrefabID"))
     ReDim data(1 To Schema.Count + 1, 1 To InspectorColumns)
     data(1, 1) = "Component"
@@ -43,7 +54,10 @@ Public Sub ShowInspector(ByVal objectID As String)
         data(i, 4) = SourceOf(objectID, prefab, CStr(key))
         If data(i, 4) <> "部品なし" Then data(i, 3) = ComponentValue(objectID, prefab, CStr(key))
         If ObjectOverrides.Exists(objectID) Then
-            If ObjectOverrides(objectID).Exists(key) Then data(i, 5) = ObjectOverrides(objectID)(key)
+            If ObjectOverrides(objectID).Exists(key) Then
+                data(i, 5) = ObjectOverrides(objectID)(key)
+                If IsEmpty(data(i, 5)) Then data(i, 5) = EmptyOverride
+            End If
         End If
         data(i, 6) = Schema(key)("Description")
     Next
@@ -96,24 +110,32 @@ Public Function SourceOf(ByVal objectID As String, ByVal prefab As String, ByVal
     SourceOf = "Schema"
 End Function
 
-' Each row with an override makes or changes its Overrides row; an empty one removes it.
+' Each row with an override makes or changes its Overrides row; an empty one removes it,
+' and EmptyOverride writes a row with no value.
 Public Sub ApplyInspector()
     Dim objectID As String, r As Long, component As String, propName As String, value As Variant
     Dim tbl As ListObject, found As Long
     On Error GoTo problem
-    objectID = Trim$(CStr(InspectorSheet().Range(IdCell).Value2))
+    objectID = CellText(InspectorSheet().Range(IdCell).Value2)
     Require Len(objectID) > 0, "Inspector の " & IdCell & " に ObjectID を書いてください"
     Require InspectorSheet().Cells(HeadRow, FirstColumn).Value2 = "Component", "先に「表示」で Inspector を開いてください"
+    Require CStr(InspectorSheet().Range(ShownCell).Value2) = ShownPrefix & objectID, IdCell & " の " & objectID & " は表示中の個体と違います。「表示」を押してから上書きを編集してください"
     Set tbl = TableOf("Components", "Overrides", "ObjectID Component Property Value")
+    If Not tbl.AutoFilter Is Nothing Then
+        If tbl.AutoFilter.FilterMode Then tbl.AutoFilter.ShowAllData
+    End If
     r = HeadRow + 1
-    Do While Len(CStr(InspectorSheet().Cells(r, FirstColumn).Value2)) > 0
-        component = CStr(InspectorSheet().Cells(r, FirstColumn).Value2)
-        propName = CStr(InspectorSheet().Cells(r, FirstColumn + 1).Value2)
+    Do While Len(CellText(InspectorSheet().Cells(r, FirstColumn).Value2)) > 0
+        component = CellText(InspectorSheet().Cells(r, FirstColumn).Value2)
+        propName = CellText(InspectorSheet().Cells(r, FirstColumn + 1).Value2)
         value = InspectorSheet().Cells(r, FirstColumn + 4).Value2
         If VarType(value) = vbString Then
             If Len(value) = 0 Then value = Empty
         End If
         found = OverrideRow(tbl, objectID, component, propName)
+        If VarType(value) = vbString Then
+            If value = EmptyOverride Then value = Null
+        End If
         If IsEmpty(value) Then
             If found > 0 Then RemoveRow tbl, found
         Else
@@ -139,12 +161,12 @@ Private Function OverrideRow(ByVal tbl As ListObject, ByVal objectID As String, 
     Dim data As Variant, r As Long
     If tbl.DataBodyRange Is Nothing Then Exit Function
     If tbl.DataBodyRange.Rows.Count = 1 Then
-        If CStr(tbl.DataBodyRange.Cells(1, 1).Value2) = objectID And CStr(tbl.DataBodyRange.Cells(1, 2).Value2) = component And CStr(tbl.DataBodyRange.Cells(1, 3).Value2) = propName Then OverrideRow = 1
+        If CellText(tbl.DataBodyRange.Cells(1, 1).Value2) = objectID And CellText(tbl.DataBodyRange.Cells(1, 2).Value2) = component And CellText(tbl.DataBodyRange.Cells(1, 3).Value2) = propName Then OverrideRow = 1
         Exit Function
     End If
     data = tbl.DataBodyRange.Resize(, 3).Value2
     For r = 1 To UBound(data, 1)
-        If CStr(data(r, 1)) = objectID And CStr(data(r, 2)) = component And CStr(data(r, 3)) = propName Then
+        If CellText(data(r, 1)) = objectID And CellText(data(r, 2)) = component And CellText(data(r, 3)) = propName Then
             OverrideRow = r
             Exit Function
         End If
@@ -155,13 +177,16 @@ End Function
 Private Sub RemoveRow(ByVal tbl As ListObject, ByVal r As Long)
     If tbl.ListRows.Count = 1 Then
         tbl.DataBodyRange.ClearContents
+        tbl.DataBodyRange.NumberFormat = "General"
     Else
         tbl.ListRows(r).Delete
     End If
 End Sub
 
 Private Sub WriteValue(ByVal cell As Range, ByVal value As Variant)
-    If VarType(value) = vbString Then
+    If IsNull(value) Then
+        cell.ClearContents
+    ElseIf VarType(value) = vbString Then
         WriteText cell, CStr(value)
     Else
         cell.NumberFormat = "General"
@@ -171,6 +196,12 @@ End Sub
 
 Private Sub ClearInspector()
     With InspectorSheet()
+        .Range(ShownCell).ClearContents
         .Range(.Cells(HeadRow, FirstColumn), .Cells(HeadRow + 200, FirstColumn + InspectorColumns - 1)).Clear
     End With
+End Sub
+
+' After an import the table shown no longer matches the definitions.
+Public Sub ClearInspectorView()
+    ClearInspector
 End Sub
