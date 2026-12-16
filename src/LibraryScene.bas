@@ -54,7 +54,7 @@ Public Function LoadMap() As Boolean
     StartX = 0
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)
-        If obj("Enabled") Then
+        If obj("Enabled") And obj("SceneID") = "Library" Then
             x = obj("Transform.X")
             y = obj("Transform.Y")
             glyph = obj("CellRenderer.Glyph")

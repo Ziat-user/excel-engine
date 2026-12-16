@@ -23,10 +23,14 @@ Private Sub TrackVersion()
     End With
 End Sub
 
-Private Sub Finish(ByVal result As String)
+Public Sub Finish(ByVal result As String)
     ReleaseKeys
     If Not playing Then Exit Sub
     playing = False
+    If arcade Then
+        RecordArcade result
+        Exit Sub
+    End If
     With ThisWorkbook.Sheets("Debug").ListObjects("PlayLog").ListRows.Add.Range
         .Cells(1, 1).Resize(1, 6).Value = Array(started, version, result, steps, Best, bumps)
         .Cells(1, 1).NumberFormat = "yyyy/mm/dd hh:mm:ss"
@@ -37,6 +41,7 @@ End Sub
 Public Sub Fail(ByVal reason As String)
     On Error Resume Next
     ReleaseKeys
+    If arcade Then HideActors
     playing = False
     ready = False
     ThisWorkbook.Sheets("Scene").Activate
@@ -45,12 +50,26 @@ Public Sub Fail(ByVal reason As String)
 End Sub
 
 Public Sub Play()
+    Launch False
+End Sub
+
+Public Sub PlayArcade()
+    Launch True
+End Sub
+
+Private Sub Launch(ByVal realtime As Boolean)
     On Error GoTo problem
     If ready Then Exit Sub
     Set origin = ThisWorkbook.Sheets("Scene")
     If ActiveSheet.Name = "Home" Then Set origin = ActiveSheet
-    If Not LoadMap() Then Exit Sub
-    TrackVersion
+    arcade = realtime
+    If arcade Then
+        If Not LoadObjects(Dict()) Then Exit Sub
+        LoadArena
+    Else
+        If Not LoadMap() Then Exit Sub
+        TrackVersion
+    End If
     Set screen = ThisWorkbook.Sheets("Game")
     ready = True
     screen.Activate
@@ -67,7 +86,11 @@ Private Sub BeginRun()
     bumps = 0
     card = False
     started = Now
-    DrawStart
+    If arcade Then
+        ResetArena
+    Else
+        DrawStart
+    End If
     playing = True
     ResumeGame
 End Sub
@@ -75,7 +98,7 @@ End Sub
 Public Sub Retry()
     On Error GoTo problem
     If Not ready Then
-        Play
+        Launch arcade
         Exit Sub
     End If
     Finish "Retry"
@@ -89,6 +112,7 @@ Public Sub LeaveGame()
     On Error GoTo problem
     ready = False
     Finish "Stop"
+    If arcade Then HideActors
     Exit Sub
 problem:
     Fail Err.Description

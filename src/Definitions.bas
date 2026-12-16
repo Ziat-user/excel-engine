@@ -6,15 +6,15 @@ Public ObjectsByID As Object
 Private propertySpecs As Object, templates As Object, individual As Object
 Private location As String
 
-Private Function Dict() As Object
+Public Function Dict() As Object
     Set Dict = CreateObject("Scripting.Dictionary")
 End Function
 
-Private Sub Require(ByVal ok As Boolean, ByVal message As String)
+Public Sub Require(ByVal ok As Boolean, ByVal message As String)
     If Not ok Then Err.Raise vbObjectError + 101, , message
 End Sub
 
-Private Function RowsOf(ByVal tabName As String, ByVal tableName As String, ByVal headers As String) As Collection
+Public Function RowsOf(ByVal tabName As String, ByVal tableName As String, ByVal headers As String) As Collection
     Dim tbl As ListObject, names, data, r As Long, c As Long, row As Object
     Set RowsOf = New Collection
     location = tabName & " / " & tableName
@@ -111,6 +111,7 @@ Private Sub ResolveObject(ByVal obj As Object, ByVal anchors As Object)
     parent = id
     Do While Len(parent) > 0
         Require ObjectsByID.Exists(parent), "親が存在しません " & parent
+        Require ObjectsByID(parent)("SceneID") = obj("SceneID"), "親は同一シーンに限ります"
         Require Not chain.Exists(parent), "親子関係が循環しています"
         chain.Add parent, True
         If Not ObjectsByID(parent)("Active") Then obj("Enabled") = False
@@ -139,7 +140,7 @@ Public Function LoadObjects(ByVal anchors As Object) As Boolean
         location = row("Source")
         CheckID row("ID")
         Require Not ObjectsByID.Exists(row("ID")), "ID が重複しています"
-        Require row("SceneID") = "Library", "未登録の SceneID です"
+        Require row("SceneID") = "Library" Or row("SceneID") = "Breakout", "未登録の SceneID です"
         Require VarType(row("Active")) = vbBoolean, "Active は TRUE または FALSE です"
         row.Add "Enabled", True
         ObjectsByID.Add row("ID"), row

@@ -8,7 +8,7 @@ function Assert-Equal($actual,$expected,$case) {
     if ("$actual" -cne "$expected") { throw "$case expected [$expected] got [$actual]" }
 }
 function Invoke-Moves([string[]]$actions) {
-    foreach ($action in $actions) { $excel.Run("'$($wb.Name)'!$action") }
+    foreach ($action in $actions) { Write-Verbose $action; $excel.Run("'$($wb.Name)'!$action") }
 }
 function Assert-Rejected($address) {
     $game.Activate()
@@ -145,7 +145,6 @@ $hier.Range('G9').Value2 = 'FALSE'
 Invoke-Moves Play
 Assert-Equal $game.Range('H8').Value2 'F' 'inactive ancestor'
 Invoke-Moves StopGame
-Invoke-Moves StopGame
 $hier.Range('F6').ClearContents()
 $inspect.Activate()
 Assert-Equal $inspect.Range('F8').Text 'Schema' 'glyph default source'
@@ -162,4 +161,45 @@ Invoke-Moves Play,GoDown,GoDown
 Assert-Equal $game.Range('S10').Value2 1 'barrier blocks movement'
 Assert-Equal $game.Range('B6').Value2 '?' 'default glyph during motion'
 Invoke-Moves StopGame
+$homeTab.Activate()
+Invoke-Moves PlayArcade
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'arcade launch'
+Assert-Equal $game.Range('U10').Value2 20 'brick count'
+$ball = $game.Shapes.Item('Actor_1')
+$bat = $game.Shapes.Item('Actor_2')
+$initial = $ball.Left
+$paddle = $bat.Left
+Invoke-Moves GoRight
+if ($bat.Left -le $paddle) { throw 'Paddle input ignored' }
+Invoke-Moves GoUp
+Start-Sleep -Milliseconds 1250
+Invoke-Moves GoDown
+Start-Sleep -Milliseconds 250
+if ($ball.Left -le $initial) { throw 'Clock did not advance' }
+$paused = $ball.Left
+Start-Sleep -Milliseconds 150
+Assert-Equal $ball.Left $paused 'paused position'
+Invoke-Moves Retry
+Assert-Equal $ball.Left $initial 'retry restores positions'
+Invoke-Moves GoUp
+Start-Sleep -Milliseconds 1100
+Invoke-Moves GoDown
+$other = $excel.Workbooks.Add()
+$paused = $ball.Left
+Start-Sleep -Milliseconds 160
+Assert-Equal $ball.Left $paused 'inactive workbook freezes clock'
+$other.Close($false)
+$wb.Activate()
+Invoke-Moves GoUp
+Start-Sleep -Milliseconds 1150
+Invoke-Moves GoDown
+Write-Output "paused=$paused now=$($ball.Left) $($game.Range('S14').Text) $($debug.Range('B4').Text)"
+if ([Math]::Abs($ball.Left - $paused) -lt 1) { throw 'Clock did not resume' }
+Invoke-Moves StopGame
+
+$stopped = $ball.Left
+Start-Sleep -Milliseconds 160
+Assert-Equal $ball.Left $stopped 'stop cancels clock'
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'arcade origin'
+if ($wb.Sheets.Item('Profiler').Range('G6').Value2 -le 0) { throw 'Missing renderer metrics' }
 Write-Output 'Excel integration tests passed'
