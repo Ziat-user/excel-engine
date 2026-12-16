@@ -34,18 +34,6 @@ foreach ($name in 'Home','Hierarchy','Prefabs','Components','Inspector','Assets'
     Set-Label $tab 'B2:H2' "EXCEL ENGINE    /    $name" $navy $white 14
 }
 $homeTab = $wb.Sheets.Item('Home')
-Set-Label $homeTab 'B4:H5' '01    /    閉館後の図書館                                      02    /    ブロック崩し' $teal $white 16
-Set-Label $homeTab 'B6:H7' '図書館は矢印キーで移動。ブロック崩しは ↑ で発射、← → でパドルを操作、↓ で一時停止。'
-Add-Action $homeTab 'B9:C10' '図書館    /    Play' 'Play' $teal
-Add-Action $homeTab 'D9:E10' 'ブロック崩し    /    Play' 'PlayArcade' $navy
-Add-Action $homeTab 'F9:H10' 'Scene    /    地形を編集' 'OpenScene' $navy
-Set-Label $homeTab 'B13:H13' '制作の流れ' $navy $white
-Set-Label $homeTab 'B14:C15' '01    Hierarchy' $teal $white
-Set-Label $homeTab 'D14:H15' '個体の ID・親・役割・使用する Prefab を指定します。'
-Set-Label $homeTab 'B16:C17' '02    Prefabs' $teal $white
-Set-Label $homeTab 'D16:H17' '共通の表示記号や座標をまとめて変更します。'
-Set-Label $homeTab 'B18:C19' '03    Components' $teal $white
-Set-Label $homeTab 'D18:H19' 'Overrides の行を追加して特定の個体だけを調整します。'
 $entities = @('Orb|Breakout|ボール||Orb|TRUE|Ball','Bat|Breakout|パドル||Bat|TRUE|Paddle')
 $positions = @()
 for ($i = 0; $i -lt 20; $i++) {

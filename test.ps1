@@ -19,6 +19,7 @@ function Assert-Rejected($address) {
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'startup'
 Invoke-Moves CheckProject
 if ($debug.Range('B4').Text -notlike '*検証 OK*20 個*') { throw $debug.Range('B4').Text }
+Assert-Equal $wb.Sheets.Item('Home').Range('D10').Text $debug.Range('B4').Text 'home status'
 $preview = $wb.Sheets.Item('Inspector')
 $preview.Activate()
 $preview.Range('G8').Value2 = 'V'

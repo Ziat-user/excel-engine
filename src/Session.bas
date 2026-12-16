@@ -214,7 +214,7 @@ Public Sub CheckProject()
 report:
     arcade = False
     On Error Resume Next
-    ThisWorkbook.Sheets("Home").Range("D24").Value2 = reason
+    ThisWorkbook.Sheets("Home").Range("D10").Value2 = reason
     ThisWorkbook.Sheets("Debug").Range("B4").Value2 = reason
     Exit Sub
 problem:

@@ -64,9 +64,6 @@ Add-StudioTable Input Bindings '同一シーン内で Key と Action を 1 対 1
     'Breakout|Up|Launch'
     'Breakout|Down|Pause'
 )
-Add-Action $homeTab 'B21:C22' '自動デモ    /    20 個' 'DemoArcade' $teal
-Add-Action $homeTab 'D21:E22' 'Scripts    /    得点設定' 'OpenRules' $navy
-Add-Action $homeTab 'F21:H22' 'Inspector    /    設定を確認' 'InspectObjects' $navy
 # Named formulas stay inside Excel. Only the documented gauge output is read at runtime.
 $fn = $wb.Sheets.Item('Functions')
 $null = $wb.Names.Add('CLAMP','=LAMBDA(val,low,high,MIN(high,MAX(low,val)))')
@@ -129,8 +126,15 @@ $wb.Sheets.Item('Settings').Range('G7:H7').Validation.Add(3,1,1,'TRUE,FALSE')
 Set-Label $wb.Sheets.Item('Settings') 'B10:H11' 'Hybrid はセル背景と図形、Shape は図形背景、Cell は文字で表示します。Off でも得点と残数は表示します。'
 Set-Label $wb.Sheets.Item('Settings') 'B13:H14' 'Sound はブロックを消したときの通知音、Effects はボールの色アニメーションです。'
 Set-Label $homeTab 'B2:H2' 'EXCEL ENGINE    /    1.0' $navy $white 14
-Add-Action $homeTab 'B24:C25' '全体を検証' 'CheckProject' $navy
-Set-Label $homeTab 'D24:H25' '検証結果は Debug に表示されます'
+# Home holds only launchers, editor shortcuts and the validation status in D10.
+Add-Action $homeTab 'B4:C5' '図書館' 'Play' $teal
+Add-Action $homeTab 'D4:E5' 'ブロック崩し' 'PlayArcade' $teal
+Add-Action $homeTab 'F4:H5' '自動デモ' 'DemoArcade' $teal
+Add-Action $homeTab 'B7:C8' 'Scene' 'OpenScene' $navy
+Add-Action $homeTab 'D7:E8' 'Scripts' 'OpenRules' $navy
+Add-Action $homeTab 'F7:H8' 'Inspector' 'InspectObjects' $navy
+Add-Action $homeTab 'B10:C11' '全体を検証' 'CheckProject' $navy
+Set-Label $homeTab 'D10:H11' ''
 Set-Label $wb.Sheets.Item('Profiler') 'B9:H9' '直近の実行    /    1 フレームあたり' $navy $white
 $wb.Sheets.Item('Profiler').Range('B10:D10').Value2 = @('平均描画 ms','平均物理 ms','更新 / 描画')
 $wb.Sheets.Item('Profiler').Range('B11').Formula = '=IFERROR(G6/C6,0)'
