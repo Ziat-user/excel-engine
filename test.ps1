@@ -17,9 +17,32 @@ function Assert-Rejected($address) {
     if ($debug.Range('B4').Text -notlike "Scene!$address *") { throw $debug.Range('B4').Text }
 }
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'startup'
+$homeTab = $wb.Sheets.Item('Home')
+function Get-Launchers {
+    $found = @()
+    for ($i = 1; $i -le $homeTab.Shapes.Count; $i++) {
+        $shape = $homeTab.Shapes.Item($i)
+        if ($shape.Name -like 'Launch_*' -or $shape.Name -like 'Demo_*') {
+            $found += "$($shape.Name)=$($shape.TextFrame.Characters().Text)@$($shape.TopLeftCell.Address(0,0))"
+        }
+    }
+    $found -join ','
+}
+# Checked before any macro runs, so this covers the launchers generated at build time.
+Assert-Equal (Get-Launchers) 'Launch_Library=閉館後の図書館@B10,Launch_Breakout=ブロック崩し@D10,Demo_Breakout=ブロック崩し    /    デモ@F10' 'home launchers'
 Invoke-Moves CheckProject
 if ($debug.Range('B4').Text -notlike '*検証 OK*20 個*') { throw $debug.Range('B4').Text }
-Assert-Equal $wb.Sheets.Item('Home').Range('D10').Text $debug.Range('B4').Text 'home status'
+Assert-Equal $homeTab.Range('D7').Text $debug.Range('B4').Text 'home status'
+# A new SceneSettings row gets a launcher at once; the runtime reports it as unsupported.
+$sceneTable = $wb.Sheets.Item('Settings').ListObjects.Item('SceneSettings')
+$extra = $sceneTable.ListRows.Add()
+$extra.Range.Value2 = @('Pinball','Turn',20,5,'Cell',$false,$false)
+if ((Get-Launchers) -notlike '*,Launch_Pinball=Pinball@B13') { throw (Get-Launchers) }
+$null = $excel.Run("'$($wb.Name)'!PlayScene", 'Pinball')
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'unsupported scene stays home'
+Assert-Equal $homeTab.Range('D7').Text '未対応のシーン    /    Pinball' 'unsupported scene status'
+$extra.Delete()
+Assert-Equal (Get-Launchers) 'Launch_Library=閉館後の図書館@B10,Launch_Breakout=ブロック崩し@D10,Demo_Breakout=ブロック崩し    /    デモ@F10' 'launcher removed'
 $preview = $wb.Sheets.Item('Inspector')
 $preview.Activate()
 $preview.Range('G8').Value2 = 'V'

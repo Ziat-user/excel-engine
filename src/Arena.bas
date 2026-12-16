@@ -274,10 +274,14 @@ End Sub
 
 ' A repeatable demo drives the same fixed-step simulation without wall-clock delays.
 Public Sub DemoArcade()
+    DemoScene "Breakout"
+End Sub
+
+Public Sub DemoScene(ByVal sceneID As String)
     Dim before As Long, target As Double, dx As Long
     On Error GoTo problem
     If playing Then Exit Sub
-    PlayArcade
+    PlayScene sceneID
     If Not playing Or Not arcade Then Exit Sub
     Do While playing And ticks < 12000
         before = remaining

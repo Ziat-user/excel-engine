@@ -1,6 +1,6 @@
 Option Explicit
 
-Public playing As Boolean, screen As Worksheet
+Public playing As Boolean, screen As Worksheet, sceneNow As String
 Private ready As Boolean, launching As Boolean
 Private px As Long, py As Long, card As Boolean, steps As Long, bumps As Long
 Private started As Date, version As Long
@@ -52,16 +52,29 @@ Public Sub Fail(ByVal reason As String)
 End Sub
 
 Public Sub Play()
-    Launch False
+    PlayScene "Library"
 End Sub
 
 Public Sub PlayArcade()
-    Launch True
+    PlayScene "Breakout"
 End Sub
 
-Private Sub Launch(ByVal realtime As Boolean)
+' Every launcher goes through here. The runtime still implements only these two scenes.
+Public Sub PlayScene(ByVal sceneID As String)
+    Select Case sceneID
+        Case "Library": Launch sceneID, False
+        Case "Breakout": Launch sceneID, True
+        Case Else
+            On Error Resume Next
+            ThisWorkbook.Sheets("Home").Range(HomeStatus).Value2 = "未対応のシーン    /    " & sceneID
+            ThisWorkbook.Sheets("Debug").Range("B4").Value2 = "未対応のシーン    /    " & sceneID
+    End Select
+End Sub
+
+Private Sub Launch(ByVal sceneID As String, ByVal realtime As Boolean)
     On Error GoTo problem
     If launching Or playing Then Exit Sub
+    sceneNow = sceneID
     Set origin = ThisWorkbook.Sheets("Scene")
     If ActiveSheet.Name = "Home" Then Set origin = ActiveSheet
     arcade = realtime
@@ -72,8 +85,8 @@ Private Sub Launch(ByVal realtime As Boolean)
         If Not LoadMap() Then Exit Sub
         TrackVersion
     End If
-    LoadPresentation IIf(arcade, "Breakout", "Library")
-    LoadRules IIf(arcade, "Breakout", "Library")
+    LoadPresentation sceneID
+    LoadRules sceneID
     Set screen = ThisWorkbook.Sheets("Game")
     ready = True
     launching = True
@@ -106,7 +119,7 @@ End Sub
 Public Sub Retry()
     On Error GoTo problem
     If Not ready Then
-        Launch arcade
+        PlayScene IIf(Len(sceneNow) > 0, sceneNow, "Library")
         Exit Sub
     End If
     Finish "Retry"
@@ -195,6 +208,7 @@ Public Sub CheckProject()
     Dim reason As String
     On Error GoTo problem
     If playing Or ActiveSheet.Name = "Game" Then Exit Sub
+    RefreshHome
     arcade = False
     If Not LoadMap() Then
         reason = ThisWorkbook.Sheets("Debug").Range("B4").Value2
@@ -214,7 +228,7 @@ Public Sub CheckProject()
 report:
     arcade = False
     On Error Resume Next
-    ThisWorkbook.Sheets("Home").Range("D10").Value2 = reason
+    ThisWorkbook.Sheets("Home").Range(HomeStatus).Value2 = reason
     ThisWorkbook.Sheets("Debug").Range("B4").Value2 = reason
     Exit Sub
 problem:

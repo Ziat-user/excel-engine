@@ -23,7 +23,7 @@ Private Sub Workbook_BeforeClose(Cancel As Boolean)
         ' Do not unload the VBA project from a nested DoEvents callback.
         Cancel = True
         StopGame
-        Me.Sheets("Home").Range("D10").Value2 = "プレイを停止しました。もう一度閉じてください。"
+        Me.Sheets("Home").Range(HomeStatus).Value2 = "プレイを停止しました。もう一度閉じてください。"
         Me.Sheets("Home").Activate
         Exit Sub
     End If
@@ -53,7 +53,8 @@ Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal Target As Range)
             Exit Sub
     End Select
     On Error Resume Next
-    Me.Sheets("Home").Range("D10").Value2 = "変更後は再検証してください"
+    Me.Sheets("Home").Range(HomeStatus).Value2 = "変更後は再検証してください"
     Me.Sheets("Scene").Range("S14").Value2 = "編集後は Play で再検証してください"
     Me.Sheets("Debug").Range("B4").Value2 = "編集後のマップは未検証です"
+    If Sh.Name = "Settings" Or Sh.Name = "UI" Then RefreshHome
 End Sub

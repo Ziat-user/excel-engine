@@ -22,7 +22,7 @@
 | シート・表 | 入力と制約 |
 |---|---|
 | Input・Bindings | Left、Right、Up、Down に各 1 操作を割り当てます。左右は MoveLeft / MoveRight、図書館の上下は MoveUp / MoveDown、ブロック崩しの残り 2 操作は Launch / Pause です。 |
-| Settings・SceneSettings | Library は Turn・Cell 固定。Breakout は Realtime、StepMs は 10〜50、MaxSteps は 1〜12 の整数です。Renderer は Hybrid / Shape / Cell / Off。Sound と Effects は論理値です。 |
+| Settings・SceneSettings | Library は Turn・Cell 固定。Breakout は Realtime、StepMs は 10〜50、MaxSteps は 1〜12 の整数です。Renderer は Hybrid / Shape / Cell / Off。Sound と Effects は論理値です。各行が Home の起動ボタンになります。1.0 の VBA が実行できるのは Library と Breakout だけで、それ以外の SceneID は「未対応のシーン」と表示します。 |
 | Physics・Bodies | Tag ごとの矩形の幅と高さは 0.2〜16 マス。Ball の VX、VY は毎秒 −60〜60 マス、初期 VY は負数。Gravity は −30〜30、パドル反射の Bounce は 0.2〜1。壁は完全反射、パドルでは初速の高さ方向の速さを下限とします。Paddle は入力で水平移動し Brick は静止します。 |
 | Functions | H6〜H8 は DISTANCE、CLAMP、LERP の例。C12:D12 はエンジンが残数と初期数を書き込み、H12 の 0〜1 の値をゲージに反映します。座標への式の入力は受け付けません。 |
 
