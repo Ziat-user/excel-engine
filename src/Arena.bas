@@ -6,7 +6,7 @@ Public actors As Object, orb As Object, bat As Object
 Public points As Double, remaining As Long, totalBricks As Long
 Public ticks As Long, frameCount As Long, inputMs As Double, physicsMs As Double, drawMs As Double, peakDraw As Double
 Private arenaStart As Date
-Private definitions As Object
+Private definitions As Object, deferred As Object
 
 Public Function NumericField(ByVal row As Object, ByVal key As String, ByVal lo As Double, ByVal hi As Double) As Double
     Dim v As Variant
@@ -31,7 +31,7 @@ Private Function MakeActor(ByVal obj As Object) As Object
     a.Add "H", spec("Height") / 2
     a.Add "VX", spec("VX")
     a.Add "VY", spec("VY")
-    a.Add "Active", True
+    a.Add "Active", obj("Enabled")
     Require a("X") >= 0.5 + a("W") And a("X") <= 16.5 - a("W") And a("Y") >= 0.5 + a("H") And a("Y") <= 16.5 - a("H"), obj("ID") & " が盤外です"
     Set MakeActor = a
 End Function
@@ -79,16 +79,16 @@ Public Sub LoadArena()
     totalBricks = 0
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)
-        If obj("SceneID") = "Breakout" And obj("Enabled") Then
+        If obj("SceneID") = "Breakout" And (obj("Enabled") Or obj("Tag") = "Brick") Then
             Set actor = MakeActor(obj)
             Select Case obj("Tag")
                 Case "Ball": ballCount = ballCount + 1
                 Case "Paddle": batCount = batCount + 1
-                Case "Brick": totalBricks = totalBricks + 1
+                Case "Brick": If actor("Active") Then totalBricks = totalBricks + 1
                 Case Else: Require False, "未対応の Tag " & obj("Tag")
             End Select
             For Each other In definitions.Keys
-                Require Not Overlaps(actor, definitions(other)), id & " と " & other & " が重なっています"
+                If actor("Active") And definitions(other)("Active") Then Require Not Overlaps(actor, definitions(other)), id & " と " & other & " が重なっています"
             Next
             definitions.Add id, actor
         End If
@@ -99,6 +99,7 @@ End Sub
 Public Sub ResetArena()
     Dim id As Variant, a As Object, key As Variant
     Set actors = Dict()
+    Set deferred = Dict()
     For Each id In definitions.Keys
         Set a = Dict()
         For Each key In definitions(id).Keys
@@ -114,6 +115,7 @@ Public Sub ResetArena()
     frameCount = 0: ticks = 0
     inputMs = 0: physicsMs = 0: drawMs = 0: peakDraw = 0
     arenaStart = Now
+    ResetRules
     PrepareArena
     PaintArena
 End Sub
@@ -171,6 +173,7 @@ Private Sub Impact(ByVal other As Object, ByVal oldX As Double, ByVal oldY As Do
         orb("VY") = orb("VY") * bodies("Ball")("Bounce")
         BounceAxis "Y", -1
         If orb("VY") > bodies("Ball")("VY") Then orb("VY") = bodies("Ball")("VY")
+        Fire "OnCollisionEnter", "Paddle", other("ID")
         Exit Sub
     End If
     If dy = 0 Then dy = -Sgn(orb("VY")) * h
@@ -181,9 +184,26 @@ Private Sub Impact(ByVal other As Object, ByVal oldX As Double, ByVal oldY As Do
         orb("Y") = other("Y") + Sgn(dy) * h
         BounceAxis "Y", Sgn(dy)
     End If
-    other("Active") = False
-    remaining = remaining - 1
-    points = points + 100
+    Fire "OnCollisionEnter", "Brick", other("ID")
+End Sub
+
+Public Sub SetBrick(ByVal id As String, ByVal enabled As Boolean)
+    Dim key As Variant
+    If actors(id)("Active") = enabled Then Exit Sub
+    If enabled Then
+        For Each key In actors.Keys
+            If actors(key)("Active") Then
+                If Overlaps(actors(id), actors(key)) Then
+                    If actors(key)("Tag") = "Brick" Then Require False, "生成位置が重なります " & id
+                    deferred(id) = True
+                    Exit Sub
+                End If
+            End If
+        Next
+    End If
+    If deferred.Exists(id) Then deferred.Remove id
+    actors(id)("Active") = enabled
+    remaining = remaining + IIf(enabled, 1, -1)
 End Sub
 
 ' Axis-aligned rectangles. Substeps limit travel to half the smallest supported width.
@@ -192,6 +212,10 @@ Public Sub StepArena()
     Dim oldX As Double, oldY As Double, leftEdge As Double, rightEdge As Double
     Dim t As Double
     t = ClockSeconds()
+    For Each id In deferred.Keys
+        SetBrick CStr(id), True
+    Next
+    BeginUpdate
     ticks = ticks + 1
     dt = arenaConfig("StepMs") / 1000
     orb("VY") = ClampValue(orb("VY") + bodies("Ball")("Gravity") * dt, -60, 60)
@@ -224,12 +248,14 @@ Public Sub StepArena()
         Next
         If remaining = 0 Or orb("Y") > 16.5 Then Exit For
     Next
+    If deferred.Count = 0 Then Fire "OnAfterUpdate"
     physicsMs = physicsMs + (ClockSeconds() - t) * 1000
-    If remaining = 0 Or orb("Y") > 16.5 Then
+    If resultRequested Or orb("Y") > 16.5 Then
         running = False
         PaintArena
-        screen.Range("S14").Value2 = IIf(remaining = 0, "CLEAR", "GAME OVER") & "    /    " & points & " 点"
-        Finish IIf(remaining = 0, "Clear", "Miss")
+        screen.Range("S7").Value2 = "RESULT"
+        screen.Range("S14").Value2 = IIf(resultRequested, "CLEAR", "GAME OVER") & "    /    " & points & " 点"
+        Finish IIf(resultRequested, "Clear", "Miss")
     End If
 End Sub
 
@@ -242,4 +268,27 @@ Public Sub RecordArcade(ByVal result As String)
         .Value = Array(arenaStart, result, points, remaining, ticks)
         .Cells(1, 1).NumberFormat = "yyyy/mm/dd hh:mm:ss"
     End With
+End Sub
+
+' A repeatable demo drives the same fixed-step simulation without wall-clock delays.
+Public Sub DemoArcade()
+    Dim before As Long, target As Double, dx As Long
+    On Error GoTo problem
+    If playing Then Exit Sub
+    PlayArcade
+    If Not playing Or Not arcade Then Exit Sub
+    Do While playing And ticks < 12000
+        before = remaining
+        If orb("VY") > 0 Then
+            target = orb("X") + IIf((ticks \ 100) Mod 2 = 0, 0.7, -0.7)
+            dx = Sgn(target - bat("X"))
+            If Abs(target - bat("X")) > 0.5 Then bat("X") = ClampValue(bat("X") + dx, 0.5 + bat("W"), 16.5 - bat("W"))
+        End If
+        StepArena
+        If playing And (remaining <> before Or ticks Mod 50 = 0) Then PaintArena
+    Loop
+    If playing Then screen.Range("S14").Value2 = "デモ上限に到達。↑ で手動再開"
+    Exit Sub
+problem:
+    Fail Err.Description
 End Sub

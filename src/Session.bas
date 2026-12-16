@@ -1,7 +1,7 @@
 Option Explicit
 
 Public playing As Boolean, screen As Worksheet
-Private ready As Boolean
+Private ready As Boolean, launching As Boolean
 Private px As Long, py As Long, card As Boolean, steps As Long, bumps As Long
 Private started As Date, version As Long
 Private origin As Worksheet
@@ -42,6 +42,8 @@ Public Sub Fail(ByVal reason As String)
     On Error Resume Next
     ReleaseKeys
     If arcade Then HideActors
+    launching = False
+    running = False
     playing = False
     ready = False
     ThisWorkbook.Sheets("Scene").Activate
@@ -59,7 +61,7 @@ End Sub
 
 Private Sub Launch(ByVal realtime As Boolean)
     On Error GoTo problem
-    If ready Then Exit Sub
+    If launching Or playing Then Exit Sub
     Set origin = ThisWorkbook.Sheets("Scene")
     If ActiveSheet.Name = "Home" Then Set origin = ActiveSheet
     arcade = realtime
@@ -70,9 +72,12 @@ Private Sub Launch(ByVal realtime As Boolean)
         If Not LoadMap() Then Exit Sub
         TrackVersion
     End If
+    LoadRules IIf(arcade, "Breakout", "Library")
     Set screen = ThisWorkbook.Sheets("Game")
     ready = True
+    launching = True
     screen.Activate
+    launching = False
     BeginRun
     Exit Sub
 problem:
@@ -89,6 +94,7 @@ Private Sub BeginRun()
     If arcade Then
         ResetArena
     Else
+        ResetRules
         DrawStart
     End If
     playing = True
@@ -149,20 +155,32 @@ Public Sub Walk(ByVal dx As Long, ByVal dy As Long)
         End If
         Exit Sub
     End If
+    BeginUpdate
     DrawCell px, py, "F"
     px = x
     py = y
     steps = steps + 1
     If tile = "K" And Not card Then
         card = True
+        Fire "OnCollisionEnter", "Pickup"
         screen.Range("S7").Value2 = "取得済み"
         message = "学生証を取得！ 出口 " & ExitGlyph & " へ"
     ElseIf tile = "G" Then
+        Fire "OnCollisionEnter", "Exit"
         message = "脱出成功！    " & steps & " 歩でクリア"
         Finish "Clear"
     Else
         message = IIf(card, "出口 " & ExitGlyph & " へ進もう", "学生証 " & PickupGlyph & " を探そう")
     End If
+    Fire "OnAfterUpdate"
+    If playing And variablesNow("StepLimit") > 0 And steps >= variablesNow("StepLimit") Then
+        Finish "Limit"
+        message = "歩数上限に到達しました"
+    ElseIf Len(scriptMessage) > 0 And playing Then
+        message = scriptMessage
+        scriptMessage = ""
+    End If
+    screen.Range("B22").Value2 = "SCORE    /    " & points
     DrawCell px, py, PlayerGlyph
     screen.Range("S10").Value2 = steps
     screen.Range("S14").Value2 = message

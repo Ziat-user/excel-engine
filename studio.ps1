@@ -32,4 +32,38 @@ $debug.Range('L6:P6').Value2 = @('開始日時','結果','得点','残り','更�
 $history = $debug.ListObjects.Add(1,$debug.Range('L6:P6'),$null,1)
 $history.Name = 'ArcadeLog'
 $history.TableStyle = 'TableStyleMedium4'
+Add-StudioTable Scripts Rules 'RuleID ごとに条件を一度判定し、Order 順に実行します。Hit の加点は H7 で変更できます。' @(
+    'RuleID|Order|Event|Condition|Action|Target|Argument|SceneID'
+    'Init|1|OnStart|TRUE|SetVariable|Score|0|Breakout'
+    'Hit|1|OnCollisionEnter|Other.Tag=Brick|AddVariable|Score|100|Breakout'
+    'Hit|2|OnCollisionEnter|Other.Tag=Brick|Destroy|Other||Breakout'
+    'Win|1|OnAfterUpdate|Count(Brick)=0|LoadScene|Result||Breakout'
+    'GetCard|1|OnCollisionEnter|Other.Tag=Pickup|AddVariable|Score|50|Library'
+    'Escape|1|OnCollisionEnter|Other.Tag=Exit|AddVariable|Score|200|Library'
+)
+$rulesTab = $wb.Sheets.Item('Scripts')
+$rulesTab.Range('B:I').ColumnWidth = 20
+$rulesTab.Range('D:E').ColumnWidth = 25
+Set-Label $rulesTab 'B14:I15' 'Copilot 依頼例    /    Rules の RuleID が Hit、Action が AddVariable の行だけ、Argument を 100 から 150 に変更してください。'
+Set-Label $rulesTab 'B17:I18' 'SetVariable・AddVariable は数値変数、Destroy は Other、Spawn は非表示の Brick、SetVelocity は VX または VY を対象にします。'
+Set-Label $rulesTab 'B19:I20' 'ShowText は Message に文字列を表示。SetTimer は Timer に更新回数を設定し、満了時に OnTimer を発火します。'
+Add-StudioTable Variables GameVariables 'Number の初期値を指定。StepLimit は図書館の歩数上限です。0 で無制限。' @(
+    'Name|Type|Initial|Scope'
+    'Score|Number|0|Game'
+    'StepLimit|Number|0|Scene'
+)
+Add-StudioTable Input Bindings '同一シーン内で Key と Action を 1 対 1 で指定します。' @(
+    'SceneID|Key|Action'
+    'Library|Left|MoveLeft'
+    'Library|Right|MoveRight'
+    'Library|Up|MoveUp'
+    'Library|Down|MoveDown'
+    'Breakout|Left|MoveLeft'
+    'Breakout|Right|MoveRight'
+    'Breakout|Up|Launch'
+    'Breakout|Down|Pause'
+)
+Add-Action $homeTab 'B21:C22' '自動デモ    /    20 個' 'DemoArcade' $teal
+Add-Action $homeTab 'D21:E22' 'Scripts    /    得点設定' 'OpenRules' $navy
+Add-Action $homeTab 'F21:H22' 'Inspector    /    設定を確認' 'InspectObjects' $navy
 $homeTab.Activate()

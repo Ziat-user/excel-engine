@@ -18,6 +18,7 @@ Public Sub PrepareArena()
     mode = arenaConfig("Renderer")
     leftPt = area.Left: topPt = area.Top
     unitX = area.Width / Size: unitY = area.Height / Size
+    screen.Range("B22").ClearContents
     area.ClearContents
     area.Interior.Color = RGB(19, 34, 57)
     area.Font.Color = RGB(240, 245, 255)
@@ -75,13 +76,17 @@ Public Sub PaintArena()
                         If Abs(x - a("X")) <= a("W") Or x = Int(a("X") + 0.5) Then pixels(y, x) = a("Glyph")
                     Next
                 End If
-            ElseIf Not a("Active") Then
-                visuals(id).Visible = 0
-            ElseIf a("Tag") <> "Brick" Then
+            ElseIf a("Tag") = "Brick" Then
+                visuals(id).Visible = a("Active")
+            Else
                 PlaceSprite visuals(id), a
             End If
         Next
         If mode = "Cell" Then screen.Range(Board).Value2 = pixels
+    End If
+    If Len(scriptMessage) > 0 Then
+        screen.Range("S14").Value2 = scriptMessage
+        scriptMessage = ""
     End If
     screen.Range("S10").Value2 = points
     screen.Range("U10").Value2 = remaining

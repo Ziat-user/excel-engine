@@ -30,16 +30,16 @@ problem:
 End Sub
 
 Public Sub GoUp()
-    If arcade Then ArenaInput 0, -1 Else Walk 0, -1
+    HandleKey "Up"
 End Sub
 Public Sub GoDown()
-    If arcade Then ArenaInput 0, 1 Else Walk 0, 1
+    HandleKey "Down"
 End Sub
 Public Sub GoLeft()
-    If arcade Then ArenaInput -1, 0 Else Walk -1, 0
+    HandleKey "Left"
 End Sub
 Public Sub GoRight()
-    If arcade Then ArenaInput 1, 0 Else Walk 1, 0
+    HandleKey "Right"
 End Sub
 
 Public Sub OpenScene()

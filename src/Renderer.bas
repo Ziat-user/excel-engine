@@ -9,6 +9,7 @@ Public Sub DrawStart()
         .Range("S6").Value2 = "学生証"
         .Range("S9").Value2 = "歩数"
         .Range("U9").Value2 = "最短"
+        .Range("B22").Value2 = "SCORE    /    " & points
         .Range(Board).Value2 = InitialView
         .Range("S4").Value2 = PlayerGlyph & " 自分    W 本棚    " & PickupGlyph & " 学生証    " & ExitGlyph & " 出口"
         .Range("S7").Value2 = "未取得"

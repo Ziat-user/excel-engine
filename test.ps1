@@ -202,4 +202,40 @@ Start-Sleep -Milliseconds 160
 Assert-Equal $ball.Left $stopped 'stop cancels clock'
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'arcade origin'
 if ($wb.Sheets.Item('Profiler').Range('G6').Value2 -le 0) { throw 'Missing renderer metrics' }
+$rules = $wb.Sheets.Item('Scripts')
+$settings = $wb.Sheets.Item('Settings')
+$profile = $wb.Sheets.Item('Profiler')
+$arcadeLog = $debug.ListObjects.Item('ArcadeLog')
+Invoke-Moves DemoArcade
+Assert-Equal $game.Range('S7').Value2 'RESULT' 'result screen'
+Assert-Equal $game.Range('S10').Value2 2000 '20 unique collisions'
+Assert-Equal $game.Range('U10').Value2 0 'all bricks removed'
+$ticks = $profile.Range('D6').Value2
+$logged = $arcadeLog.ListRows.Count
+Invoke-Moves StopGame
+Assert-Equal $arcadeLog.ListRows.Count $logged 'no duplicate record'
+$rules.Range('H7').Value2 = '150'
+$settings.Range('F7').Value2 = 'Off'
+$settings.Range('H7').Value2 = 'FALSE'
+Invoke-Moves DemoArcade
+Assert-Equal $game.Range('S10').Value2 3000 'table-driven award'
+Assert-Equal $profile.Range('D6').Value2 $ticks 'presentation-independent result'
+Invoke-Moves StopGame
+$rules.Range('F7').Value2 = 'Unknown'
+Invoke-Moves PlayArcade
+if ($debug.Range('B4').Text -notlike '*Scripts!B7*') { throw 'Invalid action not localized' }
+$rules.Range('F7').Value2 = 'AddVariable'
+$rules.Range('C8').Value2 = '1'
+Invoke-Moves PlayArcade
+if ($debug.Range('B4').Text -notlike '*重複*') { throw 'Duplicate script order' }
+$rules.Range('C8').Value2 = '2'
+$hier.Range('G9').Value2 = 'FALSE'
+Invoke-Moves Play,GoDown,GoRight,GoRight,GoUp
+Assert-Equal $game.Range('S10').Value2 4 'library unaffected by arcade changes'
+Assert-Equal $game.Range('B22').Value2 'SCORE    /    250' 'library events'
+Invoke-Moves StopGame
+$wb.Sheets.Item('Variables').Range('D7').Value2 = '2'
+Invoke-Moves Play,GoDown,GoRight,GoRight
+Assert-Equal $game.Range('S10').Value2 2 'library turn limit'
+Invoke-Moves StopGame
 Write-Output 'Excel integration tests passed'
