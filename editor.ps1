@@ -80,6 +80,9 @@ Add-DefinitionTable $pref Defaults 5 @(
     'Bat|Transform|Y|15'
     'Bat|CellRenderer|Glyph|━'
     'Brick|CellRenderer|Glyph|■'
+    'Orb|ShapeRenderer|Sprite|Ball'
+    'Bat|ShapeRenderer|Sprite|Paddle'
+    'Brick|ShapeRenderer|Sprite|Brick'
 )
 $comp = $wb.Sheets.Item('Components')
 Set-Label $comp 'B3:H3' 'Schema    /    エンジンの対応項目。優先順位（弱 → 強）は Schema → Scene → Prefab → Override です。'
@@ -88,6 +91,7 @@ Add-DefinitionTable $comp Schema 5 @(
     'Transform|X|Integer|1|1|16'
     'Transform|Y|Integer|1|1|16'
     'CellRenderer|Glyph|Text|?||'
+    'ShapeRenderer|Sprite|Text|Brick||'
 )
 Set-Label $comp 'B11:H11' 'Overrides    /    個体ごとの設定です。行を削除すると継承値に戻ります。'
 Add-DefinitionTable $comp Overrides 13 (@(
@@ -99,8 +103,13 @@ Add-DefinitionTable $comp Overrides 13 (@(
 $inspect = $wb.Sheets.Item('Inspector')
 $inspect.Columns.Item(4).ColumnWidth = 26
 $inspect.Columns.Item(6).ColumnWidth = 28
-Set-Label $inspect 'B3:F3' '検証時点の実効値と出所です。変更は参照元の表で行います。'
-Add-Action $inspect 'G3:H4' '再検証・更新' 'InspectObjects' $teal
+Set-Label $inspect 'B3:F3' 'G 列に値を入力し、そのセルを選択して「適用」。空欄で適用すると継承に戻ります。'
+Add-Action $inspect 'G3:G4' '再検証・更新' 'InspectObjects' $teal
+Add-Action $inspect 'H3:H4' '選択行を適用' 'ApplySetting' $navy
+$inspect.Range('G5').Value2 = '新しい値'
+$inspect.Range('G6:G150').Interior.Color = 0xF8EBD9
+$inspect.Columns.Item(8).ColumnWidth = 32
+$inspect.Range('H6').WrapText = $true
 $inspect.Range('B5:F5').Value2 = @('ID','有効','項目','実効値','出所')
 $inspect.Range('B5:F5').Interior.Color = $navy
 $inspect.Range('B5:F5').Font.Color = $white

@@ -2,6 +2,13 @@
 $ErrorActionPreference = "Stop"
 $target = [IO.Path]::GetFullPath((Join-Path (Get-Location) $Output))
 if (Test-Path -LiteralPath $target) { throw "Output already exists: $target" }
+if ($Test) {
+    # Release all builder COM references before loading the embedded VBA project.
+    & powershell.exe -NoProfile -File $PSCommandPath -Output $Output
+    if ($LASTEXITCODE -ne 0) { throw "Generation failed" }
+    & "$PSScriptRoot/verify.ps1" -Path $target
+    return
+}
 $temp = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory $temp
 $zip = "$temp/pkg.zip"
@@ -27,6 +34,7 @@ try {
 function Set-Label($sheet,$address,$value,$bg=0xEFE7DC,$fg=0x422919,$size=10) {
     $r = $sheet.Range($address)
     $r.Merge()
+    $r.HorizontalAlignment = -4108
     $r.Interior.Color = $bg
     $r.Font.Color = $fg
     $r.Font.Bold = $true
@@ -133,11 +141,6 @@ try {
     . "$PSScriptRoot/studio.ps1"
     $wb.SaveAs($target,52)
     $wb.Close($false)
-    if ($Test) {
-        $excel.EnableEvents = $true
-        $wb = $excel.Workbooks.Open($target)
-        & "$PSScriptRoot/test.ps1" $excel $wb
-    }
 } finally {
     $excel.DisplayAlerts = $false
     while ($excel.Workbooks.Count) { $excel.Workbooks.Item(1).Close($false) }

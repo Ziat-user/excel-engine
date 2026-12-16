@@ -62,7 +62,7 @@ Public Sub PrepareArena()
             .AutoShapeType = IIf(a("Tag") = "Ball", 9, 5)
             .Width = 2 * a("W") * unitX
             .Height = 2 * a("H") * unitY
-            .Fill.ForeColor.RGB = palette(a("Tag"))
+            .Fill.ForeColor.RGB = palette(a("Sprite"))
             .Line.Visible = 0
             .Visible = a("Active")
         End With
@@ -98,7 +98,7 @@ Public Sub PaintArena()
                 End If
             Else
                 PlaceSprite visuals(id), a
-                If a("Tag") = "Ball" Then visuals(id).Fill.ForeColor.RGB = AnimationColor()
+                If a("Tag") = "Ball" And a("Sprite") = "Ball" Then visuals(id).Fill.ForeColor.RGB = AnimationColor()
             End If
         Next
         If mode = "Cell" Then

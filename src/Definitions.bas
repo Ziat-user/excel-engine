@@ -51,6 +51,8 @@ Private Sub CheckValue(ByVal key As String, ByVal v As Variant)
         Case "Transform.X", "Transform.Y"
             Require VarType(v) = vbDouble, "座標は数値で指定してください"
             Require v = Fix(v) And v >= spec("Min") And v <= spec("Max"), "座標の範囲が不正です"
+        Case "ShapeRenderer.Sprite"
+            CheckID v
         Case "CellRenderer.Glyph"
             Require VarType(v) = vbString And Len(v) = 1, "表示記号は 1 文字です"
             Require InStr("FW=+-'0123456789", v) = 0 And (AscW(v) And &HFFFF&) > 32, "予約済みの記号です"
@@ -66,7 +68,7 @@ Private Sub ReadSchema()
         Select Case key
             Case "Transform.X", "Transform.Y"
                 Require row("Type") = "Integer" And row("Min") = 1 And row("Max") = Size, "座標の型・範囲が不正です"
-            Case "CellRenderer.Glyph"
+            Case "CellRenderer.Glyph", "ShapeRenderer.Sprite"
                 Require row("Type") = "Text", "記号は Text 型です"
             Case Else
                 Require False, "未対応の項目 " & key
@@ -75,7 +77,7 @@ Private Sub ReadSchema()
         propertySpecs.Add key, row
         CheckValue key, row("Default")
     Next
-    Require propertySpecs.Count = 3, "Schema に不足があります"
+    Require propertySpecs.Count = 4, "Schema に不足があります"
 End Sub
 
 Private Function ReadSettings(ByVal tabName As String, ByVal tbl As String, ByVal idName As String) As Object
@@ -118,8 +120,10 @@ Private Sub ResolveObject(ByVal obj As Object, ByVal anchors As Object)
         parent = ObjectsByID(parent)("ParentID")
     Loop
     For Each key In propertySpecs.Keys
-        obj(key) = propertySpecs(key)("Default")
-        obj("From:" & key) = "Schema"
+        If key <> "ShapeRenderer.Sprite" Or obj("SceneID") = "Breakout" Then
+            obj(key) = propertySpecs(key)("Default")
+            obj("From:" & key) = "Schema"
+        End If
     Next
     If anchors.Exists(obj("Tag")) Then ApplyValues obj, anchors(obj("Tag")), "Scene"
     prefab = obj("PrefabID")
@@ -165,17 +169,57 @@ Public Sub InspectObjects()
         ws.Activate
         Exit Sub
     End If
-    ws.Range("B6:F" & Application.Max(6, ws.Cells(ws.Rows.Count, 2).End(xlUp).Row)).ClearContents
+    ws.Range("H6").ClearContents
+    ws.Range("B6:G" & Application.Max(6, ws.Cells(ws.Rows.Count, 2).End(xlUp).Row)).ClearContents
     If Not LoadMap() Then Exit Sub
     r = 6
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)
         For Each key In propertySpecs.Keys
-            ws.Cells(r, 2).Resize(1, 5).Value2 = Array(id, obj("Enabled"), key, obj(key), obj("From:" & key))
-            r = r + 1
+            If obj.Exists(key) Then
+                ws.Cells(r, 2).Resize(1, 5).Value2 = Array(id, obj("Enabled"), key, obj(key), obj("From:" & key))
+                r = r + 1
+            End If
         Next
     Next
     Exit Sub
 problem:
     Fail Err.Description
+End Sub
+
+' G holds a proposed value only until Apply. Overrides remains the sole source of truth.
+Public Sub ApplySetting()
+    Dim ws As Worksheet, tbl As ListObject, r As Long, id As String, key As String
+    Dim row As ListRow, found As ListRow, parts As Variant, proposal As Variant, a As Object
+    On Error GoTo problem
+    Set ws = ThisWorkbook.Sheets("Inspector")
+    If Not ActiveSheet Is ws Or playing Then Exit Sub
+    r = ActiveCell.Row
+    Require r >= 6 And ActiveCell.Column = 7, "G 列の変更したい行を選択してください"
+    id = ws.Cells(r, 2).Value2
+    key = ws.Cells(r, 4).Value2
+    Require ObjectsByID.Exists(id) And propertySpecs.Exists(key), "再検証してから行を選択してください"
+    Set a = ObjectsByID(id)
+    Require a.Exists(key), "対象にない部品です"
+    Require Not ws.Cells(r, 7).HasFormula, "数式は使えません"
+    proposal = ws.Cells(r, 7).Value2
+    If Not IsEmpty(proposal) Then CheckValue key, proposal
+    Set tbl = ThisWorkbook.Sheets("Components").ListObjects("Overrides")
+    For Each row In tbl.ListRows
+        With row.Range
+            If .Cells(1, 1).Value2 = id And .Cells(1, 2).Value2 & "." & .Cells(1, 3).Value2 = key Then Set found = row
+        End With
+    Next
+    If IsEmpty(proposal) Then
+        If Not found Is Nothing Then found.Delete
+    Else
+        parts = Split(key, ".")
+        If found Is Nothing Then Set found = tbl.ListRows.Add
+        found.Range.Value2 = Array(id, parts(0), parts(1), proposal)
+    End If
+    ws.Cells(r, 7).ClearContents
+    InspectObjects
+    Exit Sub
+problem:
+    ws.Range("H6").Value2 = "入力エラー " & Err.Description
 End Sub

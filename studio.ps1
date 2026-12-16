@@ -19,6 +19,7 @@ Add-StudioTable Assets Sprites 'RGB は赤・緑・青の順に 0〜255 で指�
     'Ball|255|215|94'
     'Paddle|95|233|200'
     'Brick|75|155|241'
+    'Bonus|237|100|115'
 )
 Add-StudioTable Profiler Measurements '直近の実行を計測。時間は累計ミリ秒です。' @(
     'SceneID|Frames|Steps|InputMs|PhysicsMs|DrawMs|MaxDrawMs'
@@ -127,4 +128,13 @@ $wb.Sheets.Item('Settings').Range('F7').Validation.Add(3,1,1,'Hybrid,Shape,Cell,
 $wb.Sheets.Item('Settings').Range('G7:H7').Validation.Add(3,1,1,'TRUE,FALSE')
 Set-Label $wb.Sheets.Item('Settings') 'B10:H11' 'Hybrid はセル背景と図形、Shape は図形背景、Cell は文字で表示します。Off でも得点と残数は表示します。'
 Set-Label $wb.Sheets.Item('Settings') 'B13:H14' 'Sound はブロックを消したときの通知音、Effects はボールの色アニメーションです。'
+Set-Label $homeTab 'B2:H2' 'EXCEL ENGINE    /    1.0' $navy $white 14
+Add-Action $homeTab 'B24:C25' '全体を検証' 'CheckProject' $navy
+Set-Label $homeTab 'D24:H25' '検証結果は Debug に表示されます'
+Set-Label $wb.Sheets.Item('Profiler') 'B9:H9' '直近の実行    /    1 フレームあたり' $navy $white
+$wb.Sheets.Item('Profiler').Range('B10:D10').Value2 = @('平均描画 ms','平均物理 ms','更新 / 描画')
+$wb.Sheets.Item('Profiler').Range('B11').Formula = '=IFERROR(G6/C6,0)'
+$wb.Sheets.Item('Profiler').Range('C11').Formula = '=IFERROR(F6/D6,0)'
+$wb.Sheets.Item('Profiler').Range('D11').Formula = '=IFERROR(D6/C6,0)'
+$wb.Sheets.Item('Profiler').Range('B11:D11').NumberFormat = '0.000'
 $homeTab.Activate()

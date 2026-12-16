@@ -1,0 +1,53 @@
+# Excel Engine 1.0 ｜ 表の編集仕様
+
+対象は Windows 版 Excel の ExcelEngine.xlsm です。見出しとテーブル名、列の順序を保ち、値だけを編集してください。ID と命令は半角英数字で、大文字と小文字を区別します。数値は数値型、TRUE と FALSE は論理値で入力します。数式を使うのは Functions の計算欄や参照・集計欄です。VBA は命令文字列をコードとして評価しません。
+
+## 地形・配置・見た目
+
+| シート・表 | 入力と制約 |
+|---|---|
+| Scene・MapTiles | B4:Q20 固定、見出し X01〜X16。B5 が (1,1)、右下が (16,16)。床 F、本棚 W、開始 S、学生証 K、出口 G。S・K・G は各 1 個、行の並べ替えは禁止。取得前は G を通れません。 |
+| Hierarchy・GameObjects | ID は全体で一意、SceneID は Library または Breakout。ParentID は同じシーン内で循環禁止。Active が FALSE の親の子も無効です。座標は絶対座標です。PrefabID は空欄可。 |
+| Prefabs・Defaults | PrefabID、Component、Property の組は一意。同じ種類の個体に共通の値です。 |
+| Components・Schema / Overrides | 型定義は維持します。ObjectID、Component、Property の組は一意。Transform.X / Y は 1〜16 の整数。CellRenderer.Glyph は空白、数字、F、W、式の開始文字を除く 1 文字。ShapeRenderer.Sprite は Assets の識別子です。 |
+| Assets・Sprites | Tag を素材 ID として使用。Red、Green、Blue は 0〜255。標準の Ball、Paddle、Brick に加え Bonus を収録しています。 |
+| Tilemap・Backdrop | 左は Scene の参照表示。右の Background と Grid の RGB でブロック崩しの背景・罫線色を指定します。 |
+| Animation・Frames | 上から順に Ball の表示色を切り替えます。DurationMs は 10〜10000、全体で 600000 ミリ秒まで。 |
+| UI・Labels | SceneID ごとに Title、Goal、ScoreLabel、CounterLabel を 1 行で設定します。 |
+
+設定の優先順位は **Schema → Scene の基準座標 → Defaults → Overrides** です。図書館は Player・Pickup・Exit を各 1 個と任意の Barrier、ブロック崩しは Ball・Paddle を各 1 個と 1 個以上の Brick が必要です。壁や有効な個体との重なりを避けます。ブロックの衝突サイズには表示記号の代わりに Physics を使います。
+
+## 入力・物理・計算
+
+| シート・表 | 入力と制約 |
+|---|---|
+| Input・Bindings | Left、Right、Up、Down に各 1 操作を割り当てます。左右は MoveLeft / MoveRight、図書館の上下は MoveUp / MoveDown、ブロック崩しの残り 2 操作は Launch / Pause です。 |
+| Settings・SceneSettings | Library は Turn・Cell 固定。Breakout は Realtime、StepMs は 10〜50、MaxSteps は 1〜12 の整数です。Renderer は Hybrid / Shape / Cell / Off。Sound と Effects は論理値です。 |
+| Physics・Bodies | Tag ごとの矩形の幅と高さは 0.2〜16 マス。Ball の VX、VY は毎秒 −60〜60 マス、初期 VY は負数。Gravity は −30〜30、パドル反射の Bounce は 0.2〜1。壁は完全反射、パドルでは初速の高さ方向の速さを下限とします。Paddle は入力で水平移動し Brick は静止します。 |
+| Functions | H6〜H8 は DISTANCE、CLAMP、LERP の例。C12:D12 はエンジンが残数と初期数を書き込み、H12 の 0〜1 の値をゲージに反映します。座標への式の入力は受け付けません。 |
+
+ブロック崩しの時計は Excel の予約処理で起動し、経過時間を固定幅に分割します。遅延分の処理は MaxSteps で打ち切ります。衝突判定は 1 回の移動をさらに 0.1 マス以下に分けます。フレーム数は PC や Excel の負荷で変わります。極端な速度・重力や配置ではクリアできない場合があります。
+
+## Scripts・Rules と Variables・GameVariables
+
+SceneID と RuleID で処理をまとめ、各グループを最初に登場した順に評価します。Event と Condition はグループ内で統一し、Order は 1 からの連番です。成立時はグループの条件を再判定せずに実行します。1 更新の上限は 256 命令です。
+
+- **OnStart** は開始と Retry のとき、**OnAfterUpdate** は更新後、**OnTimer** はタイマー満了時に発火します。共通条件は論理値 TRUE。Breakout の OnAfterUpdate では Count(Brick)=0 を使えます。
+- **OnCollisionEnter** では Library の Other.Tag=Pickup / Other.Tag=Exit、Breakout の Other.Tag=Brick / Other.Tag=Paddle を指定できます。標準の Hit は 1 回加点して接触相手を削除します。
+- 変数は Number 型です。Score（Game）は結果画面まで保持され、StepLimit（Scene）は図書館の歩数制限です。新規プレイと Retry は初期値に戻ります。Init で指定した値は初期値より優先します。
+
+| Action | Target | Argument |
+|---|---|---|
+| SetVariable / AddVariable | 宣言済みの変数名 | 設定値 / 加算値 |
+| Destroy | Other | 空欄。接触した Brick を無効化 |
+| Spawn | 無効な Brick の ID | 空欄。あらかじめ定義した個体を有効化。動く個体と重なる間は保留 |
+| SetVelocity | VX または VY | Ball の速度 |
+| SetTimer | Timer | 1〜100000 更新。シーンのタイマーは 1 個で再設定可 |
+| ShowText | Message | 表示するテキスト |
+| LoadScene | Result | 空欄。Breakout の OnAfterUpdate から結果表示に移行 |
+
+例として Brick01 を FALSE にし、Breakout に OnStart / TRUE / SetTimer / Timer / 2 と OnTimer / TRUE / Spawn / Brick01 / 空欄 を別々の RuleID で追加すると 2 更新後に 20 個目が出現します。
+
+## 診断
+
+Home の「全体を検証」で設定を確認し、Debug の B4 と該当表を参照します。シーン別のプレイ履歴は PlayLog と ArcadeLog に残ります。図書館のマップ版は実効地形と役割の位置が変わると増えます。Profiler の Measurements はブロック崩しの直近 1 回分です。Frames は描画回数、Steps は固定幅の更新回数、各 Ms 列は累計時間、MaxDrawMs は最大描画時間です。

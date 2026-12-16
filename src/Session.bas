@@ -190,3 +190,34 @@ Public Sub Walk(ByVal dx As Long, ByVal dy As Long)
 problem:
     Fail Err.Description
 End Sub
+
+Public Sub CheckProject()
+    Dim reason As String
+    On Error GoTo problem
+    If playing Or ActiveSheet.Name = "Game" Then Exit Sub
+    arcade = False
+    If Not LoadMap() Then
+        reason = ThisWorkbook.Sheets("Debug").Range("B4").Value2
+        GoTo report
+    End If
+    LoadPresentation "Library"
+    LoadRules "Library"
+    arcade = True
+    LoadArena
+    LoadPresentation "Breakout"
+    LoadRules "Breakout"
+    With ThisWorkbook.Sheets("Functions")
+        .Range("H6:H12").Calculate
+        Require Not IsError(.Range("H12").Value2), "Functions!H12 の数式を確認してください"
+    End With
+    reason = "検証 OK    /    Library 最短 " & Best & " 歩    /    Breakout " & totalBricks & " 個"
+report:
+    arcade = False
+    On Error Resume Next
+    ThisWorkbook.Sheets("Home").Range("D24").Value2 = reason
+    ThisWorkbook.Sheets("Debug").Range("B4").Value2 = reason
+    Exit Sub
+problem:
+    reason = "検証エラー    /    " & Err.Description
+    Resume report
+End Sub

@@ -18,6 +18,15 @@ Private Sub Workbook_Activate()
 End Sub
 
 Private Sub Workbook_BeforeClose(Cancel As Boolean)
+    CancelClock
+    If inFrame Then
+        ' Do not unload the VBA project from a nested DoEvents callback.
+        Cancel = True
+        StopGame
+        Me.Sheets("Home").Range("D24").Value2 = "プレイを停止しました。もう一度閉じてください。"
+        Me.Sheets("Home").Activate
+        Exit Sub
+    End If
     If Me.ActiveSheet.Name = "Game" Then
         StopGame
     Else
@@ -37,11 +46,14 @@ Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal Target As Range)
     Select Case Sh.Name
         Case "Scene"
             If Intersect(Target, Sh.Range("B4:Q20")) Is Nothing Then Exit Sub
-        Case "Hierarchy", "Components", "Prefabs"
+        Case "Functions"
+            If Intersect(Target, Sh.Range("H12")) Is Nothing Then Exit Sub
+        Case "Hierarchy", "Components", "Prefabs", "Settings", "Assets", "Input", "UI", "Scripts", "Variables", "Physics", "Tilemap", "Animation"
         Case Else
             Exit Sub
     End Select
     On Error Resume Next
+    Me.Sheets("Home").Range("D24").Value2 = "変更後は再検証してください"
     Me.Sheets("Scene").Range("S14").Value2 = "編集後は Play で再検証してください"
     Me.Sheets("Debug").Range("B4").Value2 = "編集後のマップは未検証です"
 End Sub

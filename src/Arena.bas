@@ -20,10 +20,11 @@ Private Function MakeActor(ByVal obj As Object) As Object
     Dim a As Object, tag As String, spec As Object
     Set a = Dict()
     tag = obj("Tag")
-    Require bodies.Exists(tag) And palette.Exists(tag), obj("Source") & " 物理・素材が未登録です " & tag
+    Require bodies.Exists(tag) And palette.Exists(obj("ShapeRenderer.Sprite")), obj("Source") & " 物理・素材が未登録です " & tag
     Set spec = bodies(tag)
     a.Add "ID", obj("ID")
     a.Add "Tag", tag
+    a.Add "Sprite", obj("ShapeRenderer.Sprite")
     a.Add "Glyph", obj("CellRenderer.Glyph")
     a.Add "X", CDbl(obj("Transform.X"))
     a.Add "Y", CDbl(obj("Transform.Y"))
@@ -93,6 +94,7 @@ Public Sub LoadArena()
             definitions.Add id, actor
         End If
     Next
+    Require palette.Exists("Ball"), "Assets に Ball が必要です"
     Require ballCount = 1 And batCount = 1 And totalBricks > 0, "Ball・Paddle 各 1 個と Brick が必要です"
 End Sub
 

@@ -17,6 +17,21 @@ function Assert-Rejected($address) {
     if ($debug.Range('B4').Text -notlike "Scene!$address *") { throw $debug.Range('B4').Text }
 }
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'startup'
+Invoke-Moves CheckProject
+if ($debug.Range('B4').Text -notlike '*検証 OK*20 個*') { throw $debug.Range('B4').Text }
+$preview = $wb.Sheets.Item('Inspector')
+$preview.Activate()
+$preview.Range('G8').Value2 = 'V'
+$null = $preview.Range('G8').Select()
+Invoke-Moves ApplySetting
+Assert-Equal $preview.Range('E8').Value2 'V' 'apply override'
+Invoke-Moves ApplySetting
+Assert-Equal $preview.Range('E8').Value2 '@' 'clear override'
+$preview.Range('G32').Value2 = 'Bonus'
+$null = $preview.Range('G32').Select()
+Invoke-Moves ApplySetting
+Assert-Equal $preview.Range('E32').Value2 'Bonus' 'individual brick sprite'
+Invoke-Moves ApplySetting
 $scene.Activate()
 Assert-Equal $log.ListRows.Count 0 'initial log'
 Assert-Equal $scene.Range('V7').Value2 1 'start count'
@@ -170,6 +185,9 @@ Assert-Equal $fn.Range('H8').Value2 4 'LERP'
 $velocity = $wb.Sheets.Item('Physics').Range('F6')
 $originalSpeed = $velocity.Value2
 $velocity.Value2 = '-2'
+$lateral = $wb.Sheets.Item('Physics').Range('E6')
+$oldVX = $lateral.Value2
+$lateral.Value2 = '22'
 Invoke-Moves PlayArcade
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'arcade launch'
 Assert-Equal $game.Range('U10').Value2 20 'brick count'
@@ -179,27 +197,26 @@ $initial = $ball.Left
 $paddle = $bat.Left
 Invoke-Moves GoRight
 if ($bat.Left -le $paddle) { throw 'Paddle input ignored' }
-Invoke-Moves GoUp
-Start-Sleep -Milliseconds 1250
-Invoke-Moves GoDown
-Start-Sleep -Milliseconds 250
+Invoke-Moves PreviewClock
+Start-Sleep -Milliseconds 2200
 if ($ball.Left -le $initial) { throw 'Clock did not advance' }
+Assert-Equal $game.Range('S14').Text '一時停止    /    ↑ で再開' 'automatic pause'
+if ($ball.Left -gt $initial + 150) { throw 'Ball did not bounce off right wall' }
 $paused = $ball.Left
 Start-Sleep -Milliseconds 150
 Assert-Equal $ball.Left $paused 'paused position'
 Invoke-Moves Retry
 Assert-Equal $ball.Left $initial 'retry restores positions'
-Invoke-Moves GoUp
-Start-Sleep -Milliseconds 1100
 $other = $excel.Workbooks.Add()
 $paused = $ball.Left
-Start-Sleep -Milliseconds 160
+Invoke-Moves GoRight
 Assert-Equal $ball.Left $paused 'inactive workbook freezes clock'
 $other.Close($false)
 $wb.Activate()
-Start-Sleep -Milliseconds 1200
-Invoke-Moves GoDown
+Invoke-Moves PreviewClock
+Start-Sleep -Milliseconds 2200
 $velocity.Value2 = [string]$originalSpeed
+$lateral.Value2 = [string]$oldVX
 if ([Math]::Abs($ball.Left - $paused) -lt 1) { throw 'Clock did not resume' }
 Invoke-Moves StopGame
 
@@ -235,6 +252,19 @@ Invoke-Moves DemoArcade
 Assert-Equal $game.Range('S10').Value2 3000 'table-driven award'
 Assert-Equal $profile.Range('D6').Value2 $ticks 'presentation-independent result'
 Invoke-Moves StopGame
+$hier.Range('G13').Value2 = 'FALSE'
+$timer = $rules.ListObjects.Item('Rules').ListRows.Add()
+$timer.Range.Value2 = @('Wait',1,'OnStart','TRUE','SetTimer','Timer',2,'Breakout')
+$spawn = $rules.ListObjects.Item('Rules').ListRows.Add()
+$spawn.Range.Value2 = @('Create',1,'OnTimer','TRUE','Spawn','Brick01','','Breakout')
+Invoke-Moves PlayArcade
+Assert-Equal $game.Range('U10').Value2 19 'inactive brick'
+Invoke-Moves StopGame,DemoArcade
+Assert-Equal $game.Range('S10').Value2 3000 'timed spawn and collision'
+Invoke-Moves StopGame
+$spawn.Delete()
+$timer.Delete()
+$hier.Range('G13').Value2 = 'TRUE'
 $rules.Range('F7').Value2 = 'Unknown'
 Invoke-Moves PlayArcade
 if ($debug.Range('B4').Text -notlike '*Scripts!B7*') { throw 'Invalid action not localized' }
@@ -244,12 +274,15 @@ Invoke-Moves PlayArcade
 if ($debug.Range('B4').Text -notlike '*重複*') { throw 'Duplicate script order' }
 $rules.Range('C8').Value2 = '2'
 $hier.Range('G9').Value2 = 'FALSE'
-Invoke-Moves Play,GoDown,GoRight,GoRight,GoUp
+$bindings = $wb.Sheets.Item('Input')
+$bindings.Range('D6').Value2 = 'MoveRight'
+$bindings.Range('D7').Value2 = 'MoveLeft'
+Invoke-Moves Play,GoDown,GoLeft,GoLeft,GoUp
 Assert-Equal $game.Range('S10').Value2 4 'library unaffected by arcade changes'
 Assert-Equal $game.Range('B22').Value2 'SCORE    /    250' 'library events'
 Invoke-Moves StopGame
 $wb.Sheets.Item('Variables').Range('D7').Value2 = '2'
-Invoke-Moves Play,GoDown,GoRight,GoRight
+Invoke-Moves Play,GoDown,GoLeft,GoLeft
 Assert-Equal $game.Range('S10').Value2 2 'library turn limit'
 Invoke-Moves StopGame
 Write-Output 'Excel integration tests passed'
