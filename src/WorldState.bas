@@ -47,6 +47,17 @@ Public Type ActorState
     Facing As Long          ' +1 right, -1 left
     HomeX As Double         ' where Patrol was placed
     BlockedX As Boolean     ' the last step ran into something across
+    ' Rules
+    HasHealth As Boolean
+    HP As Double
+    Pending As Boolean      ' Destroy reserved; gone at the next commit
+    Destroyed As Boolean
+    DestroyedAt As Long     ' the step it was removed in, for tests
+    ActiveSelf As Boolean   ' its own Active column; Alive also needs every ancestor active
+    ParentIndex As Long
+    Prefab As String
+    Pooled As Boolean       ' a Spawn slot; free while not Alive
+    Spawning As Boolean     ' Spawn reserved; live from the next commit
 End Type
 
 Public Actors() As ActorState
@@ -56,7 +67,7 @@ Public WorldW As Double, WorldH As Double, Gravity As Double
 Private randomState As Double
 
 Public Sub ResetWorld(ByVal sceneID As String)
-    Dim s As Object, key As Variant
+    Dim s As Object, key As Variant, i As Long, k As Long, n As Long
     Set s = Scenes(sceneID)
     WorldW = s("WorldW")
     WorldH = s("WorldH")
@@ -65,35 +76,79 @@ Public Sub ResetWorld(ByVal sceneID As String)
     ActorCount = 0
     ReDim Actors(1 To 16)
     Set ActorIndex = Dict()
-    ' Objects keep table order, which fixes the order of every later update.
+    ' Objects keep table order, which fixes the order of every later update. Inactive
+    ' objects get a slot too, so SetActive can show them.
     For Each key In Objects.Keys
         If Objects(key)("SceneID") = sceneID Then
-            If ObjectActive(CStr(key)) Then AddActor Objects(key)
+            n = NewActor()
+            FillActor n, CStr(key), CStr(Objects(key)("PrefabID")), Objects(key)
+            Actors(n).ActiveSelf = Objects(key)("Active")
+            ActorIndex.Add CStr(key), n
         End If
     Next
+    For i = 1 To ActorCount
+        If Len(Objects(Actors(i).ID)("ParentID")) > 0 Then Actors(i).ParentIndex = ActorIndex(CStr(Objects(Actors(i).ID)("ParentID")))
+    Next
+    For i = 1 To ActorCount
+        Actors(i).Alive = ChainActive(i)
+    Next
+    ' Spawn slots: PoolSize hidden actors for every prefab this scene's rules spawn.
+    If ScenePools.Exists(sceneID) Then
+        For Each key In ScenePools(sceneID).Keys
+            For k = 1 To ScenePools(sceneID)(key)
+                n = NewActor()
+                FillActor n, "", CStr(key), Nothing
+                Actors(n).Pooled = True
+                Actors(n).Alive = False
+            Next
+        Next
+    End If
     PreparePhysics
 End Sub
 
-Private Sub AddActor(ByVal row As Object)
-    Dim id As String, prefab As String, n As Long
-    id = row("ID")
-    prefab = CStr(row("PrefabID"))
+Private Function NewActor() As Long
     ActorCount = ActorCount + 1
-    n = ActorCount
-    If n > UBound(Actors) Then ReDim Preserve Actors(1 To 2 * UBound(Actors))
+    If ActorCount > UBound(Actors) Then ReDim Preserve Actors(1 To 2 * UBound(Actors))
+    NewActor = ActorCount
+End Function
+
+' True if the actor and every ancestor have Active set and none of them was destroyed.
+Public Function ChainActive(ByVal i As Long) As Boolean
+    Dim walk As Long, hops As Long
+    walk = i
+    Do While walk > 0 And hops <= ActorCount
+        If Not Actors(walk).ActiveSelf Or Actors(walk).Destroyed Then Exit Function
+        walk = Actors(walk).ParentIndex
+        hops = hops + 1
+    Loop
+    ChainActive = True
+End Function
+
+' Fill slot n from a Hierarchy row, or from the prefab alone for a Spawn slot (row Nothing).
+' Values follow Schema default, prefab, then the object's overrides.
+Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String, ByVal row As Object)
+    Dim blank As ActorState, ownOrder As Boolean
+    Actors(n) = blank
     With Actors(n)
         .ID = id
-        .Tag = CStr(row("Tag"))
+        .Prefab = prefab
+        .ActiveSelf = True
+        If Not row Is Nothing Then .Tag = CStr(row("Tag"))
         If Len(.Tag) = 0 And Len(prefab) > 0 Then .Tag = PrefabTypes(prefab)("Tag")
-        .SortOrder = 0
-        If Not IsEmpty(row("SortOrder")) Then
-            .SortOrder = row("SortOrder")
-        ElseIf Len(prefab) > 0 Then
+        ' An explicit 0 in Hierarchy wins over the prefab; only a blank falls back to it.
+        If Not row Is Nothing Then
+            If Not IsEmpty(row("SortOrder")) Then
+                .SortOrder = row("SortOrder")
+                ownOrder = True
+            End If
+        End If
+        If Not ownOrder And Len(prefab) > 0 Then
             If Not IsEmpty(PrefabTypes(prefab)("SortOrder")) Then .SortOrder = PrefabTypes(prefab)("SortOrder")
         End If
-        .Alive = True
-        .X = row("X")
-        .Y = row("Y")
+        If Not row Is Nothing Then
+            .X = row("X")
+            .Y = row("Y")
+        End If
         .HasBody = HasComponent(id, prefab, "Body")
         If .HasBody Then
             .BodyKind = IndexOf(ComponentValue(id, prefab, "Body.Type"), "Static|Dynamic|Kinematic|Trigger")
@@ -124,8 +179,9 @@ Private Sub AddActor(ByVal row As Object)
             .LifetimeMs = ComponentValue(id, prefab, "Controller.LifetimeMs")
             .NoGravity = (.Control = ControlTopDown Or .Control = ControlPaddle Or .Control = ControlProjectile)
         End If
+        .HasHealth = HasComponent(id, prefab, "Health")
+        If .HasHealth Then .HP = ComponentValue(id, prefab, "Health.HP")
     End With
-    ActorIndex.Add id, n
 End Sub
 
 Private Function IndexOf(ByVal value As String, ByVal options As String) As Long
@@ -167,8 +223,18 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "Grounded": ActorValue = Actors(i).Grounded
         Case "Alive": ActorValue = Actors(i).Alive
         Case "FlipX": ActorValue = Actors(i).FlipX
+        Case "HP": ActorValue = Actors(i).HP
+        Case "DestroyedAt": ActorValue = Actors(i).DestroyedAt
+        Case "Tag": ActorValue = Actors(i).Tag
         Case Else: Require False, field & " は読めません"
     End Select
+End Function
+
+' For tests: the ID names a live actor of the running scene.
+Public Function HasActor(ByVal id As String) As Boolean
+    If ActorIndex Is Nothing Then Exit Function
+    If Not ActorIndex.Exists(id) Then Exit Function
+    HasActor = Actors(ActorIndex(id)).Alive
 End Function
 
 Public Function RandomSample() As Double

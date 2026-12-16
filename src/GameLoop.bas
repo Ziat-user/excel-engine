@@ -113,18 +113,25 @@ problem:
     If Err.Number = 18 Then Fail "Ctrl+Break でプレイを止めました" Else Fail Err.Description
 End Sub
 
-' One fixed step of the world. Behaviors and rules join here in later stages.
+' One fixed step of the world, in the order of docs/v2段階3計画.md section 3.
 Public Sub StepWorld()
     Dim t As Double
     If Not playing Then Exit Sub
     t = ClockSeconds()
+    BeginScriptStep
+    StepTimers stepSeconds
     FireActionDowns
+    FireInputEvents
     StepBehaviors stepSeconds
     StepPhysics stepSeconds
     AgeBodies stepSeconds
+    FireContacts
+    CommitChanges
+    FireAfterUpdate
     EndInputStep
     physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1
+    If Len(GameResult) > 0 Then FinishRun
 End Sub
 
 Public Sub DrawFrame()

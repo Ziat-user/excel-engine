@@ -564,6 +564,254 @@ Clear-TableRows $objectTable
 $null = Invoke-With SetManualClock $false
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'controller rows removed'
 
+# --- Stage 3: rules, variables, Spawn and Destroy, HUD -----------------------------------------
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+$rulesTable = $scripts.ListObjects.Item('Rules')
+$condTable = $scripts.ListObjects.Item('Conditions')
+$varTable = $wb.Sheets.Item('Variables').ListObjects.Item('GameVariables')
+$typesTable = $wb.Sheets.Item('Prefabs').ListObjects.Item('Types')
+$defaultsTable = $wb.Sheets.Item('Prefabs').ListObjects.Item('Defaults')
+$hudTable = $ui.ListObjects.Item('HUD')
+function Clear-Stage3 {
+    foreach ($t in @($rulesTable,$condTable,$varTable,$typesTable,$defaultsTable,$hudTable,$objectTable,$overrideTable)) { Clear-TableRows $t }
+}
+function Get-Var([string]$name) { Invoke-With VariableValue $name }
+function Get-Message { $game.Cells.Item(5, 23).Text }
+
+# Breakout from tables alone: 20 bricks, one ball under each column and a second ball in the
+# first column, so two balls hit the same brick in the same step.
+$bricks = @()
+for ($c = 0; $c -lt 10; $c++) {
+    $bricks += ,@("Top$c",'Main','','','Brick',$true,'',(1.5 + 2 * $c),2,0)
+    $bricks += ,@("Low$c",'Main','','','Brick',$true,'',(1.5 + 2 * $c),3,0)
+}
+for ($c = 0; $c -lt 10; $c++) { $bricks += ,@("Ball$c",'Main','','','Ball',$true,'',(1.5 + 2 * $c),10,1) }
+$bricks += ,@('BallTwin','Main','','','Ball',$true,'',1.5,10,1)
+Set-TableRows $objectTable $bricks
+Set-TableRows $typesTable @(@('Brick','Brick',0,0), @('Ball','Ball',1,0))
+Set-TableRows $defaultsTable @(
+    @('Brick','Body','Type','Static'), @('Brick','Body','W',1.8), @('Brick','Body','H',0.8)
+    @('Brick','Sprite','SpriteID','Wall'), @('Brick','Sprite','W',1.8), @('Brick','Sprite','H',0.8)
+    @('Ball','Body','Type','Kinematic'), @('Ball','Body','W',0.5), @('Ball','Body','H',0.5), @('Ball','Body','VY',-10)
+    @('Ball','Body','Bounce',1), @('Ball','Body','Bounds','Bounce'), @('Ball','Sprite','SpriteID','Box'), @('Ball','Sprite','W',0.5), @('Ball','Sprite','H',0.5)
+)
+Set-TableRows $varTable @(,@('Score','Number',0,'Game'))
+Set-TableRows $hudTable @(,@('Main',1,'スコア','Score',''))
+Set-TableRows $rulesTable @(
+    ,@('Hit','Main',1,'OnCollisionEnter','Brick','AddVariable','Score',10,'','')
+    ,@('Hit','Main',2,'OnCollisionEnter','Brick','Destroy','Self','','','')
+    ,@('Clear','Main',1,'OnAfterUpdate','','Win','','','','')
+)
+Set-TableRows $condTable @(@('Hit','Other.Tag','EQ','Ball'), @('Clear','Count.Brick','EQ',0))
+Assert-Valid 'シーン 1 ・オブジェクト 31 ・ルール 2' 'breakout validates'
+$null = Invoke-With PlayScene 'Main'
+Assert-Equal (Invoke-With HudShownText 1) '0' 'HUD shows the initial score'
+$null = Invoke-With StepScene 300
+Assert-Equal (Get-LastLog) 'Main|Win' 'breakout ends in Win'
+Assert-Equal (Get-Var Score) 200 'each brick scores once'
+Assert-Equal (Invoke-With HudShownText 1) '200' 'HUD shows the final score'
+Assert-Equal (Get-Message) 'クリア！' 'win message'
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'Win stays on Game'
+$lastBrick = 0
+foreach ($row in $bricks) {
+    if ($row[4] -eq 'Brick') {
+        $at = [int](Get-Actor $row[0] DestroyedAt)
+        if ($at -lt 1) { throw "$($row[0]) was not destroyed" }
+        if ($at -gt $lastBrick) { $lastBrick = $at }
+    }
+}
+$loggedSteps = $log.ListRows.Item($log.ListRows.Count).Range.Cells.Item(1,4).Value2
+Assert-Equal $loggedSteps $lastBrick 'Win in the step the last brick went'
+Assert-Equal (Invoke-Macro CurrentSteps) $lastBrick 'no step after Win'
+# Retry starts over from the initial values.
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Var Score) 0 'Retry resets variables'
+Assert-Equal (Invoke-With HasActor 'Low0') 'True' 'Retry brings the bricks back'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+
+# A spawned bullet finds the enemy by Tag. Two slots: the third shot waits for a free one.
+Set-TableRows $objectTable @(
+    ,@('Gunner','Main','','','',$true,'Player',3,6,0)
+    ,@('Foe','Main','','','',$true,'Enemy',12,6,0)
+)
+Set-TableRows $overrideTable @(
+    ,@('Gunner','Body','Type','Kinematic')
+    @('Foe','Body','Type','Static'), @('Foe','Health','HP',2)
+)
+Set-TableRows $typesTable @(,@('Bullet','Bullet',2,2))
+Set-TableRows $defaultsTable @(
+    @('Bullet','Body','Type','Trigger'), @('Bullet','Body','W',0.4), @('Bullet','Body','H',0.4), @('Bullet','Body','Bounds','Destroy')
+    @('Bullet','Controller','Type','Projectile'), @('Bullet','Sprite','SpriteID','Box'), @('Bullet','Sprite','W',0.4), @('Bullet','Sprite','H',0.4)
+)
+Set-TableRows $varTable @(,@('Kills','Number','','Game'))
+Set-TableRows $rulesTable @(
+    ,@('Shoot','Main',1,'OnActionDown','Player','Spawn','Bullet',20,1,'')
+    ,@('Hit','Main',1,'OnTriggerEnter','Bullet','Damage','Other',1,'','')
+    ,@('Hit','Main',2,'OnTriggerEnter','Bullet','Destroy','Self','','','')
+    ,@('Down','Main',1,'OnDestroy','Enemy','AddVariable','Kills',1,'','')
+)
+Set-TableRows $condTable @(@('Shoot','Action','EQ','Fire'), @('Hit','Other.Tag','EQ','Enemy'))
+Assert-Valid 'シーン 1 ・オブジェクト 2 ・ルール 3' 'shooter validates'
+$null = Invoke-With PlayScene 'Main'
+function Step-Fire { Set-Held @('Fire'); $null = Invoke-With StepScene 1; $null = Invoke-Macro ClearInjectedActions; $null = Invoke-With StepScene 1 }
+Step-Fire
+Assert-Equal (Invoke-With HasActor 'Bullet#1') 'True' 'Spawn makes Bullet#1'
+Assert-Near (Get-Actor 'Bullet#1' VX) 20 'bullet flies at Value'
+Assert-Near (Get-Actor 'Bullet#1' X) 4.4 'bullet starts 1 right of the gunner, then flies a step'
+$null = Invoke-With StepScene 30
+Assert-Equal (Invoke-With HasActor 'Bullet#1') 'False' 'bullet gone after the hit'
+Assert-Equal (Get-Actor Foe HP) 1 'hit takes 1 HP'
+Assert-Equal (Get-Var Kills) 0 'enemy still there'
+# Two shots in flight fill both slots; the third is refused with a warning and play goes on.
+Step-Fire
+Step-Fire
+$stepsBefore = [int](Invoke-Macro CurrentSteps)
+Step-Fire
+Assert-Equal (Invoke-With HasActor 'Bullet#4') 'False' 'no third slot'
+Assert-Equal $debug.Range('B4').Text '警告：Bullet の枠（PoolSize 2）がすべて使用中です' 'pool warning'
+Assert-Equal ([int](Invoke-Macro CurrentSteps)) ($stepsBefore + 2) 'play continues after the warning'
+$null = Invoke-With StepScene 30
+Assert-Equal (Invoke-With HasActor 'Foe') 'False' 'second hit destroys the enemy'
+Assert-Equal (Get-Var Kills) 1 'OnDestroy counts the kill'
+# The bullet that missed leaves the world and frees its slot too; both slots are reused
+# under the next numbers.
+$null = Invoke-With StepScene 40
+Assert-Equal (Invoke-With HasActor 'Bullet#3') 'False' 'bullet removed outside the world'
+Step-Fire
+Step-Fire
+Assert-Equal "$(Invoke-With HasActor 'Bullet#4')|$(Invoke-With HasActor 'Bullet#5')" 'True|True' 'both freed slots reused'
+Assert-Equal (Invoke-With HasActor 'Bullet#2') 'False' 'old id gone'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+
+# A slot freed and filled again in the same commit forgets the contacts of its last life:
+# the second spark lands where the first touched the enemy and hits it again.
+Set-TableRows $objectTable @(
+    ,@('Foe','Main','','','',$true,'Enemy',12,6,0)
+    ,@('Pawn','Main','','','',$true,'Pawn',12,6,0)
+)
+Set-TableRows $overrideTable @(@('Foe','Body','Type','Static'), @('Foe','Health','HP',2))
+Set-TableRows $typesTable @(,@('Spark','Spark',0,1))
+Set-TableRows $defaultsTable @(@('Spark','Body','Type','Trigger'), @('Spark','Body','W',0.4), @('Spark','Body','H',0.4))
+Set-TableRows $rulesTable @(
+    ,@('Boot','Main',1,'OnStart','','Spawn','Spark','',12,6)
+    ,@('Zap','Main',1,'OnTriggerEnter','Spark','Damage','Other',1,'','')
+    ,@('Zap','Main',2,'OnTriggerEnter','Spark','Destroy','Self','','','')
+    ,@('Relay','Main',1,'OnDestroy','Spark','Destroy','Pawn','','','')
+    ,@('Refill','Main',1,'OnDestroy','Pawn','Spawn','Spark','',0,0)
+)
+Set-TableRows $condTable @(,@('Zap','Other.Tag','EQ','Enemy'))
+$null = Invoke-With PlayScene 'Main'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Actor Foe HP)|$(Invoke-With HasActor 'Spark#2')" '1|True' 'first spark hits and the slot is filled again'
+$null = Invoke-With StepScene 1
+Assert-Equal (Invoke-With HasActor 'Foe') 'False' 'the refilled slot hits again'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+
+# Timers, flags, SetActive, the HUD gauge and GameOver.
+Set-TableRows $objectTable @(
+    ,@('Lamp','Main','','','',$false,'',5,5,0)
+    ,@('Wick','Main','','Lamp','',$true,'',6,5,0)
+)
+Set-TableRows $overrideTable @(,@('Lamp','Sprite','SpriteID','Box'))
+Set-TableRows $varTable @(@('Lives','Number',3,'Game'), @('LivesMax','Number',3,'Game'))
+Set-TableRows $hudTable @(,@('Main',1,'ライフ','Lives','LivesMax'))
+Set-TableRows $rulesTable @(
+    ,@('Boot','Main',1,'OnStart','','SetTimer','T1',100,'','')
+    ,@('Tick','Main',1,'OnTimer','','SetFlag','Ready','','','')
+    ,@('Tick','Main',2,'OnTimer','','SetActive','Lamp',$true,'','')
+    ,@('Tick','Main',3,'OnTimer','','AddVariable','Lives',-1,'','')
+    ,@('Tick','Main',4,'OnTimer','','SetTimer','T2',100,'','')
+    ,@('Tock','Main',1,'OnTimer','','Destroy','Lamp','','','')
+    ,@('Tock','Main',2,'OnTimer','','SetActive','Lamp',$false,'','')
+    ,@('Tock','Main',3,'OnTimer','','SetActive','Lamp',$true,'','')
+    ,@('Tock','Main',4,'OnTimer','','GameOver','','','','')
+)
+Set-TableRows $condTable @(@('Tick','Timer','EQ','T1'), @('Tock','Timer','EQ','T2'))
+Assert-Valid 'シーン 1 ・オブジェクト 2 ・ルール 3' 'timer rules validate'
+$null = Invoke-With PlayScene 'Main'
+Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 10) 3 / 3" 'full gauge'
+$null = Invoke-With StepScene 4
+Assert-Equal (Invoke-With FlagValue 'Ready') 'False' 'timer not yet run out'
+Assert-Equal (Invoke-With HasActor 'Lamp') 'False' 'inactive object hidden'
+$null = Invoke-With StepScene 1
+Assert-Equal (Invoke-With FlagValue 'Ready') 'True' 'timer sets the flag after 100 ms'
+Assert-Equal (Invoke-With HasActor 'Lamp') 'True' 'SetActive shows the object'
+Assert-Equal (Invoke-With HasActor 'Wick') 'True' 'and its child'
+Assert-Equal $game.Shapes.Item('Actor_Lamp').Visible -1 'its shape is shown'
+Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 7)$([string][char]0x25A1 * 3) 2 / 3" 'gauge follows the variable'
+$null = Invoke-With StepScene 5
+Assert-Equal (Get-LastLog) 'Main|GameOver' 'GameOver logged'
+Assert-Equal (Get-Actor Lamp DestroyedAt) 10 'switching it off and on does not cancel the Destroy'
+Assert-Equal "$(Invoke-With HasActor 'Lamp')|$(Invoke-With HasActor 'Wick')" 'False|False' 'a destroyed parent hides its child'
+Assert-Equal (Get-Message) 'ゲームオーバー' 'game over message'
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Var Lives) 3 'Retry resets the variable'
+Assert-Equal (Invoke-With FlagValue 'Ready') 'False' 'Retry clears flags'
+$null = Invoke-Macro StopGame
+Clear-Stage3
+
+# A runaway rule stops at 256 actions in one step and opens the row that went over.
+$crowd = @()
+for ($i = 1; $i -le 100; $i++) { $crowd += ,@("M$i",'Main','','','',$true,'Many',1,1,0) }
+Set-TableRows $objectTable $crowd
+Set-TableRows $varTable @(,@('Count','Number',0,'Game'))
+Set-TableRows $rulesTable @(
+    ,@('Loop','Main',1,'OnAfterUpdate','Many','AddVariable','Count',1,'','')
+    ,@('Loop','Main',2,'OnAfterUpdate','Many','AddVariable','Count',1,'','')
+    ,@('Loop','Main',3,'OnAfterUpdate','Many','AddVariable','Count',1,'','')
+)
+$null = Invoke-With PlayScene 'Main'
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-LastLog) 'Main|Error' 'runaway rule ends the run'
+Assert-Equal $wb.ActiveSheet.Name 'Scripts' 'runaway rule opens Scripts'
+Assert-Equal $excel.ActiveCell.Address(0,0) 'B7' 'at the row that went over'
+Assert-Equal (Get-Var Count) 256 'exactly 256 actions ran'
+Clear-Stage3
+
+# Rule arguments are checked at load.
+$rejections = @(
+    @{ rules = @(,@('R','Main',1,'OnStart','','Spawn','Ghost','',1,1)); cell = 'H6'; case = 'spawn of an unknown prefab' }
+    @{ types = @(,@('Rock','Rock',0,0)); rules = @(,@('R','Main',1,'OnStart','','Spawn','Rock','',1,1)); cell = 'H6'; case = 'spawn with PoolSize 0' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','Destroy','Self','','','')); cell = 'H6'; case = 'Self without Source' }
+    @{ rules = @(,@('R','Main',1,'OnStart','Player','Damage','Other',1,'','')); cell = 'H6'; case = 'Other outside contact events' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','AddVariable','Nope',1,'','')); cell = 'H6'; case = 'undeclared variable' }
+    @{ vars = @(,@('Name','Text','a','Game')); rules = @(,@('R','Main',1,'OnStart','','AddVariable','Name',1,'','')); cell = 'H6'; case = 'AddVariable on text' }
+    @{ rules = @(,@('R','Main',1,'OnActionDown','Player','Damage','Self','lots','','')); cell = 'I6'; case = 'damage that is not a number' }
+    @{ rules = @(,@('R','Main',1,'OnActionDown','Player','Damage',1,1,'','')); cell = 'H6'; case = 'number as the subject' }
+    @{ rules = @(,@('R','Main',1,'OnCollisionEnter','','Win','','','','')); cell = 'F6'; case = 'contact rule without Source' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','PlaySE','Beep','','','')); cell = 'G6'; case = 'action of a later stage' }
+    @{ rules = @(,@('R','Main',1,'OnTurn','','Win','','','','')); cell = 'E6'; case = 'event of a later stage' }
+    @{ rules = @(,@('R','Main',1,'OnStart','Player','Win','','','','')); conds = @(,@('R','Self.Tag','LT','A')); cell = 'O6'; case = 'LT on text' }
+)
+foreach ($r in $rejections) {
+    Clear-Stage3
+    if ($r.types) { Set-TableRows $typesTable $r.types }
+    if ($r.vars) { Set-TableRows $varTable $r.vars }
+    Set-TableRows $rulesTable $r.rules
+    if ($r.conds) { Set-TableRows $condTable $r.conds }
+    Assert-Rejected Scripts $r.cell $r.case
+}
+# Placed objects and Spawn slots together stay within 128.
+Clear-Stage3
+$many = @()
+for ($i = 1; $i -le 120; $i++) { $many += ,@("Thing$i",'Main','','','',$true,'',1,1,0) }
+Set-TableRows $objectTable $many
+Set-TableRows $typesTable @(,@('Shot','Shot',0,10))
+Set-TableRows $rulesTable @(,@('R','Main',1,'OnStart','','Spawn','Shot','',1,1))
+Assert-Rejected Scripts H6 'objects and slots over the limit'
+# A prefab's Controller is checked as an object's is.
+Clear-Stage3
+Set-TableRows $typesTable @(,@('Hopper','Hopper',0,1))
+Set-TableRows $defaultsTable @(,@('Hopper','Controller','Type','Platformer'))
+Assert-Rejected Prefabs B6 'prefab controller without a body'
+Clear-Stage3
+$null = Invoke-With SetManualClock $false
+Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'stage 3 rows removed'
+
 # --- A copy saved during play reopens on Home ------------------------------------------------
 Start-Budget 200
 $game.Activate()
@@ -585,4 +833,4 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 2 tests passed'
+Write-Output 'Stage 3 tests passed'

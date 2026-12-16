@@ -13,6 +13,10 @@ Private drawnLeft() As Double, drawnTop() As Double, drawnVisible() As Boolean, 
 ' Excel rounds row heights and column widths, so the drawing scale is measured from the
 ' viewport cells rather than taken from CellPoints.
 Private originX As Double, originY As Double, unitX As Double, unitY As Double
+' HUD rows of this scene in Slot order, and the text each shows.
+Private hudRows As Collection, hudShown() As String
+Private Const HudTop As Long = ViewTop + 4
+Private Const GaugeCells As Long = 10
 
 Public Sub PrepareScreen(ByVal sceneID As String)
     Dim sh As Worksheet, s As Object, w As Long, h As Long, i As Long, title As String, goal As String
@@ -81,6 +85,7 @@ Public Sub PrepareScreen(ByVal sceneID As String)
         .WrapText = True
         .VerticalAlignment = -4160
     End With
+    PrepareHud sh, sceneID
     Application.ScreenUpdating = True
     Exit Sub
 problem:
@@ -126,7 +131,7 @@ Private Function MakeActorShape(ByVal i As Long) As Shape
     Dim sprite As Object, shp As Shape, glyph As String
     Set sprite = Sprites(Actors(i).SpriteID)
     Set shp = GameSheet().Shapes.AddShape(ShapeType(sprite("Shape")), 0, 0, Actors(i).SW * unitX, Actors(i).SH * unitY)
-    shp.Name = "Actor_" & Actors(i).ID
+    If Actors(i).Pooled Then shp.Name = "Pool_" & Actors(i).Prefab & "_" & i Else shp.Name = "Actor_" & Actors(i).ID
     shp.Fill.ForeColor.RGB = RgbOf(sprite, "")
     shp.Line.Visible = False
     glyph = CStr(sprite("Glyph"))
@@ -167,6 +172,7 @@ End Function
 ' Y 0.5 to ViewH + 0.5; actors wholly outside are hidden.
 Public Sub RenderFrame()
     Dim i As Long, l As Double, t As Double, seen As Boolean
+    UpdateHud
     If ActorCount = 0 Then Exit Sub
     For i = 1 To ActorCount
         If Not actorShapes(i) Is Nothing Then
@@ -195,6 +201,73 @@ Public Sub RenderFrame()
         End If
     Next
 End Sub
+
+' One row a slot under MESSAGE: the label, then the value or a gauge.
+Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)
+    Dim rows As Collection, i As Long, k As Long, row As Variant, pos As Long
+    Set hudRows = New Collection
+    If Not HudSlots.Exists(sceneID) Then Exit Sub
+    Set rows = HudSlots(sceneID)
+    ' Slot order, ties impossible: Slot is unique in a scene.
+    For i = 1 To 8
+        For Each row In rows
+            If row("Slot") = i Then hudRows.Add row
+        Next
+    Next
+    ReDim hudShown(1 To hudRows.Count)
+    With sh.Range(sh.Cells(HudTop - 1, panelColumn), sh.Cells(HudTop - 1, panelColumn + 1))
+        .Merge
+        .Value2 = "HUD"
+        .Interior.Color = ColorRaised
+        .Font.Color = ColorMuted
+        .Font.Size = 9
+        .Font.Bold = True
+    End With
+    For k = 1 To hudRows.Count
+        pos = HudTop + k - 1
+        WriteText sh.Cells(pos, panelColumn), CStr(hudRows(k)("Label"))
+        sh.Cells(pos, panelColumn).Font.Color = ColorMuted
+        sh.Range(sh.Cells(pos, panelColumn), sh.Cells(pos, panelColumn + 1)).Interior.Color = ColorCard
+        hudShown(k) = vbNullChar
+    Next
+End Sub
+
+' Rewrites only the slots whose text changed, and only after a variable changed.
+Private Sub UpdateHud()
+    Dim k As Long, text As String, row As Object
+    If hudRows Is Nothing Then Exit Sub
+    If Not HudDirty Then Exit Sub
+    HudDirty = False
+    For k = 1 To hudRows.Count
+        Set row = hudRows(k)
+        text = HudText(row)
+        If text <> hudShown(k) Then
+            WriteText GameSheet().Cells(HudTop + k - 1, panelColumn + 1), text
+            hudShown(k) = text
+        End If
+    Next
+End Sub
+
+Private Function HudText(ByVal row As Object) As String
+    Dim v As Variant, top As Double, filled As Long, share As Double
+    v = VariableValue(row("Variable"))
+    If IsEmpty(row("MaxVariable")) Then
+        If VarType(v) = vbBoolean Then HudText = IIf(v, "TRUE", "FALSE") Else HudText = CStr(v)
+        Exit Function
+    End If
+    top = VariableValue(row("MaxVariable"))
+    ' Clamp as a Double first: a huge ratio would overflow a Long.
+    If top > 0 Then share = GaugeCells * v / top + 0.5
+    If share < 0 Then share = 0
+    If share > GaugeCells Then share = GaugeCells
+    filled = Int(share)
+    HudText = Replace(Space$(filled), " ", ChrW(&H25A0)) & Replace(Space$(GaugeCells - filled), " ", ChrW(&H25A1)) & " " & CStr(v) & " / " & CStr(top)
+End Function
+
+' For tests: the text of HUD slot k as drawn.
+Public Function HudShownText(ByVal k As Long) As String
+    HudShownText = GameSheet().Cells(HudTop + k - 1, panelColumn + 1).Text
+End Function
 
 Private Function MessageArea() As Range
     With GameSheet()

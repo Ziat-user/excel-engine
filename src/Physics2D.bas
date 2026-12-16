@@ -10,10 +10,17 @@ Public Const MaxSpeed As Double = 100
 ' Faces closer than this count as touching.
 Private Const Contact As Double = 0.000001
 Private stride As Double
+' Pairs in contact this step and the last, keyed "low|high" by actor index, valued
+' ContactCollision or ContactTrigger. Rules fire on pairs new this step.
+Public Const ContactCollision As Long = 1
+Public Const ContactTrigger As Long = 2
+Public ContactNow As Object, ContactBefore As Object
 
 ' Called by ResetWorld once the actors exist.
 Public Sub PreparePhysics()
     Dim i As Long
+    Set ContactNow = Dict()
+    Set ContactBefore = Dict()
     stride = 0.5
     For i = 1 To ActorCount
         If Actors(i).HasBody Then
@@ -28,11 +35,68 @@ Public Sub PreparePhysics()
 End Sub
 
 Public Sub StepPhysics(ByVal dt As Double)
-    Dim i As Long
+    Dim i As Long, spare As Object
+    ' Swap the two dictionaries: creating one every step costs more than the step itself.
+    Set spare = ContactBefore
+    Set ContactBefore = ContactNow
+    spare.RemoveAll
+    Set ContactNow = spare
     For i = 1 To ActorCount
         If Actors(i).Alive And Actors(i).HasBody Then
             If Actors(i).BodyKind <> BodyStatic Then MoveBody i, dt
         End If
+    Next
+    SenseTriggers
+    KeepRestingContacts
+End Sub
+
+' A body that stopped against another and stays touching it without pushing again is still
+' in contact, so its Enter does not fire a second time.
+Private Sub KeepRestingContacts()
+    Dim key As Variant, parts As Variant, a As Long, b As Long
+    For Each key In ContactBefore.Keys
+        If ContactBefore(key) = ContactCollision Then
+            If Not ContactNow.Exists(key) Then
+                parts = Split(key, "|")
+                a = CLng(parts(0))
+                b = CLng(parts(1))
+                If Actors(a).Alive And Actors(b).Alive And Actors(a).HasBody And Actors(b).HasBody Then
+                    If Touching(a, b, True) Or Touching(a, b, False) Then ContactNow.Add key, ContactCollision
+                End If
+            End If
+        End If
+    Next
+End Sub
+
+Private Sub RecordContact(ByVal a As Long, ByVal b As Long, ByVal kind As Long)
+    Dim key As String
+    If a < b Then key = a & "|" & b Else key = b & "|" & a
+    If Not ContactNow.Exists(key) Then ContactNow.Add key, kind
+End Sub
+
+' A Trigger touches every live body it overlaps at the end of the step.
+Private Sub SenseTriggers()
+    Dim i As Long, j As Long
+    For i = 1 To ActorCount
+        If Actors(i).Alive And Actors(i).HasBody Then
+            If Actors(i).BodyKind = BodyTrigger Then
+                For j = 1 To ActorCount
+                    If j <> i And Actors(j).Alive And Actors(j).HasBody Then
+                        If Overlaps(i, j) Then RecordContact i, j, ContactTrigger
+                    End If
+                Next
+            End If
+        End If
+    Next
+End Sub
+
+' A reused Spawn slot starts with no contacts from its previous life.
+Public Sub ForgetContacts(ByVal i As Long)
+    Dim key As Variant, parts As Variant
+    If ContactNow Is Nothing Then Exit Sub
+    For Each key In ContactNow.Keys
+        parts = Split(key, "|")
+        If CLng(parts(0)) = i Or CLng(parts(1)) = i Then ContactNow.Remove key
     Next
 End Sub
 
@@ -59,7 +123,7 @@ Private Sub MoveBody(ByVal i As Long, ByVal dt As Double)
         MoveAxis i, Actors(i).VX * dt / strides, True
         MoveAxis i, Actors(i).VY * dt / strides, False
         KeepInWorld i
-        If Not Actors(i).Alive Then Exit Sub
+        If Actors(i).Pending Then Exit Sub
     Next
     Actors(i).Grounded = Supported(i)
 End Sub
@@ -80,6 +144,17 @@ Private Function Blocks(ByVal mover As Long, ByVal other As Long) As Boolean
         Case BodyDynamic: Blocks = True
         Case BodyKinematic: Blocks = (Actors(other).BodyKind = BodyStatic)
     End Select
+End Function
+
+' Faces meet on this axis and the boxes overlap across the other.
+Private Function Touching(ByVal a As Long, ByVal b As Long, ByVal horizontal As Boolean) As Boolean
+    If horizontal Then
+        Touching = Abs(Abs(Actors(a).X - Actors(b).X) - (Actors(a).BW + Actors(b).BW) / 2) <= Contact * 10 _
+            And Abs(Actors(a).Y - Actors(b).Y) < (Actors(a).BH + Actors(b).BH) / 2 - Contact
+    Else
+        Touching = Abs(Abs(Actors(a).Y - Actors(b).Y) - (Actors(a).BH + Actors(b).BH) / 2) <= Contact * 10 _
+            And Abs(Actors(a).X - Actors(b).X) < (Actors(a).BW + Actors(b).BW) / 2 - Contact
+    End If
 End Function
 
 ' Touching faces do not overlap.
@@ -120,6 +195,12 @@ Private Sub MoveAxis(ByVal i As Long, ByVal delta As Double, ByVal horizontal As
             Actors(i).Y = stopAt
             Actors(i).VY = Rebound(Actors(i).VY, Actors(i).Bounce)
         End If
+        ' Everything the mover now rests against on this axis.
+        For j = 1 To ActorCount
+            If Blocks(i, j) Then
+                If Touching(i, j, horizontal) Then RecordContact i, j, ContactCollision
+            End If
+        Next
     End If
     If Actors(i).BodyKind = BodyKinematic Then Carry i, horizontal, Sgn(delta)
 End Sub
@@ -131,6 +212,7 @@ Private Sub Carry(ByVal mover As Long, ByVal horizontal As Boolean, ByVal direct
         If j <> mover And Actors(j).Alive And Actors(j).HasBody Then
             If Actors(j).BodyKind = BodyDynamic Then
                 If Overlaps(mover, j) Then
+                    RecordContact mover, j, ContactCollision
                     If horizontal Then
                         Actors(j).X = Actors(mover).X + direction * (Actors(mover).BW + Actors(j).BW) / 2
                     Else
@@ -177,7 +259,7 @@ Private Sub KeepInWorld(ByVal i As Long)
     If Actors(i).Bounds = BoundsDestroy Then
         ' Removed once wholly outside.
         If Actors(i).X + Actors(i).BW / 2 <= 0.5 Or Actors(i).X - Actors(i).BW / 2 >= WorldW + 0.5 _
-            Or Actors(i).Y + Actors(i).BH / 2 <= 0.5 Or Actors(i).Y - Actors(i).BH / 2 >= WorldH + 0.5 Then Actors(i).Alive = False
+            Or Actors(i).Y + Actors(i).BH / 2 <= 0.5 Or Actors(i).Y - Actors(i).BH / 2 >= WorldH + 0.5 Then Actors(i).Pending = True
         Exit Sub
     End If
     If KeepOnAxis(Actors(i).X, Actors(i).VX, Actors(i).BW, WorldW, Actors(i).Bounds) Then Actors(i).BlockedX = True

@@ -59,13 +59,28 @@ Private Sub BeginRun()
     PrepareClock sceneNow
     PrepareInput sceneNow
     ResetWorld sceneNow
+    ResetScripts sceneNow
     CreateActorShapes
+    StepCount = 0
+    ShowMessage "プレイ中"
+    FireStart
     RenderFrame
     playing = True
     started = Now
     startedClock = ClockSeconds()
-    ShowMessage "プレイ中"
     UpdateKeySuppression
+    ' OnStart can already end the game.
+    If Len(GameResult) > 0 Then FinishRun
+End Sub
+
+' Win or GameOver: record the run and stay on the Game sheet with its last frame. Retry
+' starts again.
+Public Sub FinishRun()
+    Dim result As String
+    result = GameResult
+    RenderFrame
+    EndRun result
+    If result = "Win" Then ShowMessage "クリア！" Else ShowMessage "ゲームオーバー"
 End Sub
 
 ' Close the current run and record it. Safe to call when nothing is playing.

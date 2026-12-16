@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。計画と進み具合は [v2 実装計画](docs/v2実装計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 2）
+## 現在の状態（段階 3）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には空の 2D シーン **Main** の起動ボタンと「全体を検証」があります。
 
@@ -13,7 +13,10 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 
 - **入力と Controller** — Input の Bindings のキーで操作します。Controller は Platformer、TopDown、Paddle、Patrol、Chase、Projectile の 6 種です。プレイ中は Bindings のキーを Excel に渡さないので、英字や矢印を押してもセルは編集されません。Stop、タブやブックの切り替え、ブックを閉じるときに元に戻します。
 
-ルールの実行と GridTurn はまだありません。1 シーンに置ける個体は 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
+- **ルール** — Scripts の Rules と Conditions に書いたルールを、イベント（OnStart、OnAfterUpdate、OnActionDown、OnActionHeld、OnCollisionEnter、OnTriggerEnter、OnTimer、OnDestroy）ごとに実行します。Source に Tag を書いたルールは、その Tag の個体ごとに Self として評価します。変数・フラグ・タイマー、Spawn（Prefabs の Types の PoolSize の数だけ枠を用意）・Destroy・SetActive・Damage、ShowText、Win・GameOver が使えます。表だけでブロック崩しを組めます。
+- **HUD** — UI の HUD に書いた変数を、Game の右側に数値かゲージで表示します。
+
+音声、画像、アニメーション、会話、シーンの移動、Turn モードと GridTurn はまだありません。これらの命令やイベントを書くと、検証で「対応予定」と表示します。1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
 
 ## 再生成と検証
 

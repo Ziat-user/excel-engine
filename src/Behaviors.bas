@@ -146,7 +146,7 @@ Public Sub AgeBodies(ByVal dt As Double)
     For i = 1 To ActorCount
         If Actors(i).Alive And Actors(i).Control = ControlProjectile Then
             Actors(i).AgeMs = Actors(i).AgeMs + dt * 1000
-            If Actors(i).LifetimeMs > 0 And Actors(i).AgeMs >= Actors(i).LifetimeMs - 0.000001 Then Actors(i).Alive = False
+            If Actors(i).LifetimeMs > 0 And Actors(i).AgeMs >= Actors(i).LifetimeMs - 0.000001 Then Actors(i).Pending = True
         End If
     Next
 End Sub

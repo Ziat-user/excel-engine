@@ -1,0 +1,406 @@
+Option Explicit
+
+' Rules from Scripts / Rules (docs/v2段階3計画.md). An event evaluates each of its rules in
+' table order: a rule without Source once, a rule with Source once for every live actor
+' with that Tag, as Self. Conditions are checked once, then every row runs in Order.
+' Destroy and Spawn are reserved and take effect at the commit of the step.
+Private Const MaxActionsPerStep As Long = 256
+Private byEvent As Object          ' event -> Collection of RuleIDs of this scene
+Private values As Object           ' variable -> value
+Private flags As Object            ' flag -> True while set
+Private timers As Object           ' timer -> milliseconds left
+Private serials As Object          ' PrefabID -> last number given to a spawned actor
+Private actionCount As Long
+Private actionNow As String, timerNow As String
+Private lastWarning As String
+' "", "Win" or "GameOver": the run ends after the step that set it.
+Public GameResult As String
+' Set when a variable changes, so the HUD is redrawn only then.
+Public HudDirty As Boolean
+
+' Called by BeginRun after ResetWorld.
+Public Sub ResetScripts(ByVal sceneID As String)
+    Dim key As Variant, row As Object, ev As String
+    Set byEvent = Dict()
+    For Each key In Rules.Keys
+        Set row = Rules(key)(1)
+        If row("SceneID") = sceneID Then
+            ev = row("Event")
+            If Not byEvent.Exists(ev) Then byEvent.Add ev, New Collection
+            byEvent(ev).Add CStr(key)
+        End If
+    Next
+    Set values = Dict()
+    ' Qualified: the Variables sheet's code name would hide the dictionary.
+    For Each key In DataLoader.Variables.Keys
+        Set row = DataLoader.Variables(key)
+        If IsEmpty(row("Initial")) Then
+            Select Case row("Type")
+                Case "Number": values.Add key, 0#
+                Case "Bool": values.Add key, False
+                Case Else: values.Add key, ""
+            End Select
+        Else
+            values.Add key, row("Initial")
+        End If
+    Next
+    Set flags = Dict()
+    Set timers = Dict()
+    Set serials = Dict()
+    GameResult = ""
+    lastWarning = ""
+    HudDirty = True
+    actionCount = 0
+End Sub
+
+' --- The parts of one step, in the order StepWorld calls them -------------------------------
+
+Public Sub BeginScriptStep()
+    actionCount = 0
+End Sub
+
+Public Sub FireStart()
+    actionCount = 0
+    FireAll "OnStart"
+    CommitChanges
+End Sub
+
+' Every timer counts down first; those that ran out then fire OnTimer in the order they
+' were first set. A timer set by OnTimer starts counting in the next step.
+Public Sub StepTimers(ByVal dt As Double)
+    Dim names As Variant, i As Long, expired As Collection, name As Variant
+    If timers.Count = 0 Then Exit Sub
+    Set expired = New Collection
+    names = timers.Keys
+    For i = 0 To UBound(names)
+        timers(names(i)) = timers(names(i)) - dt * 1000
+        If timers(names(i)) <= 0.000001 Then
+            timers.Remove names(i)
+            expired.Add names(i)
+        End If
+    Next
+    For Each name In expired
+        timerNow = name
+        FireAll "OnTimer"
+    Next
+    timerNow = ""
+End Sub
+
+Public Sub FireInputEvents()
+    Dim action As Variant
+    For Each action In BoundActions()
+        If ActionDown(CStr(action)) Then
+            actionNow = action
+            FireAll "OnActionDown"
+        End If
+    Next
+    For Each action In BoundActions()
+        If ActionHeld(CStr(action)) Then
+            actionNow = action
+            FireAll "OnActionHeld"
+        End If
+    Next
+    actionNow = ""
+End Sub
+
+' Pairs that touch this step and did not last step. A reserved removal leaves the pair out.
+Public Sub FireContacts()
+    Dim key As Variant, parts As Variant, a As Long, b As Long, ev As String
+    ' Keys is a copy; a key gone meanwhile is skipped rather than read, which would add it back.
+    For Each key In ContactNow.Keys
+        If Not ContactNow.Exists(key) Then
+        ElseIf Not ContactBefore.Exists(key) Then
+            parts = Split(key, "|")
+            a = CLng(parts(0))
+            b = CLng(parts(1))
+            If ContactNow(key) = ContactTrigger Then ev = "OnTriggerEnter" Else ev = "OnCollisionEnter"
+            If Live(a) And Live(b) Then FireFor ev, a, b
+            If Live(a) And Live(b) Then FireFor ev, b, a
+        End If
+    Next
+End Sub
+
+' Spawns become live and reserved removals happen, each removal after its OnDestroy.
+' A reservation stands even if the actor was switched off meanwhile, so it never comes back.
+' Rules run by OnDestroy may reserve more; they are done in the same commit.
+Public Sub CommitChanges()
+    Dim i As Long, again As Boolean
+    Do
+        again = False
+        For i = 1 To ActorCount
+            If Actors(i).Spawning Then
+                Actors(i).Spawning = False
+                Actors(i).Alive = ChainActive(i)
+            End If
+        Next
+        For i = 1 To ActorCount
+            If Actors(i).Pending Then
+                FireFor "OnDestroy", i, 0
+                Remove i
+                again = True
+            End If
+        Next
+    Loop While again
+End Sub
+
+Public Sub FireAfterUpdate()
+    FireAll "OnAfterUpdate"
+End Sub
+
+' --- Evaluating rules -------------------------------------------------------------------------
+
+Private Function Live(ByVal i As Long) As Boolean
+    If i < 1 Then Exit Function
+    Live = Actors(i).Alive And Not Actors(i).Pending
+End Function
+
+Private Sub FireAll(ByVal ev As String)
+    Dim id As Variant, source As String, i As Long
+    If Not byEvent.Exists(ev) Then Exit Sub
+    For Each id In byEvent(ev)
+        source = CStr(Rules(id)(1)("Source"))
+        If Len(source) = 0 Then
+            RunRule CStr(id), 0, 0
+        Else
+            For i = 1 To ActorCount
+                If Live(i) Then
+                    If Actors(i).Tag = source Then RunRule CStr(id), i, 0
+                End If
+            Next
+        End If
+    Next
+End Sub
+
+' Rules of the event whose Source is the Tag of self. OnDestroy also runs those without
+' Source, with no Self. In a contact event a pair stops as soon as either side is reserved
+' for removal or switched off.
+Private Sub FireFor(ByVal ev As String, ByVal self As Long, ByVal other As Long)
+    Dim id As Variant, source As String
+    If Not byEvent.Exists(ev) Then Exit Sub
+    For Each id In byEvent(ev)
+        If other > 0 Then
+            If Not (Live(self) And Live(other)) Then Exit Sub
+        End If
+        source = CStr(Rules(id)(1)("Source"))
+        If Len(source) = 0 Then
+            If ev = "OnDestroy" Then RunRule CStr(id), 0, 0
+        ElseIf source = Actors(self).Tag Then
+            RunRule CStr(id), self, other
+        End If
+    Next
+End Sub
+
+Private Sub RunRule(ByVal id As String, ByVal self As Long, ByVal other As Long)
+    Dim cond As Variant, row As Variant
+    If RuleConditions.Exists(id) Then
+        For Each cond In RuleConditions(id)
+            If Not Holds(cond, self, other) Then Exit Sub
+        Next
+    End If
+    For Each row In Rules(id)
+        actionCount = actionCount + 1
+        RequireAt actionCount <= MaxActionsPerStep, row, "RuleID", "1 ステップで実行した命令が " & MaxActionsPerStep & " 個を超えました。ルールが互いを呼び続けていないか確認してください"
+        Perform row, self, other
+    Next
+End Sub
+
+Private Function Holds(ByVal cond As Object, ByVal self As Long, ByVal other As Long) As Boolean
+    Dim v As Variant, r As Variant
+    v = Reference(CStr(cond("Left")), self, other)
+    r = cond("Right")
+    If VarType(v) = vbDouble Or VarType(v) = vbLong Then
+        Select Case cond("Op")
+            Case "EQ": Holds = (CDbl(v) = r)
+            Case "NE": Holds = (CDbl(v) <> r)
+            Case "LT": Holds = (CDbl(v) < r)
+            Case "LE": Holds = (CDbl(v) <= r)
+            Case "GT": Holds = (CDbl(v) > r)
+            Case "GE": Holds = (CDbl(v) >= r)
+        End Select
+    ElseIf VarType(v) = vbBoolean Then
+        If cond("Op") = "EQ" Then Holds = (v = r) Else Holds = (v <> r)
+    Else
+        If cond("Op") = "EQ" Then Holds = (CStr(v) = CStr(r)) Else Holds = (CStr(v) <> CStr(r))
+    End If
+End Function
+
+Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other As Long) As Variant
+    Select Case ref
+        Case "Self.Tag": Reference = Actors(self).Tag
+        Case "Other.Tag": Reference = Actors(other).Tag
+        Case "Self.HP": Reference = Actors(self).HP
+        Case "Other.HP": Reference = Actors(other).HP
+        Case "Self.Grounded": Reference = Actors(self).Grounded
+        Case "Action": Reference = actionNow
+        Case "Timer": Reference = timerNow
+        Case Else
+            If Left$(ref, 4) = "Var." Then
+                Reference = values(Mid$(ref, 5))
+            ElseIf Left$(ref, 5) = "Flag." Then
+                Reference = flags.Exists(Mid$(ref, 6))
+            ElseIf Left$(ref, 6) = "Count." Then
+                Reference = CDbl(CountTag(Mid$(ref, 7)))
+            End If
+    End Select
+End Function
+
+Private Function CountTag(ByVal tag As String) As Long
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Live(i) Then
+            If Actors(i).Tag = tag Then CountTag = CountTag + 1
+        End If
+    Next
+End Function
+
+' --- Actions ----------------------------------------------------------------------------------
+
+Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long)
+    Dim t As Long, v As Variant
+    v = row("Value")
+    Select Case row("Action")
+        Case "SetVariable"
+            values(row("Target")) = v
+            HudDirty = True
+        Case "AddVariable"
+            values(row("Target")) = values(row("Target")) + v
+            HudDirty = True
+        Case "SetFlag": flags(row("Target")) = True
+        Case "ClearFlag": If flags.Exists(row("Target")) Then flags.Remove row("Target")
+        Case "SetTimer": timers(row("Target")) = CDbl(v)
+        Case "SetVelocity", "AddVelocity"
+            t = Subject(row, self, other)
+            If row("Action") = "SetVelocity" Then
+                If Not IsEmpty(row("X")) Then Actors(t).VX = row("X")
+                If Not IsEmpty(row("Y")) Then Actors(t).VY = row("Y")
+            Else
+                If Not IsEmpty(row("X")) Then Actors(t).VX = Actors(t).VX + row("X")
+                If Not IsEmpty(row("Y")) Then Actors(t).VY = Actors(t).VY + row("Y")
+            End If
+        Case "MoveTo"
+            t = Subject(row, self, other)
+            Actors(t).X = row("X")
+            Actors(t).Y = row("Y")
+        Case "Jump"
+            Actors(self).VY = -v
+            Actors(self).Grounded = False
+        Case "Damage"
+            t = Subject(row, self, other)
+            If Actors(t).HasHealth Then
+                Actors(t).HP = Actors(t).HP - v
+                If Actors(t).HP <= 0 Then Actors(t).Pending = True
+            End If
+        Case "Destroy"
+            If row("Target") = "Self" Or row("Target") = "Other" Then
+                t = Subject(row, self, other)
+            Else
+                t = ActorIndex(row("Target"))
+            End If
+            If Live(t) Then Actors(t).Pending = True
+        Case "SetActive": SetActive ActorIndex(row("Target")), CBool(v)
+        Case "Spawn": Spawn row, self
+        Case "ShowText": ShowMessage CStr(v)
+        Case "Win", "GameOver": If Len(GameResult) = 0 Then GameResult = row("Action")
+    End Select
+End Sub
+
+Private Function Subject(ByVal row As Object, ByVal self As Long, ByVal other As Long) As Long
+    If row("Target") = "Other" Then Subject = other Else Subject = self
+End Function
+
+' Removed actors stay in their slot, hidden. A Spawn slot becomes free again.
+Private Sub Remove(ByVal i As Long)
+    Actors(i).Pending = False
+    Actors(i).Alive = False
+    Actors(i).Destroyed = True
+    Actors(i).DestroyedAt = StepCount + 1
+    RefreshChildren i
+End Sub
+
+Private Sub SetActive(ByVal i As Long, ByVal active As Boolean)
+    If Actors(i).Destroyed Then Exit Sub
+    Actors(i).ActiveSelf = active
+    Actors(i).Alive = ChainActive(i)
+    RefreshChildren i
+End Sub
+
+' Descendants follow their ancestors; each keeps its own Active value.
+Private Sub RefreshChildren(ByVal parent As Long)
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Actors(i).ParentIndex = parent And Not Actors(i).Pooled Then
+            Actors(i).Alive = ChainActive(i)
+            RefreshChildren i
+        End If
+    Next
+End Sub
+
+' Fill a free slot of the prefab. Relative to Self, X follows its facing; without Self, X
+' and Y are world coordinates. Value is the speed in the facing direction.
+Private Sub Spawn(ByVal row As Object, ByVal self As Long)
+    Dim prefab As String, i As Long, slot As Long, facing As Long, prefabFacing As Long, n As Long
+    prefab = row("Target")
+    For i = 1 To ActorCount
+        If Actors(i).Pooled And Actors(i).Prefab = prefab Then
+            If Not Actors(i).Alive And Not Actors(i).Spawning Then
+                slot = i
+                Exit For
+            End If
+        End If
+    Next
+    If slot = 0 Then
+        ' Written once, not on every step a held key asks again.
+        If lastWarning <> prefab Then ShowStatus "警告：" & prefab & " の枠（PoolSize " & PrefabTypes(prefab)("PoolSize") & "）がすべて使用中です"
+        lastWarning = prefab
+        Exit Sub
+    End If
+    lastWarning = ""
+    If ActorIndex.Exists(Actors(slot).ID) Then ActorIndex.Remove Actors(slot).ID
+    n = serials(prefab) + 1
+    serials(prefab) = n
+    FillActor slot, prefab & "#" & n, prefab, Nothing
+    ActorIndex.Add Actors(slot).ID, slot
+    ForgetContacts slot
+    With Actors(slot)
+        .Pooled = True
+        .Alive = False
+        .Spawning = True
+        prefabFacing = .Facing
+        facing = .Facing
+        If self > 0 Then facing = Actors(self).Facing
+        .Facing = facing
+        .FlipX = (facing < 0)
+        If self > 0 Then
+            .X = Actors(self).X + facing * Nz(row("X"))
+            .Y = Actors(self).Y + Nz(row("Y"))
+        Else
+            .X = row("X")
+            .Y = row("Y")
+        End If
+        .HomeX = .X
+        If Not IsEmpty(row("Value")) Then
+            .VX = facing * row("Value")
+            .VY = 0
+        ElseIf facing <> prefabFacing Then
+            ' The prefab's own velocity, mirrored when Self faces the other way.
+            .VX = -.VX
+        End If
+    End With
+End Sub
+
+Private Function Nz(ByVal v As Variant) As Double
+    If Not IsEmpty(v) Then Nz = v
+End Function
+
+' --- For the HUD and tests ----------------------------------------------------------------------
+
+Public Function VariableValue(ByVal name As String) As Variant
+    Require Not values Is Nothing, "プレイしたシーンがありません"
+    Require values.Exists(name), name & " は Variables の GameVariables にありません"
+    VariableValue = values(name)
+End Function
+
+Public Function FlagValue(ByVal name As String) As Boolean
+    If flags Is Nothing Then Exit Function
+    FlagValue = flags.Exists(name)
+End Function

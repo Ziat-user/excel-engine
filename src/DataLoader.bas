@@ -21,6 +21,7 @@ Public DialogueChoices As Object   ' LineID -> Collection of rows
 Public KeyBindings As Object       ' SceneID -> Dictionary(Key -> Action)
 Public Rules As Object             ' RuleID -> Collection of rows in Order order
 Public RuleConditions As Object    ' RuleID -> Collection of rows
+Public ScenePools As Object        ' SceneID -> Dictionary(PrefabID -> PoolSize) for prefabs its rules spawn
 ' False from the start of LoadProject until every table has passed. The dictionaries are
 ' filled one table at a time, so after a failure they mix old and new definitions.
 Public ProjectReady As Boolean
@@ -38,6 +39,13 @@ Public Const RuleActions As String = "SetVariable|AddVariable|SetFlag|ClearFlag|
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
 Private Const MaxViewH As Long = 48
+' Events and actions the runtime does not run yet. Accepting them would let a rule do
+' nothing without telling anyone, so they fail validation until their stage.
+Private Const LaterEvents As String = "OnTurn|OnInteract|OnChoice"
+Private Const LaterActions4 As String = "PlayAnim|SetSprite|CameraShake"
+Private Const LaterActions5 As String = "PlaySE|PlayBGM|StopBGM|ShowDialogue|LoadScene"
+Private Const ContactEvents As String = "OnCollisionEnter|OnTriggerEnter"
+Private objectCounts As Object     ' SceneID -> objects placed in it
 
 Public Sub LoadProject()
     ProjectReady = False
@@ -99,19 +107,6 @@ Public Function ComponentValue(ByVal objectID As String, ByVal prefabID As Strin
         End If
     End If
     ComponentValue = Schema(key)("Default")
-End Function
-
-' An object is active only if it and every ancestor are.
-Public Function ObjectActive(ByVal objectID As String) As Boolean
-    Dim walk As String, hops As Long
-    walk = objectID
-    Do While Len(walk) > 0 And hops <= Objects.Count
-        If Not Objects.Exists(walk) Then Exit Function
-        If Not Objects(walk)("Active") Then Exit Function
-        walk = CStr(Objects(walk)("ParentID"))
-        hops = hops + 1
-    Loop
-    ObjectActive = True
 End Function
 
 Public Function ProjectSummary() As String
@@ -342,10 +337,9 @@ End Function
 
 Private Sub LoadObjects()
     Dim row As Object, id As String, folded As Object, scene As Object, key As Variant, walk As String, hops As Long
-    Dim perScene As Object
     Set Objects = Dict()
     Set folded = Dict()
-    Set perScene = Dict()
+    Set objectCounts = Dict()
     For Each row In RowsOf("Hierarchy", "GameObjects", "ID SceneID Name ParentID PrefabID Active Tag X Y SortOrder")
         id = IdField(row, "ID")
         ' Every object may own a shape.
@@ -360,8 +354,8 @@ Private Sub LoadObjects()
         NumberField row, "X", 0.5, scene("WorldW") + 0.5
         NumberField row, "Y", 0.5, scene("WorldH") + 0.5
         NumberOr row, "SortOrder", 0, -1000, 1000, True
-        perScene(row("SceneID")) = perScene(row("SceneID")) + 1
-        RequireAt perScene(row("SceneID")) <= MaxObjectsPerScene, row, "ID", "1 つのシーンに置ける個体は " & MaxObjectsPerScene & " 個までです"
+        objectCounts(row("SceneID")) = objectCounts(row("SceneID")) + 1
+        RequireAt objectCounts(row("SceneID")) <= MaxObjectsPerScene, row, "ID", "1 つのシーンに置ける個体は " & MaxObjectsPerScene & " 個までです"
         Objects.Add id, row
     Next
     For Each key In Objects.Keys
@@ -385,22 +379,31 @@ End Sub
 ' A Controller sets the velocity of a moving body; Platformer and Patrol also need gravity
 ' and grounding, and Chase needs something to chase. Reported on the object's ID cell.
 Private Sub CheckControllers()
-    Dim key As Variant, row As Object, prefab As String, kind As String, body As String
+    Dim key As Variant
     For Each key In Objects.Keys
-        Set row = Objects(key)
-        prefab = CStr(row("PrefabID"))
-        If HasComponent(CStr(key), prefab, "Controller") Then
-            kind = ComponentValue(CStr(key), prefab, "Controller.Type")
-            If kind <> "None" Then
-                RequireAt kind <> "GridTurn", row, "ID", "Controller の GridTurn は Turn モードと一緒に対応する予定で、まだ使えません"
-                RequireAt HasComponent(CStr(key), prefab, "Body"), row, "ID", key & " の Controller には Body が必要です"
-                body = ComponentValue(CStr(key), prefab, "Body.Type")
-                RequireAt body = "Dynamic" Or body = "Kinematic", row, "ID", key & " の Controller は Body.Type が Dynamic か Kinematic のときだけ使えます"
-                If kind = "Platformer" Or kind = "Patrol" Then RequireAt body = "Dynamic", row, "ID", key & " の " & kind & " は重力を使うので Body.Type を Dynamic にしてください"
-                If kind = "Chase" Then RequireAt Len(CStr(ComponentValue(CStr(key), prefab, "Controller.TargetTag"))) > 0, row, "ID", key & " の Chase には Controller.TargetTag が必要です"
-            End If
-        End If
+        CheckController CStr(key), CStr(Objects(key)("PrefabID")), Objects(key), "ID", CStr(key)
     Next
+    ' Prefabs alone, as Spawn makes them.
+    For Each key In PrefabTypes.Keys
+        CheckController "", CStr(key), PrefabTypes(key), "PrefabID", CStr(key)
+    Next
+End Sub
+
+Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String)
+    Dim kind As String, body As String
+    If Not HasComponent(objectID, prefab, "Controller") Then Exit Sub
+    kind = ComponentValue(objectID, prefab, "Controller.Type")
+    If kind = "None" Then Exit Sub
+    RequireAt kind <> "GridTurn", row, column, "Controller の GridTurn は Turn モードと一緒に対応する予定で、まだ使えません"
+    RequireAt HasComponent(objectID, prefab, "Body"), row, column, name & " の Controller には Body が必要です"
+    body = ComponentValue(objectID, prefab, "Body.Type")
+    If kind = "Projectile" Then
+        RequireAt body <> "Static", row, column, name & " の Projectile は動くので Body.Type を Dynamic・Kinematic・Trigger のどれかにしてください"
+    Else
+        RequireAt body = "Dynamic" Or body = "Kinematic", row, column, name & " の Controller は Body.Type が Dynamic か Kinematic のときだけ使えます"
+    End If
+    If kind = "Platformer" Or kind = "Patrol" Then RequireAt body = "Dynamic", row, column, name & " の " & kind & " は重力を使うので Body.Type を Dynamic にしてください"
+    If kind = "Chase" Then RequireAt Len(CStr(ComponentValue(objectID, prefab, "Controller.TargetTag"))) > 0, row, column, name & " の Chase には Controller.TargetTag が必要です"
 End Sub
 
 Private Sub LoadVariables()
@@ -525,10 +528,15 @@ Private Sub LoadRules()
         SceneOf row
         NumberField row, "Order", 1, 256, True
         ChoiceField row, "Event", RuleEvents
+        RequireAt Not IsOneOf(row("Event"), LaterEvents), row, "Event", row("Event") & " は Turn モードと会話と一緒に対応する予定で、まだ使えません"
         IdField row, "Source", False
+        RequireAt Not IsOneOf(row("Event"), ContactEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった個体の Tag）が必要です"
         ChoiceField row, "Action", RuleActions
+        RequireAt Not IsOneOf(row("Action"), LaterActions4), row, "Action", row("Action") & " は画像とカメラと一緒に対応する予定で、まだ使えません"
+        RequireAt Not IsOneOf(row("Action"), LaterActions5), row, "Action", row("Action") & " は音声と会話とシーン移動と一緒に対応する予定で、まだ使えません"
         RequireAt IsEmpty(row("X")) Or VarType(row("X")) = vbDouble, row, "X", "X は数値か空欄です"
         RequireAt IsEmpty(row("Y")) Or VarType(row("Y")) = vbDouble, row, "Y", "Y は数値か空欄です"
+        CheckRuleArguments row
         If groups.Exists(id) Then
             Set first = groups(id).Items()(0)
             RequireAt row("SceneID") = first("SceneID"), row, "SceneID", "同じ RuleID の行は SceneID をそろえてください"
@@ -556,8 +564,145 @@ Private Sub LoadRules()
         CheckLeft row
         RequireAt Left$(row("Left"), 5) <> "Self." Or Not IsEmpty(Rules(id)(1)("Source")), row, "Left", "Self は Rules の Source に Tag を指定したルールでだけ使えます"
         ChoiceField row, "Op", Operators
+        CheckCondition row, Rules(id)(1)("Event")
         If Not RuleConditions.Exists(id) Then RuleConditions.Add id, New Collection
         RuleConditions(id).Add row
+    Next
+    CountPools
+End Sub
+
+' What a condition can see depends on its event, and how it compares on the type of Left.
+Private Sub CheckCondition(ByVal row As Object, ByVal eventName As String)
+    Dim ref As String, kind As String, v As Variant
+    ref = row("Left")
+    If Left$(ref, 6) = "Other." Then RequireAt IsOneOf(eventName, ContactEvents), row, "Left", "Other は OnCollisionEnter と OnTriggerEnter のルールでだけ使えます"
+    If ref = "Action" Then RequireAt IsOneOf(eventName, "OnActionDown|OnActionHeld"), row, "Left", "Action は OnActionDown と OnActionHeld のルールでだけ使えます"
+    If ref = "Timer" Then RequireAt eventName = "OnTimer", row, "Left", "Timer は OnTimer のルールでだけ使えます"
+    RequireAt ref <> "Choice", row, "Left", "Choice は会話と一緒に対応する予定で、まだ使えません"
+    kind = LeftKind(ref)
+    v = row("Right")
+    Select Case kind
+        Case "Number"
+            RequireAt VarType(v) = vbDouble, row, "Right", ref & " と比べる値は数値です"
+        Case "Bool"
+            RequireAt IsOneOf(row("Op"), "EQ|NE"), row, "Op", ref & " は TRUE / FALSE なので EQ か NE で比べてください"
+            RequireAt VarType(v) = vbBoolean, row, "Right", ref & " と比べる値は TRUE か FALSE です"
+        Case Else
+            RequireAt IsOneOf(row("Op"), "EQ|NE"), row, "Op", ref & " は文字列なので EQ か NE で比べてください"
+            RequireAt VarType(v) <> vbBoolean, row, "Right", ref & " と比べる値は文字列です（空欄は空の文字列）"
+            ' A blank Right compares with the empty string.
+            row("Right") = CStr(v)
+    End Select
+End Sub
+
+Private Function LeftKind(ByVal ref As String) As String
+    If IsOneOf(ref, "Self.HP|Other.HP") Or Left$(ref, 6) = "Count." Then
+        LeftKind = "Number"
+    ElseIf ref = "Self.Grounded" Or Left$(ref, 5) = "Flag." Then
+        LeftKind = "Bool"
+    ElseIf Left$(ref, 4) = "Var." Then
+        LeftKind = Variables(Mid$(ref, 5))("Type")
+    Else
+        LeftKind = "Text"
+    End If
+End Function
+
+' Target, Value, X and Y of one rule row, by action.
+Private Sub CheckRuleArguments(ByVal row As Object)
+    Dim act As String, v As Variant, target As String, kind As String, contact As Boolean
+    act = row("Action")
+    v = row("Value")
+    ' A number or TRUE in Target is no subject name; compare as text so it is reported.
+    If VarType(row("Target")) = vbString Then target = row("Target")
+    contact = IsOneOf(row("Event"), ContactEvents)
+    Select Case act
+        Case "SetVariable", "AddVariable"
+            RequireAt Variables.Exists(IdField(row, "Target")), row, "Target", "Variables の GameVariables に宣言されていない変数です"
+            kind = Variables(row("Target"))("Type")
+            If act = "AddVariable" Then
+                RequireAt kind = "Number", row, "Target", "AddVariable は Number 型の変数にだけ使えます"
+                RequireAt VarType(v) = vbDouble, row, "Value", "加算する値は数値です"
+            ElseIf kind = "Number" Then
+                RequireAt VarType(v) = vbDouble, row, "Value", "Number 型の変数に設定する値は数値です"
+            ElseIf kind = "Bool" Then
+                RequireAt VarType(v) = vbBoolean, row, "Value", "Bool 型の変数に設定する値は TRUE か FALSE です"
+            Else
+                RequireAt VarType(v) <> vbBoolean, row, "Value", "Text 型の変数に設定する値は文字列です"
+                row("Value") = CStr(v)
+            End If
+        Case "SetFlag", "ClearFlag", "SetTimer"
+            IdField row, "Target"
+            If act = "SetTimer" Then RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
+            If act = "SetTimer" Then RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
+        Case "SetVelocity", "AddVelocity", "MoveTo", "Jump", "Damage"
+            CheckSubject row, act <> "Jump", contact
+            If act = "MoveTo" Then RequireAt Not IsEmpty(row("X")) And Not IsEmpty(row("Y")), row, "X", "MoveTo には X と Y の座標が必要です"
+            If act = "SetVelocity" Or act = "AddVelocity" Then RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", act & " には X か Y の速度が必要です"
+            If act = "Jump" Or act = "Damage" Then
+                RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value は数値です"
+                RequireAt v > 0, row, "Value", act & " の Value は正の数です"
+            End If
+        Case "Spawn"
+            RequireAt PrefabTypes.Exists(IdField(row, "Target")), row, "Target", "Prefabs の Types にない PrefabID です"
+            RequireAt PrefabTypes(row("Target"))("PoolSize") >= 1, row, "Target", row("Target") & " の PoolSize が 0 なので Spawn できません（Prefabs の Types で 1 以上にしてください）"
+            RequireAt IsEmpty(v) Or VarType(v) = vbDouble, row, "Value", "Spawn の Value は速さの数値か空欄です"
+            If IsEmpty(row("Source")) Then RequireAt Not IsEmpty(row("X")) And Not IsEmpty(row("Y")), row, "X", "Source のないルールの Spawn には X と Y の座標が必要です"
+        Case "Destroy"
+            If target = "Self" Or target = "Other" Then
+                CheckSubject row, True, contact
+            Else
+                CheckObjectTarget row
+            End If
+        Case "SetActive"
+            CheckObjectTarget row
+            RequireAt VarType(v) = vbBoolean, row, "Value", "SetActive の Value は TRUE か FALSE です"
+        Case "ShowText"
+            RequireAt Not IsEmpty(v), row, "Value", "表示する文を Value に書いてください"
+            row("Value") = CStr(v)
+    End Select
+End Sub
+
+' Self needs a Source; Other only exists in contact events.
+Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByVal contact As Boolean)
+    Dim target As String
+    If VarType(row("Target")) = vbString Then target = row("Target")
+    If otherAllowed Then
+        RequireAt target = "Self" Or target = "Other", row, "Target", row("Action") & " の Target は Self か Other です"
+    Else
+        RequireAt target = "Self", row, "Target", row("Action") & " の Target は Self です"
+    End If
+    If target = "Self" Then RequireAt Not IsEmpty(row("Source")), row, "Target", "Self は Rules の Source に Tag を指定したルールでだけ使えます"
+    If target = "Other" Then RequireAt contact, row, "Target", "Other は OnCollisionEnter と OnTriggerEnter のルールでだけ使えます"
+End Sub
+
+Private Sub CheckObjectTarget(ByVal row As Object)
+    RequireAt VarType(row("Target")) = vbString, row, "Target", "Target に ObjectID を指定してください"
+    RequireAt Objects.Exists(row("Target")), row, "Target", "Hierarchy の GameObjects にない ObjectID です"
+    RequireAt Objects(row("Target"))("SceneID") = row("SceneID"), row, "Target", "同じシーンの個体を指定してください"
+End Sub
+
+' A scene gets PoolSize slots for every prefab its rules spawn; with its placed objects they
+' must stay within the per-scene limit.
+Private Sub CountPools()
+    Dim key As Variant, row As Variant, scene As String, prefab As String, total As Long, p As Variant
+    Set ScenePools = Dict()
+    For Each key In Rules.Keys
+        For Each row In Rules(key)
+            If row("Action") = "Spawn" Then
+                scene = row("SceneID")
+                prefab = row("Target")
+                If Not ScenePools.Exists(scene) Then ScenePools.Add scene, Dict()
+                If Not ScenePools(scene).Exists(prefab) Then
+                    ScenePools(scene).Add prefab, CLng(PrefabTypes(prefab)("PoolSize"))
+                    total = 0
+                    If objectCounts.Exists(scene) Then total = objectCounts(scene)
+                    For Each p In ScenePools(scene).Items
+                        total = total + p
+                    Next
+                    RequireAt total <= MaxObjectsPerScene, row, "Target", "置いた個体と Spawn の枠（PoolSize）の合計が、1 つのシーンの上限 " & MaxObjectsPerScene & " を超えます"
+                End If
+            End If
+        Next
     Next
 End Sub
 

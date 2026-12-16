@@ -84,6 +84,15 @@ Private Function Unsigned32(ByVal value As Double) As Double
     If Unsigned32 < 0 Then Unsigned32 = Unsigned32 + 4294967296#
 End Function
 
+' The actions bound in this scene, in Bindings order.
+Public Function BoundActions() As Variant
+    If actionKeys Is Nothing Then
+        BoundActions = Array()
+    Else
+        BoundActions = actionKeys.Keys
+    End If
+End Function
+
 Public Function ActionHeld(ByVal action As String) As Boolean
     If heldNow Is Nothing Then Exit Function
     ActionHeld = heldNow.Exists(action)
