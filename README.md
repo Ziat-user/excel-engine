@@ -2,6 +2,15 @@
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと、Home からターン制の迷路とリアルタイムのブロック崩しを遊べます。VBA と名前付き LAMBDA に対応した Excel が必要です。編集する場合は先にブックのコピーを作ってください。
 
+初めて開くと **Start** シートだけが表示され、作り始め方を選びます。
+
+| Start のボタン | 内容 |
+|---|---|
+| テンプレートで始める | 図書館（Turn）とブロック崩し（Realtime）を収録した状態で Home を開きます。以下の説明はこちらが前提です。 |
+| 空のシーンで始める | サンプルの個体・ルール・操作・ログを削除し、床だけのマップを持つ Turn シーン **Main** を 1 つ作って Scene を開きます。マップには必須の S・K・G だけを置き、Hierarchy には Player・Pickup・Exit の 3 個体、Input には 4 方向を登録します。Prefabs・Physics・Assets などの共通定義は残します。 |
+
+選んだ後は Start が非表示になり、ほかのタブが現れます。保存するまでは、閉じて開き直せば選び直せます。
+
 Home の上段は Scene・Scripts・Inspector・全体を検証、下段は起動ボタンです。起動ボタンは Settings の SceneSettings の 1 行につき 1 つ作られ、UI の Labels の Title が表示名になります。Mode が Realtime のシーンにはデモのボタンが付きます。表を編集すると自動で並び直します。
 
 | Home のボタン | 遊び方 |
@@ -46,6 +55,6 @@ powershell.exe -NoProfile -File .\scripts\build.ps1 -Output LocalGame.xlsm -Test
 powershell.exe -NoProfile -File .\scripts\verify.ps1
 ```
 
-1 行目は [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) のハッシュを照合し、src の UTF-8 ソースを組み込み、別の Excel でテストします。VBA プロジェクトへのプログラムによるアクセス許可は不要です。2 行目は既存の ExcelEngine.xlsm を読み取り専用で開き、内容を保存せずにテストします。信頼できる自作ブックを対象にしてください。
+1 行目は [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) のハッシュを照合し、src の UTF-8 ソースを組み込み、別の Excel でテストします。VBA プロジェクトへのプログラムによるアクセス許可は不要です。2 行目は既存の ExcelEngine.xlsm を読み取り専用で開き、内容を保存せずにテストします。テンプレートを選んだ場合と、開き直して空のシーンを選んだ場合の 2 回を検証します。信頼できる自作ブックを対象にしてください。
 
 [初版](docs/DESIGN.md) ・ [汎用エンジン設計](docs/汎用エンジン設計.md) ・ [将来の RPG 拡張案](docs/拡張.md)

@@ -48,7 +48,7 @@ $rulesTab.Range('D:E').ColumnWidth = 25
 Set-Label $rulesTab 'B14:I15' 'Copilot 依頼例    /    Rules の RuleID が Hit、Action が AddVariable の行だけ、Argument を 100 から 150 に変更してください。'
 Set-Label $rulesTab 'B17:I18' 'SetVariable・AddVariable は数値変数、Destroy は Other、Spawn は非表示の Brick、SetVelocity は VX または VY を対象にします。'
 Set-Label $rulesTab 'B19:I20' 'ShowText は Message に文字列を表示。SetTimer は Timer に更新回数を設定し、満了時に OnTimer を発火します。'
-Add-StudioTable Variables GameVariables 'Number の初期値を指定。StepLimit は図書館の歩数上限です。0 で無制限。' @(
+Add-StudioTable Variables GameVariables 'Number の初期値を指定。StepLimit は Turn シーンの歩数上限です。0 で無制限。' @(
     'Name|Type|Initial|Scope'
     'Score|Number|0|Game'
     'StepLimit|Number|0|Scene'
@@ -111,7 +111,7 @@ foreach ($key in $palette.Keys) {
     $rule.Font.Color = $glyphInk[$key]
 }
 $tile.Range('B3:H3').UnMerge()
-Set-Label $tile 'B3:Q3' 'Library は Scene の地形を参照。右の表で Realtime シーンの背景色を設定します。'
+Set-Label $tile 'B3:Q3' '左は Scene の地形を参照しています。右の表で Realtime シーンの背景色を設定します。'
 $tile.Range('B2:H2').UnMerge()
 Set-Title $tile 'B2:Q2' 'EXCEL ENGINE    /    Tilemap' 14
 $tile.Range('S:V').ColumnWidth = 14

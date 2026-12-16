@@ -17,7 +17,16 @@ function Assert-Rejected($address) {
     Assert-Equal $excel.ActiveCell.Address(0,0) $address 'selected cell'
     if ($debug.Range('B4').Text -notlike "Scene!$address *") { throw $debug.Range('B4').Text }
 }
-Assert-Equal $wb.ActiveSheet.Name 'Home' 'startup'
+# A new workbook opens on the project chooser with the editor tabs hidden.
+Assert-Equal $wb.ActiveSheet.Name 'Start' 'startup'
+Assert-Equal $wb.Sheets.Item('Home').Visible 2 'editor very hidden before choice'
+Invoke-Moves StartFromTemplate
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'template opens Home'
+Assert-Equal $wb.Sheets.Item('Start').Visible 2 'chooser hidden after choice'
+Assert-Equal $wb.Sheets.Item('Debug').Visible -1 'editor shown after choice'
+Invoke-Moves OpenRules
+Assert-Equal $excel.ActiveCell.Address(0,0) 'H7' 'template Hit award'
+$wb.Sheets.Item('Home').Activate()
 $homeTab = $wb.Sheets.Item('Home')
 function Get-Launchers {
     $found = @()
@@ -203,7 +212,7 @@ Assert-Equal $game.Range('S10').Value2 1 'barrier blocks movement'
 Assert-Equal $game.Range('B6').Value2 '?' 'default glyph during motion'
 Invoke-Moves StopGame
 $homeTab.Activate()
-Assert-Equal $wb.Sheets.Count 19 'complete editor'
+Assert-Equal $wb.Sheets.Count 20 'complete editor'
 $fn = $wb.Sheets.Item('Functions')
 Assert-Equal $fn.Range('H6').Value2 5 'DISTANCE'
 Assert-Equal $fn.Range('H7').Value2 10 'CLAMP'

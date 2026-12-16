@@ -190,6 +190,13 @@ problem:
     Fail Err.Description
 End Sub
 
+' H7 is the template's Hit award. An empty project has no such row, so go to the first rule cell.
 Public Sub OpenRules()
-    Application.Goto ThisWorkbook.Sheets("Scripts").Range("H7")
+    Dim tbl As ListObject
+    Set tbl = ThisWorkbook.Sheets("Scripts").ListObjects("Rules")
+    If Intersect(tbl.Range, tbl.Parent.Range("H7")) Is Nothing Then
+        Application.Goto tbl.HeaderRowRange.Cells(1, 1).Offset(1)
+    Else
+        Application.Goto tbl.Parent.Range("H7")
+    End If
 End Sub

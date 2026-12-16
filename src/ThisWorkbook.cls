@@ -35,6 +35,11 @@ Private Sub Workbook_BeforeClose(Cancel As Boolean)
 End Sub
 
 Private Sub Workbook_Open()
+    ' Until a project is chosen, only the Start sheet is shown.
+    If StartPending() Then
+        ShowStart
+        Exit Sub
+    End If
     If Me.ActiveSheet.Name = "Game" Then Play
 End Sub
 

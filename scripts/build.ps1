@@ -21,7 +21,7 @@ $null = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$temp/lib/net40/EPP
 $package = New-Object OfficeOpenXml.ExcelPackage
 try {
     $book = $package.Workbook
-    foreach ($name in 'Home','Scene','Game','Hierarchy','Prefabs','Components','Inspector','Assets','Tilemap','Animation','UI','Scripts','Variables','Functions','Input','Physics','Settings','Debug','Profiler') { $null = $book.Worksheets.Add($name) }
+    foreach ($name in 'Start','Home','Scene','Game','Hierarchy','Prefabs','Components','Inspector','Assets','Tilemap','Animation','UI','Scripts','Variables','Functions','Input','Physics','Settings','Debug','Profiler') { $null = $book.Worksheets.Add($name) }
     $book.CreateVBAProject()
     $project = $book.VbaProject
     if ($project.CodePage -ne 932) { throw "Japanese Windows locale required" }
@@ -227,6 +227,7 @@ try {
     $log.TableStyle = 'EngineDark'
     . "$PSScriptRoot/editor.ps1"
     . "$PSScriptRoot/studio.ps1"
+    . "$PSScriptRoot/start.ps1"
     $wb.SaveAs($target,52)
     $wb.Close($false)
 } finally {

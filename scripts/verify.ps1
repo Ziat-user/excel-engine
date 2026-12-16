@@ -10,6 +10,11 @@ function Invoke-WorkbookTests {
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open($target,0,$true)
         & "$PSScriptRoot/test.ps1" $excel $wb
+        # The project choice is made once per file, so the empty scene gets a fresh copy.
+        $wb.Close($false)
+        $wb = $null
+        $wb = $excel.Workbooks.Open($target,0,$true)
+        & "$PSScriptRoot/test-empty.ps1" $excel $wb
     } finally {
         try {
             if ($wb) { $wb.Close($false) }
