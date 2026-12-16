@@ -1,0 +1,159 @@
+﻿# Sourced by build.ps1. Creates every definition table of a new project: the empty 2D scene Main.
+# Column layouts must match the RowsOf calls in src/DataLoader.bas.
+
+# Rows are 'a|b|c' strings, or arrays when a value itself contains '|'.
+# The first row is the header; a table with only a header gets one blank row.
+function Add-DefinitionTable($sheet,$name,[int]$column,$caption,$rows) {
+    $cells = @($rows | ForEach-Object { if ($_ -is [string]) { ,$_.Split('|') } else { ,$_ } })
+    $width = $cells[0].Count
+    $matrix = [object[,]]::new($cells.Count,$width)
+    for ($r=0;$r -lt $cells.Count;$r++) {
+        for ($c=0;$c -lt $width;$c++) {
+            $value = [string]$cells[$r][$c]
+            if ($r -eq 0) { $matrix[$r,$c] = $value; continue }
+            if ($value -match '^-?\d+(\.\d+)?$') { $matrix[$r,$c] = [double]$value }
+            elseif ($value -eq 'TRUE') { $matrix[$r,$c] = $true }
+            elseif ($value -eq 'FALSE') { $matrix[$r,$c] = $false }
+            elseif ($value -ne '') { $matrix[$r,$c] = $value }
+        }
+    }
+    $area = $sheet.Cells.Item(5,$column).Resize($cells.Count,$width)
+    $null = $area.GetType().InvokeMember("Value2", [Reflection.BindingFlags]::SetProperty, $null, $area, (, $matrix))
+    $list = $sheet.ListObjects.Add(1,$area,$null,1)
+    $list.Name = $name
+    $list.TableStyle = 'EngineDark'
+    $list.ShowAutoFilter = $false
+    # Keep one blank row so validation lists and the first entry have a row to sit in.
+    if ($list.ListRows.Count -eq 0) { $null = $list.ListRows.Add() }
+    $last = $sheet.Cells.Item(4,$column+$width-1).Address(0,0)
+    Set-Section $sheet "$($sheet.Cells.Item(4,$column).Address(0,0)):$last" "$name    /    $caption"
+    $list
+}
+# Drop-down lists for columns with a fixed set of values. They follow the table as it grows.
+function Set-Choices($list,[string]$column,[string]$values) {
+    $list.ListColumns.Item($column).DataBodyRange.Validation.Add(3,1,1,$values)
+}
+$bool = 'TRUE,FALSE'
+
+$scenes = Add-DefinitionTable $wb.Sheets.Item('Settings') SceneSettings 2 'シーンの登録簿。最初の行が Game タブを開いたときのシーンです' @(
+    'SceneID|Mode|WorldW|WorldH|ViewW|ViewH|CameraMode|CameraTarget|Gravity|StepMs|MaxSteps|Seed|BGM|AudioEnabled|BGRed|BGGreen|BGBlue'
+    'Main|Realtime|20|12|20|12|Fixed||20|20|5|1||FALSE|22|24|28'
+)
+Set-Choices $scenes Mode 'Turn,Realtime'
+Set-Choices $scenes CameraMode 'Fixed,Follow'
+Set-Choices $scenes AudioEnabled $bool
+
+$objects = Add-DefinitionTable $wb.Sheets.Item('Hierarchy') GameObjects 2 'シーンに置く個体。配置座標 X・Y はこの表だけで指定します' @(
+    'ID|SceneID|Name|ParentID|PrefabID|Active|Tag|X|Y|SortOrder'
+)
+Set-Choices $objects Active $bool
+
+$prefabSheet = $wb.Sheets.Item('Prefabs')
+$null = Add-DefinitionTable $prefabSheet Types 2 'ひな型の Tag・描画順・生成枠' @(
+    'PrefabID|Tag|SortOrder|PoolSize'
+)
+$null = Add-DefinitionTable $prefabSheet Defaults 7 'ひな型の部品の初期値' @(
+    'PrefabID|Component|Property|Value'
+)
+
+$componentSheet = $wb.Sheets.Item('Components')
+$schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応する部品と項目。Type と Options は変更できません' @(
+    ,@('Component','Property','Type','Default','Min','Max','Options','Description')
+    ,@('Sprite','SpriteID','SpriteID','Box','','','','表示する素材。Assets の Sprites の SpriteID')
+    ,@('Sprite','W','Number','1','0.1','64','','表示の幅（マス）')
+    ,@('Sprite','H','Number','1','0.1','64','','表示の高さ（マス）')
+    ,@('Sprite','FlipX','Bool','FALSE','','','','左右反転')
+    ,@('Body','Type','Enum','Static','','','Static|Dynamic|Kinematic|Trigger','Static は動かない、Dynamic は重力と速度、Kinematic は速度だけ、Trigger は接触の通知だけ')
+    ,@('Body','W','Number','1','0.1','64','','衝突矩形の幅（マス）')
+    ,@('Body','H','Number','1','0.1','64','','衝突矩形の高さ（マス）')
+    ,@('Body','VX','Number','0','-100','100','','初速の X 成分（マス毎秒）')
+    ,@('Body','VY','Number','0','-100','100','','初速の Y 成分（マス毎秒、下が正）')
+    ,@('Body','GravityScale','Number','1','-10','10','','シーンの重力に掛ける倍率')
+    ,@('Body','Drag','Number','0','0','100','','1 秒あたりの減速の割合')
+    ,@('Body','Bounce','Number','0','0','1','','反発係数。1 で速さを保って跳ね返る')
+    ,@('Body','Bounds','Enum','None','','','None|Clamp|Bounce|Destroy','ワールドの端に着いたときの動作')
+    ,@('Controller','Type','Enum','None','','','None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile','入力や AI による標準の動き')
+    ,@('Controller','Speed','Number','5','0','100','','移動の速さ（マス毎秒）')
+    ,@('Controller','JumpSpeed','Number','10','0','100','','ジャンプの初速（マス毎秒）')
+    ,@('Controller','Range','Number','3','0','256','','巡回・追跡の範囲（マス）')
+    ,@('Controller','TargetTag','Tag','','','','','Chase が追う Tag')
+    ,@('Controller','LifetimeMs','Integer','0','0','600000','','Projectile が消えるまでのミリ秒。0 は無期限')
+    ,@('Health','HP','Integer','1','0','999999','','体力。Damage で 0 以下になると削除')
+    ,@('Animator','AnimID','AnimID','','','','','再生するアニメーション。Animation の Clips の AnimID')
+)
+$componentSheet.Range('I:I').ColumnWidth = 60
+$componentSheet.Range('H:H').ColumnWidth = 30
+$null = Add-DefinitionTable $componentSheet Overrides 11 '個体ごとの上書き。行を消すとひな型の値に戻ります' @(
+    'ObjectID|Component|Property|Value'
+)
+
+$assetSheet = $wb.Sheets.Item('Assets')
+$sprites = Add-DefinitionTable $assetSheet Sprites 2 '画像がないときは Shape と RGB で表示' @(
+    'SpriteID|ImagePath|Shape|Red|Green|Blue|Glyph'
+    'Box||Rect|200|200|210|'
+    'Wall||Rect|88|98|118|'
+)
+Set-Choices $sprites Shape 'Rect,RoundedRect,Oval,Triangle'
+$audio = Add-DefinitionTable $assetSheet Audio 10 'BGM と効果音のファイル' @(
+    'AudioID|Kind|FilePath|Volume|Loop'
+)
+Set-Choices $audio Kind 'BGM,SE'
+Set-Choices $audio Loop $bool
+$tiles = Add-DefinitionTable $assetSheet Tiles 16 'タイルマップの記号' @(
+    'TileCode|Name|Solid|SpriteID|Tag'
+    '.|Empty|FALSE||'
+    '#|Wall|TRUE|Wall|'
+)
+Set-Choices $tiles Solid $bool
+
+$null = Add-DefinitionTable $wb.Sheets.Item('Animation') Clips 2 'AnimID ごとに FrameIndex 1 から順に再生' @(
+    'AnimID|FrameIndex|SpriteID|DurationMs'
+)
+
+$uiSheet = $wb.Sheets.Item('UI')
+$null = Add-DefinitionTable $uiSheet Labels 2 'Title は Home のボタン名' @(
+    'SceneID|Title|Goal'
+    'Main|新しいシーン|Hierarchy に個体を置いて Play しましょう'
+)
+$uiSheet.Range('D:D').ColumnWidth = 40
+$null = Add-DefinitionTable $uiSheet HUD 6 'プレイ中に表示する変数' @(
+    'SceneID|Slot|Label|Variable|MaxVariable'
+)
+$null = Add-DefinitionTable $uiSheet Dialogues 12 '会話。NextID が空なら終了' @(
+    'LineID|Speaker|Text|NextID'
+)
+$null = Add-DefinitionTable $uiSheet Choices 17 '会話の選択肢' @(
+    'LineID|Order|ChoiceID|Label|NextID'
+)
+
+$scriptSheet = $wb.Sheets.Item('Scripts')
+$rules = Add-DefinitionTable $scriptSheet Rules 2 '同じ RuleID の行を Order 順に実行' @(
+    'RuleID|SceneID|Order|Event|Source|Action|Target|Value|X|Y'
+)
+Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnCollisionEnter,OnTriggerEnter,OnInteract,OnChoice,OnTimer,OnDestroy'
+Set-Choices $rules Action 'SetVariable,AddVariable,SetFlag,ClearFlag,SetVelocity,AddVelocity,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,PlaySE,PlayBGM,StopBGM,PlayAnim,SetSprite,CameraShake,ShowText,ShowDialogue,SetTimer,LoadScene,Win,GameOver'
+$conditions = Add-DefinitionTable $scriptSheet Conditions 13 '同じ RuleID の条件がすべて成立したら実行' @(
+    'RuleID|Left|Op|Right'
+)
+Set-Choices $conditions Op 'EQ,NE,LT,LE,GT,GE'
+
+$variables = Add-DefinitionTable $wb.Sheets.Item('Variables') GameVariables 2 'Game は作品全体、Scene はシーン開始時に初期化' @(
+    'Name|Type|Initial|Scope'
+)
+Set-Choices $variables Type 'Number,Text,Bool'
+Set-Choices $variables Scope 'Game,Scene'
+
+$null = Add-DefinitionTable $wb.Sheets.Item('Input') Bindings 2 '1 行に 1 キー。複数のキーは行を増やします' @(
+    'SceneID|Action|Key'
+    'Main|MoveLeft|Left'
+    'Main|MoveLeft|A'
+    'Main|MoveRight|Right'
+    'Main|MoveRight|D'
+    'Main|MoveUp|Up'
+    'Main|MoveUp|W'
+    'Main|MoveDown|Down'
+    'Main|MoveDown|S'
+    'Main|Jump|Space'
+    'Main|Fire|Z'
+    'Main|Interact|Enter'
+)

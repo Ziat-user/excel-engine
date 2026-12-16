@@ -10,15 +10,15 @@ function Invoke-WorkbookTests {
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open($target,0,$true)
         & "$PSScriptRoot/test.ps1" $excel $wb
-        # The project choice is made once per file, so the empty scene gets a fresh copy.
-        $wb.Close($false)
-        $wb = $null
-        $wb = $excel.Workbooks.Open($target,0,$true)
-        & "$PSScriptRoot/test-empty.ps1" $excel $wb
     } finally {
         try {
             if ($wb) { $wb.Close($false) }
+            $wb = $null
+            # Release the test's Range and Sheet wrappers before Excel shuts down, not after.
+            [GC]::Collect()
+            [GC]::WaitForPendingFinalizers()
             $excel.Quit()
+            $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
             $closed = $true
         } catch {
             Write-Warning $_.Exception.Message
@@ -32,10 +32,20 @@ if ($Worker) {
 }
 $start = Get-Date
 # The worker owns the COM references. Check shutdown after its PowerShell process has exited.
-& powershell.exe -NoProfile -File $PSCommandPath -Path $target -Worker
-if ($LASTEXITCODE -ne 0) { throw 'Excel test worker failed' }
+# A frame loop that never stops would hang the worker, so it gets a time limit.
+$testRun = Start-Process powershell.exe -ArgumentList @('-NoProfile','-File',"`"$PSCommandPath`"",'-Path',"`"$target`"",'-Worker') -NoNewWindow -PassThru
+# Reading Handle first keeps ExitCode available after the process exits.
+$null = $testRun.Handle
+if (-not $testRun.WaitForExit(600000)) { throw "Excel test worker did not finish in 10 minutes (PID $($testRun.Id))" }
+if ($testRun.ExitCode -ne 0) { throw 'Excel test worker failed' }
 Start-Sleep -Seconds 3
-$events = Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=$start} -ErrorAction SilentlyContinue
+# Get-WinEvent reports "no events" as an error; any other error means the check did not run.
+try {
+    $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=$start} -ErrorAction Stop)
+} catch {
+    if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw "Could not read the Application event log: $($_.Exception.Message)" }
+    $events = @()
+}
 foreach ($event in $events) {
     if ($event.Properties[0].Value -eq 'EXCEL.EXE') { throw "Excel fault during test: $($event.Message)" }
 }

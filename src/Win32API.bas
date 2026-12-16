@@ -1,0 +1,39 @@
+Option Explicit
+
+' Every Win32 declaration lives here. PtrSafe works in both 32-bit and 64-bit Office.
+Public Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
+Public Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef value As Currency) As Long
+Public Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef value As Currency) As Long
+
+Public Function ClockSeconds() As Double
+    Static frequency As Currency
+    Dim value As Currency
+    If frequency = 0 Then QueryPerformanceFrequency frequency
+    QueryPerformanceCounter value
+    ClockSeconds = value / frequency
+End Function
+
+' Key names usable in Input / Bindings, mapped to Windows virtual-key codes. 0 means unknown.
+Public Function KeyCode(ByVal name As Variant) As Long
+    ' A digit typed into a cell arrives as a number.
+    If VarType(name) = vbDouble Then
+        If name >= 0 And name <= 9 And name = Fix(name) Then name = CStr(name)
+    End If
+    If VarType(name) <> vbString Then Exit Function
+    Select Case name
+        Case "Left": KeyCode = 37
+        Case "Up": KeyCode = 38
+        Case "Right": KeyCode = 39
+        Case "Down": KeyCode = 40
+        Case "Space": KeyCode = 32
+        Case "Enter": KeyCode = 13
+        Case "Shift": KeyCode = 16
+        Case "Ctrl": KeyCode = 17
+        Case "Escape": KeyCode = 27
+        Case "Tab": KeyCode = 9
+        Case Else
+            If Len(name) = 1 Then
+                If name Like "[A-Z]" Or name Like "[0-9]" Then KeyCode = AscW(name)
+            End If
+    End Select
+End Function
