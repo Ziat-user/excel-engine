@@ -27,4 +27,4 @@ powershell.exe -NoProfile -File .\build.ps1 -Output LocalGame.xlsm -Test
 
 既存ファイルは上書きしません。ビルド時に [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) をダウンロードしてハッシュを照合し、src の UTF-8 ソースを組み込みます。Excel の VBA プロジェクトへのアクセス許可は不要です。-Test は生成物を開き直し、マクロとシートイベントを実行して変更を保存せず閉じます。
 
-初版の仕様は [DESIGN.md](DESIGN.md)、今後の RPG 化の案は [拡張.md](拡張.md) にあります。
+初版の仕様は [DESIGN.md](DESIGN.md)、RPG 制作の具体例は [拡張.md](拡張.md)、複数ジャンルに対応する最終構想は [汎用エンジン設計.md](汎用エンジン設計.md) にあります。
