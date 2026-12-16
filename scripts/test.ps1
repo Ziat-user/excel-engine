@@ -16,7 +16,9 @@ function Invoke-Run([string]$name, [object[]]$arguments) {
         switch ($arguments.Count) {
             0 { return $excel.Run("$book$name") }
             1 { return $excel.Run("$book$name", $arguments[0]) }
-            default { return $excel.Run("$book$name", $arguments[0], $arguments[1]) }
+            2 { return $excel.Run("$book$name", $arguments[0], $arguments[1]) }
+            3 { return $excel.Run("$book$name", $arguments[0], $arguments[1], $arguments[2]) }
+            default { return $excel.Run("$book$name", $arguments[0], $arguments[1], $arguments[2], $arguments[3], $arguments[4], $arguments[5]) }
         }
     } catch {
         $caller = (Get-PSCallStack | Select-Object -Skip 2 -First 1).ScriptLineNumber
@@ -1488,4 +1490,210 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 5 tests passed'
+
+# --- Stage 6: export and import, templates, Inspector and CopilotGuide --------------------------
+# Templates and their sources sit next to the scripts folder of this checkout.
+if (-not $scriptDir) { $scriptDir = $PSScriptRoot }
+$templateDir = Join-Path (Split-Path $scriptDir) 'templates'
+$ioDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$null = New-Item -ItemType Directory $ioDir
+function Get-Status { $homeTab.Range('D4').Text }
+function Import-Book([string]$path) { $null = Invoke-With ImportProject $path; Get-Status }
+function Assert-Imported([string]$path,$case) {
+    $status = Import-Book $path
+    if ($status -notlike '検証 OK    /    読み込みました（バックアップ：*') { throw "${case}: $status" }
+}
+
+# CopilotGuide: every table, every Schema property, every event and action, each described.
+Assert-Equal (Invoke-Macro GuideGaps) '' 'every event and action has a line in the guide'
+$guide = $wb.Sheets.Item('CopilotGuide').UsedRange.Value2
+$guideCells = @{}
+$guidePairs = @{}
+for ($r = 1; $r -le $guide.GetLength(0); $r++) {
+    # UsedRange may start at column A or B, so any two neighbouring cells count.
+    for ($c = 1; $c -le $guide.GetLength(1); $c++) {
+        if ($guide[$r,$c]) { $guideCells["$($guide[$r,$c])"] = $true }
+        if ($c -lt $guide.GetLength(1)) { $guidePairs["$($guide[$r,$c])|$($guide[$r,($c + 1)])"] = $true }
+    }
+}
+$listed = @($rulesTable.ListColumns.Item('Event').DataBodyRange.Validation.Formula1 -split ',') + @($rulesTable.ListColumns.Item('Action').DataBodyRange.Validation.Formula1 -split ',')
+$listed += 'SceneSettings','GameObjects','Types','Defaults','Schema','Overrides','Sprites','Audio','Tiles','Clips','Labels','HUD','Dialogues','Choices','Rules','Conditions','GameVariables','Bindings'
+foreach ($name in $listed) { if (-not $guideCells.ContainsKey($name)) { throw "CopilotGuide does not list $name" } }
+foreach ($row in $wb.Sheets.Item('Components').ListObjects.Item('Schema').DataBodyRange.Rows) {
+    $pair = "$($row.Cells.Item(1,1).Value2)|$($row.Cells.Item(1,2).Value2)"
+    if (-not $guidePairs.ContainsKey($pair)) { throw "CopilotGuide does not list $pair" }
+}
+
+# Templates: each imports, validates and plays to Win.
+$null = Invoke-With SetManualClock $true
+Assert-Imported (Join-Path $templateDir 'Breakout.xlsx') 'Breakout imports'
+Assert-Equal (Get-Launchers) 'Launch_Breakout=▶ ブロック崩し/Breakout' 'Home shows the template scene'
+$null = Invoke-With PlayScene 'Breakout'
+$steps = Invoke-Run StepPilot @(20000, 'Paddle', 'Ball', '', '', 0)
+Assert-Equal "$(Get-LastLog)|$(Get-Var Score)|$(Get-Var Lives)" 'Breakout|Win|300|3' "Breakout cleared in $steps steps"
+Assert-Imported (Join-Path $templateDir 'Platformer.xlsx') 'Platformer imports'
+$null = Invoke-With PlayScene 'Stage1'
+$steps = Invoke-Run StepRunner @(3000, 'Hero', 'Enemy')
+Assert-Equal "$(Get-LastLog)|$(Get-Var Life)" 'Stage1|Win|3' "Platformer cleared in $steps steps"
+if ([int](Get-Var Coins) -lt 3) { throw "Platformer picked up only $(Get-Var Coins) coins" }
+Assert-Imported (Join-Path $templateDir 'TopDownShooter.xlsx') 'TopDownShooter imports'
+$null = Invoke-With PlayScene 'Shooter'
+$steps = Invoke-Run StepPilot @(12000, 'Ship', 'Enemy', '', 'Fire', 6)
+Assert-Equal "$(Get-LastLog)|$(Get-Var Score)" 'Shooter|Win|1000' "TopDownShooter cleared in $steps steps"
+Assert-Imported (Join-Path $templateDir 'DungeonRPG.xlsx') 'DungeonRPG imports'
+$null = Invoke-With PlayScene 'Town'
+# The door is locked until the elder hands over the key.
+foreach ($a in 'MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight') { Press $a }
+Assert-Equal "$(Get-Pos Hero)|$(Get-Dialogue)" '12|5||扉には鍵がかかっている。  ▼' 'the door is locked'
+Press Confirm
+foreach ($a in 'MoveLeft','MoveLeft','MoveLeft','MoveLeft','MoveLeft','MoveLeft','MoveUp','MoveUp') { Press $a }
+Assert-Equal (Get-Dialogue) '長老|よく来たな。洞くつの奥に宝箱があるそうじゃ。  ▼' 'the elder talks'
+Press Confirm
+Assert-Equal (Get-Dialogue) '長老|扉の鍵を持っていくかね？|▶ はい|    いいえ' 'the elder offers the key'
+Press Confirm
+Assert-Equal "$(Get-Dialogue)|$(Get-Flag HasKey)" '長老|気をつけてな。扉は右の壁にある。  ▼|True' 'key taken'
+Press Confirm
+foreach ($a in 'MoveDown','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight') { Press $a }
+Assert-Equal "$(Get-Scene)|$(Get-Dialogue)" 'Cave||洞くつに入った。スライムに体当たりすると倒せる。  ▼' 'into the cave'
+Press Confirm
+# Walk the shortest way to the chest; a slime in the way is beaten by walking into it.
+$cave = @((& (Join-Path $scriptDir 'templates/DungeonRPG.ps1')).Maps.Cave)
+$from = @{}
+$queue = New-Object Collections.Queue
+$queue.Enqueue('2,2')
+$from['2,2'] = ''
+while ($queue.Count) {
+    $at = $queue.Dequeue()
+    if ($at -eq '13,9') { break }
+    $x, $y = $at -split ',' | ForEach-Object { [int]$_ }
+    foreach ($step in @(@(1,0,'MoveRight'), @(-1,0,'MoveLeft'), @(0,1,'MoveDown'), @(0,-1,'MoveUp'))) {
+        $next = "$($x + $step[0]),$($y + $step[1])"
+        if ($cave[$y + $step[1] - 1][$x + $step[0] - 1] -ne '#' -and -not $from.ContainsKey($next)) {
+            $from[$next] = "$at|$($step[2])"
+            $queue.Enqueue($next)
+        }
+    }
+}
+$moves = @()
+for ($at = '13,9'; $from[$at]; $at = ($from[$at] -split '\|')[0]) { $moves = @(($from[$at] -split '\|')[1]) + $moves }
+foreach ($a in $moves) {
+    $before = Get-Pos CaveHero
+    Press $a
+    if ((Get-LastLog) -eq 'Cave|Win') { break }
+    if ((Get-Pos CaveHero) -eq $before) { Press $a }
+}
+Assert-Equal "$(Get-LastLog)|$(Get-Var EXP)" 'Cave|Win|10' 'DungeonRPG cleared, beating both slimes'
+
+# Inspector on the dungeon: effective values and where they come from.
+$inspector = $wb.Sheets.Item('Inspector')
+function Get-InspectorRow([string]$component,[string]$property) {
+    for ($r = 8; $inspector.Cells.Item($r, 2).Text; $r++) {
+        if ($inspector.Cells.Item($r, 2).Text -eq $component -and $inspector.Cells.Item($r, 3).Text -eq $property) { return $r }
+    }
+    throw "Inspector has no row $component.$property"
+}
+function Get-Inspected([string]$component,[string]$property) {
+    $r = Get-InspectorRow $component $property
+    "$($inspector.Cells.Item($r, 4).Text)|$($inspector.Cells.Item($r, 5).Text)|$($inspector.Cells.Item($r, 6).Text)"
+}
+$null = Invoke-With ShowInspector 'Elder'
+Assert-Equal "$(Get-Inspected Body Type)/$(Get-Inspected Body W)/$(Get-Inspected Health HP)" 'Kinematic|Prefab Elder|/1|Schema|/|部品なし|' 'Inspector shows values and sources'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = 0.8
+$null = Invoke-Macro ApplyInspector
+Assert-Equal (Get-Inspected Body W) '0.8|上書き|0.8' 'override applied'
+if ((Get-Status) -notlike '検証 OK*') { throw "override left the project invalid: $(Get-Status)" }
+Assert-Equal (Invoke-With2 EffectiveValue 'Elder' 'Body.W') '0.8' 'override reaches the loaded definitions'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = $null
+$null = Invoke-Macro ApplyInspector
+Assert-Equal (Get-Inspected Body W) '1|Schema|' 'removing the override returns to the Schema value'
+Assert-Equal "$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)" '1|' 'Overrides row removed'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = -5
+$null = Invoke-Macro ApplyInspector
+if ((Get-Status) -notlike 'Components!*') { throw "a bad override was not rejected: $(Get-Status)" }
+$inspector.Activate()
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Value2 = $null
+$null = Invoke-Macro ApplyInspector
+Assert-Equal (Get-Inspected Body W) '1|Schema|' 'bad override removed again'
+
+# Export: no macros, no shapes, the definition sheets, the maps and CopilotGuide.
+$exportPath = Join-Path $ioDir 'project.xlsx'
+$null = Invoke-With ExportProject $exportPath
+if ((Get-Status) -notlike '書き出しました：*') { throw "export failed: $(Get-Status)" }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($exportPath)
+$parts = @($zip.Entries | ForEach-Object { $_.FullName })
+$zip.Dispose()
+if ($parts -contains 'xl/vbaProject.bin') { throw 'the export carries a VBA project' }
+# The export is read and edited in an Excel of its own: references to a workbook opened and
+# closed from here kept the engine's Excel from shutting down cleanly.
+$editor = New-Object -ComObject Excel.Application
+$editor.DisplayAlerts = $false
+$exported = $editor.Workbooks.Open($exportPath)
+try {
+    $names = @($exported.Worksheets | ForEach-Object { $_.Name } | Sort-Object) -join ','
+    Assert-Equal $names 'Animation,Assets,Components,CopilotGuide,Hierarchy,Input,Map_Cave,Map_Town,Prefabs,Scripts,Settings,UI,Variables' 'exported sheets'
+    $shapes = @()
+    foreach ($sheet in $exported.Worksheets) { foreach ($shape in $sheet.Shapes) { $shapes += "$($sheet.Name)!$($shape.Name)" } }
+    Assert-Equal "$($shapes -join ',')|$($exported.HasVBProject)" '|False' 'no shapes and no macros'
+    # Edited outside: a title, a new slime, text that looks like a number or a formula.
+    $exported.Sheets.Item('UI').ListObjects.Item('Labels').DataBodyRange.Cells.Item(1, 2).Value2 = 'まち'
+    $lines = $exported.Sheets.Item('UI').ListObjects.Item('Dialogues').DataBodyRange
+    foreach ($edit in @(@(1,'001'), @(5,'=x'))) {
+        $lines.Cells.Item($edit[0], 3).NumberFormat = '@'
+        # Cast: an array element can reach COM wrapped, and arrive as an empty value.
+        $lines.Cells.Item([int]$edit[0], 3).Value2 = [string]$edit[1]
+    }
+    $added = $exported.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects').ListRows.Add().Range
+    $added.Value2 = @('Slime3','Cave','','','Slime',$true,'',6,6,4)
+    $exported.Save()
+} finally { $exported.Close($false); $exported = $null }
+$hashBefore = Invoke-Macro DefinitionHash
+Assert-Imported $exportPath 'edited export imports'
+$backup = [regex]::Match((Get-Status), 'バックアップ：(.+?\.xlsx)').Groups[1].Value
+if (-not (Test-Path -LiteralPath $backup)) { throw "no backup at $backup" }
+Assert-Equal "$($ui.ListObjects.Item('Labels').DataBodyRange.Cells.Item(1,2).Text)|$($objectTable.ListRows.Count)" 'まち|8' 'edits arrive'
+$lineCells = $ui.ListObjects.Item('Dialogues').DataBodyRange
+Assert-Equal "$($lineCells.Cells.Item(1,3).Value2)|$($lineCells.Cells.Item(5,3).Value2)|$($lineCells.Cells.Item(5,3).HasFormula)" '001|=x|False' 'text stays text'
+Assert-Equal (Invoke-Macro ProjectSummary) 'シーン 2 ・オブジェクト 8 ・ルール 10' 'the edited project is loaded'
+# The backup restores the project as it was.
+Assert-Imported $backup 'backup imports'
+Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'the backup holds the project as it was'
+
+# Broken workbooks are refused and change nothing.
+$hashBefore = Invoke-Macro DefinitionHash
+function Write-Broken([string]$name,[scriptblock]$break) {
+    $copy = $editor.Workbooks.Open($exportPath)
+    try { & $break $copy; $copy.SaveAs((Join-Path $ioDir $name), 51) } finally { $copy.Close($false); $copy = $null }
+    Join-Path $ioDir $name
+}
+$broken = @(
+    @{ path = (Write-Broken 'no-table.xlsx' { param($b) $b.Sheets.Item('Scripts').ListObjects.Item('Rules').Unlist() }); expect = 'エラー 読み込むブックの Scripts シートに Rules テーブルがありません'; case = 'missing table' }
+    @{ path = (Write-Broken 'header.xlsx' { param($b) $b.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects').HeaderRowRange.Cells.Item(1,7).Value2 = 'Tags' }); expect = 'エラー 読み込むブックの Hierarchy!H5 列名を Tag に戻してください'; case = 'renamed header' }
+    @{ path = (Write-Broken 'formula.xlsx' { param($b) $cell = $b.Sheets.Item('UI').ListObjects.Item('Labels').DataBodyRange.Cells.Item(1,2); $null = $cell.ClearFormats(); $cell.Formula = '="a"&"b"' }); expect = 'エラー 読み込むブックの UI!C6 数式は使えません。値を入力してください'; case = 'formula' }
+    @{ path = (Write-Broken 'reference.xlsx' { param($b) $b.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects').DataBodyRange.Cells.Item(1,2).Value2 = 'Nowhere' }); expect = 'エラー 読み込むブックの Hierarchy!C6 *'; case = 'unknown scene' }
+)
+$editor.Quit()
+$null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($editor)
+$editor = $null
+[GC]::Collect()
+[GC]::WaitForPendingFinalizers()
+$notBook = Join-Path $ioDir 'text.xlsx'
+Set-Content -LiteralPath $notBook -Value 'not a workbook'
+$broken += @{ path = $notBook; expect = 'エラー Excel のブックとして開けません*'; case = 'not a workbook' }
+$broken += @{ path = (Join-Path $ioDir 'missing.xlsx'); expect = 'エラー ファイルがありません*'; case = 'missing file' }
+foreach ($b in $broken) {
+    $status = Import-Book $b.path
+    if ($status -notlike $b.expect) { throw "$($b.case): $status" }
+    Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore "$($b.case) leaves the definitions"
+}
+# A failure while writing puts everything back, maps included.
+$null = Invoke-With SetImportFault 5
+$status = Import-Book (Join-Path $templateDir 'Breakout.xlsx')
+$null = Invoke-With SetImportFault 0
+if ($status -notlike 'エラー 読み込みに失敗したので元に戻しました：テスト用の書き込みの失敗') { throw "fault while writing: $status" }
+Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'a failed write is rolled back'
+Assert-Equal (Get-Launchers) 'Launch_Town=▶ ダンジョン RPG/Town,Launch_Cave=▶ 洞くつ/Cave' 'Home shows the restored scenes'
+Remove-Item -LiteralPath $ioDir -Recurse -Force
+$null = Invoke-With SetManualClock $false
+$homeTab.Activate()
+Write-Output 'Stage 6 tests passed'

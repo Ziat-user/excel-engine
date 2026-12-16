@@ -233,7 +233,7 @@ Private Sub LoadMaps()
         name = "Map_" & key
         Set sh = Nothing
         On Error Resume Next
-        Set sh = ThisWorkbook.Worksheets(name)
+        Set sh = BookFor(name, name).Worksheets(name)
         On Error GoTo 0
         If Not sh Is Nothing Then
             w = Scenes(key)("WorldW")

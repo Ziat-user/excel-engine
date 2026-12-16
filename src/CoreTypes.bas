@@ -3,6 +3,9 @@ Option Compare Binary
 
 ' Address ("Sheet!A1") of the cell the last validation error refers to. ReportError selects it.
 Public FailAddress As String
+' The workbook the definition tables are read from while ImportProject checks it; Nothing
+' for this workbook. Components!Schema is part of the engine and always comes from here.
+Public SourceBook As Workbook
 
 ' Theme colors as BGR longs, matching scripts/build.ps1.
 Public Const ColorChrome As Long = &H171514
@@ -108,7 +111,7 @@ End Function
 Public Function TableOf(ByVal sheetName As String, ByVal tableName As String, ByVal headers As String) As ListObject
     Dim sh As Worksheet, tbl As ListObject, names As Variant, c As Long
     On Error Resume Next
-    Set sh = ThisWorkbook.Worksheets(sheetName)
+    Set sh = BookFor(sheetName, tableName).Worksheets(sheetName)
     If Not sh Is Nothing Then Set tbl = sh.ListObjects(tableName)
     On Error GoTo 0
     Require Not tbl Is Nothing, sheetName & " シートに " & tableName & " テーブルがありません"
@@ -125,6 +128,14 @@ Public Function TableOf(ByVal sheetName As String, ByVal tableName As String, By
         End If
     Next
     Set TableOf = tbl
+End Function
+
+Public Function BookFor(ByVal sheetName As String, ByVal tableName As String) As Workbook
+    If SourceBook Is Nothing Or (sheetName = "Components" And tableName = "Schema") Then
+        Set BookFor = ThisWorkbook
+    Else
+        Set BookFor = SourceBook
+    End If
 End Function
 
 ' Write table text into a cell as text: in a General cell a value such as "=1+1" would

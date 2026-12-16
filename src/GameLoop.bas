@@ -285,6 +285,107 @@ Public Function ClockState() As String
     ClockState = "playing=" & playing & " mode=" & sceneMode & " workbook=" & wbName & " sheet=" & shName & " on=" & clockOn & " pending=" & pending & " inFrame=" & inFrame
 End Function
 
+' For tests: play up to n steps, reading input before each, as frames of one step would.
+' mover is steered left or right toward the nearest live body tagged chase; the actions in
+' hold ("A|B") are held throughout; those in pulse are pressed on one step in every
+' pulseEvery. Stops when the run ends and returns the steps played.
+Public Function StepPilot(ByVal n As Long, ByVal mover As String, ByVal chase As String, ByVal hold As String, ByVal pulse As String, ByVal pulseEvery As Long) As Long
+    Dim i As Long, action As Variant, m As Long, j As Long, target As Long, dx As Double
+    On Error GoTo problem
+    Require playing, "プレイ中のシーンがありません"
+    Require Not inFrame, "時計が動いている間は StepPilot を使えません"
+    For i = 1 To n
+        If Not playing Then Exit For
+        ClearInjectedActions
+        If Len(hold) > 0 Then
+            For Each action In Split(hold, "|")
+                InjectAction CStr(action), True
+            Next
+        End If
+        If Len(pulse) > 0 And pulseEvery > 0 Then
+            If i Mod pulseEvery = 0 Then
+                For Each action In Split(pulse, "|")
+                    InjectAction CStr(action), True
+                Next
+            End If
+        End If
+        If Len(mover) > 0 Then
+            m = 0
+            If ActorIndex.Exists(mover) Then m = ActorIndex(mover)
+            target = 0
+            If m > 0 Then
+                If Actors(m).Alive Then
+                    For j = 1 To ActorCount
+                        If Actors(j).Alive And Not Actors(j).Pending And Actors(j).Tag = chase Then
+                            If target = 0 Then
+                                target = j
+                            ElseIf Abs(Actors(j).X - Actors(m).X) < Abs(Actors(target).X - Actors(m).X) Then
+                                target = j
+                            End If
+                        End If
+                    Next
+                End If
+            End If
+            If target > 0 Then
+                dx = Actors(target).X - Actors(m).X
+                If dx > 0.2 Then InjectAction "MoveRight", True
+                If dx < -0.2 Then InjectAction "MoveLeft", True
+            End If
+        End If
+        PollInput
+        StepWorld
+        StepPilot = i
+    Next
+    ClearInjectedActions
+    If playing Then DrawFrame
+    Exit Function
+problem:
+    ClearInjectedActions
+    Fail Err.Description
+End Function
+
+' For tests of a side-scrolling stage: hold MoveRight with mover and press Jump while it
+' stands on the ground and, within 1.5 cells ahead, the ground stops, a solid tile stands at
+' its feet, or a live body tagged threat is near its height. Returns the steps played.
+Public Function StepRunner(ByVal n As Long, ByVal mover As String, ByVal threat As String) As Long
+    Dim i As Long, m As Long, j As Long, ahead As Boolean, front As Double, d As Double, col As Long, ground As Long
+    On Error GoTo problem
+    Require playing, "プレイ中のシーンがありません"
+    Require Not inFrame, "時計が動いている間は StepRunner を使えません"
+    Require ActorIndex.Exists(mover), mover & " はこのシーンにいません"
+    m = ActorIndex(mover)
+    For i = 1 To n
+        If Not playing Then Exit For
+        ClearInjectedActions
+        InjectAction "MoveRight", True
+        If Actors(m).Alive And Actors(m).Grounded Then
+            ahead = False
+            front = Actors(m).X + Actors(m).BW / 2
+            ground = Int(Actors(m).Y + Actors(m).BH / 2 + 0.51)
+            For d = 0.25 To 1.5 Step 0.25
+                col = Int(front + d + 0.5)
+                If Not SolidAt(col, ground) Or SolidAt(col, ground - 1) Then ahead = True
+            Next
+            For j = 1 To ActorCount
+                If Actors(j).Alive And Actors(j).Tag = threat Then
+                    d = Actors(j).X - Actors(m).X
+                    If d > 0 And d < 2.5 And Abs(Actors(j).Y - Actors(m).Y) < 1.5 Then ahead = True
+                End If
+            Next
+            If ahead Then InjectAction "Jump", True
+        End If
+        PollInput
+        StepWorld
+        StepRunner = i
+    Next
+    ClearInjectedActions
+    If playing Then DrawFrame
+    Exit Function
+problem:
+    ClearInjectedActions
+    Fail Err.Description
+End Function
+
 Public Function CurrentSteps() As Long
     CurrentSteps = StepCount
 End Function

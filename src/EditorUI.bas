@@ -1,9 +1,11 @@
 Option Explicit
 
-' Home shows the validation status in D4 and one launcher per SceneSettings row from row 8.
-' The launchers are rebuilt from the tables, so a new scene never needs a hand-made button.
+' Home shows the validation status in D4, export and import in row 8, the templates in row 12
+' and one launcher per SceneSettings row from row 16. The launchers are rebuilt from the
+' tables, so a new scene never needs a hand-made button.
 Public Const HomeStatus As String = "D4"
-Private Const firstLauncherRow As Long = 8
+Private Const firstLauncherRow As Long = 16
+Private Const xlsxFilter As String = "Excel ブック (*.xlsx),*.xlsx"
 
 Public Sub ShowStatus(ByVal text As String)
     WriteText ThisWorkbook.Worksheets("Debug").Range("B4"), text
@@ -98,6 +100,45 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
         .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 8
     End With
 End Sub
+
+Public Sub ExportFromHome()
+    Dim path As Variant
+    path = Application.GetSaveAsFilename(InitialFileName:="ExcelEngine-project.xlsx", FileFilter:=xlsxFilter, Title:="定義を書き出す")
+    If VarType(path) = vbBoolean Then Exit Sub
+    ExportProject CStr(path)
+End Sub
+
+Public Sub ImportFromHome()
+    Dim path As Variant
+    path = Application.GetOpenFilename(FileFilter:=xlsxFilter, Title:="定義を読み込む")
+    If VarType(path) = vbBoolean Then Exit Sub
+    If ConfirmReplace(Dir$(CStr(path))) Then ImportProject CStr(path)
+End Sub
+
+Public Sub TemplateBreakout()
+    ImportTemplateFromHome "Breakout"
+End Sub
+
+Public Sub TemplatePlatformer()
+    ImportTemplateFromHome "Platformer"
+End Sub
+
+Public Sub TemplateShooter()
+    ImportTemplateFromHome "TopDownShooter"
+End Sub
+
+Public Sub TemplateDungeon()
+    ImportTemplateFromHome "DungeonRPG"
+End Sub
+
+Private Sub ImportTemplateFromHome(ByVal name As String)
+    If ConfirmReplace("テンプレート " & name) Then ImportTemplate name
+End Sub
+
+' Importing replaces every definition; the backup path is shown afterwards.
+Private Function ConfirmReplace(ByVal what As String) As Boolean
+    ConfirmReplace = (MsgBox(what & " を読み込み、今の定義をすべて置き換えます。" & vbLf & "今の定義は一時フォルダにバックアップします。", vbOKCancel + vbExclamation, "Excel Engine") = vbOK)
+End Function
 
 Public Sub LaunchFromHome()
     Dim sceneID As String
