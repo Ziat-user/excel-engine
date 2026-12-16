@@ -1723,6 +1723,24 @@ if ($status -notlike 'エラー このブックの Map_Stage1 シートには同
 Assert-Equal "$($wb.Worksheets.Item('Map_Stage1').Range('A1').Text)|$(Invoke-Macro DefinitionHash)" "notes|$hashBefore" 'the stray sheet and the definitions stay'
 $excel.DisplayAlerts = $false
 $wb.Worksheets.Item('Map_Stage1').Delete()
+# Nor is a map whose table name is already taken on another sheet.
+$stray = $wb.Worksheets.Add()
+$stray.Name = 'Notes'
+$null = $stray.ListObjects.Add(1, $stray.Range('B2:C3'), $null, 1)
+$stray.ListObjects.Item(1).Name = 'Map_Stage1'
+$status = Import-Book (Join-Path $templateDir 'Platformer.xlsx')
+if ($status -notlike 'エラー このブックの Notes シートに Map_Stage1 という表がある*') { throw "taken table name: $status" }
+Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'the taken table name changes nothing'
+# Each macro run turns the alerts back on.
+$excel.DisplayAlerts = $false
+$wb.Worksheets.Item('Notes').Delete()
+# An error value in the Inspector is refused before anything is written.
+$null = Invoke-With ShowInspector 'Hero'
+$inspector.Cells.Item((Get-InspectorRow Body W), 6).Formula = '=NA()'
+$null = Invoke-Macro ApplyInspector
+if ((Get-Status) -notlike '*エラー値は使えません*') { throw "an error value in the Inspector: $(Get-Status)" }
+Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'the error value changes nothing'
+$null = Invoke-With ShowInspector 'Hero'
 # A map keeps its empty rows through a failed write: the map must still have WorldH rows.
 $wb.Sheets.Item('Map_Town').ListObjects.Item('Map_Town').DataBodyRange.Rows.Item(3).ClearContents()
 $null = Invoke-Macro CheckProject

@@ -114,7 +114,7 @@ End Function
 ' and EmptyOverride writes a row with no value.
 Public Sub ApplyInspector()
     Dim objectID As String, r As Long, component As String, propName As String, value As Variant
-    Dim tbl As ListObject, found As Long
+    Dim tbl As ListObject, found As Long, c As Long
     On Error GoTo problem
     objectID = CellText(InspectorSheet().Range(IdCell).Value2)
     Require Len(objectID) > 0, "Inspector の " & IdCell & " に ObjectID を書いてください"
@@ -124,6 +124,17 @@ Public Sub ApplyInspector()
     If Not tbl.AutoFilter Is Nothing Then
         If tbl.AutoFilter.FilterMode Then tbl.AutoFilter.ShowAllData
     End If
+    ' Error values are refused before anything is written.
+    r = HeadRow + 1
+    Do
+        With InspectorSheet()
+            For c = 0 To 4 Step 4
+                Require Not IsError(.Cells(r, FirstColumn + c).Value2), "Inspector!" & .Cells(r, FirstColumn + c).Address(False, False) & " エラー値は使えません"
+            Next
+            If Len(CellText(.Cells(r, FirstColumn).Value2)) = 0 Then Exit Do
+        End With
+        r = r + 1
+    Loop
     r = HeadRow + 1
     Do While Len(CellText(InspectorSheet().Cells(r, FirstColumn).Value2)) > 0
         component = CellText(InspectorSheet().Cells(r, FirstColumn).Value2)

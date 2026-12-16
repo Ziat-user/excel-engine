@@ -102,9 +102,10 @@ failed:
 End Function
 
 ' A Map_ sheet without its own table is not the engine's, so it is neither saved nor
-' replaced: an incoming map of the same name is refused before anything is written.
+' replaced: an incoming map of the same name is refused before anything is written. So is
+' one whose table name is taken elsewhere, as table names are unique in a workbook.
 Private Sub CheckMapSheets(ByVal incoming As Collection)
-    Dim image As Variant, sh As Worksheet
+    Dim image As Variant, sh As Worksheet, tbl As ListObject
     For Each image In incoming
         If IsMapSheet(image(0)) Then
             Set sh = Nothing
@@ -112,6 +113,13 @@ Private Sub CheckMapSheets(ByVal incoming As Collection)
             Set sh = ThisWorkbook.Worksheets(image(0))
             On Error GoTo 0
             If Not sh Is Nothing Then Require HasOwnTable(sh), "このブックの " & sh.Name & " シートには同じ名前の表がないので、地図を置き換えられません。シートの名前を変えるか消してください"
+            For Each sh In ThisWorkbook.Worksheets
+                For Each tbl In sh.ListObjects
+                    If StrComp(tbl.Name, image(1), vbTextCompare) = 0 And StrComp(tbl.Name, sh.Name, vbTextCompare) <> 0 Then
+                        Require False, "このブックの " & sh.Name & " シートに " & tbl.Name & " という表があるので、地図を作れません。表の名前を変えてください"
+                    End If
+                Next
+            Next
         End If
     Next
 End Sub
@@ -229,6 +237,7 @@ Private Sub DropReferences(ByVal book As Workbook)
         Next
     End If
     On Error GoTo 0
+    Require IsEmpty(book.LinkSources(1)), "書き出すブックから、ほかのブックへのリンクを外せませんでした"
 End Sub
 
 Private Sub FreezeFormulas(ByVal sh As Worksheet)
@@ -449,9 +458,13 @@ Private Sub WriteTable(ByVal tbl As ListObject, ByVal values As Variant)
     body.Value2 = values
 End Sub
 
+' A sheet made here is taken away again if the map cannot be finished, so a restore does
+' not leave a Map_ sheet without its table.
 Private Sub AddMap(ByVal image As Variant)
     Dim sh As Worksheet, top As Range, names As Variant, rows As Long, tbl As ListObject, c As Long
+    Dim number As Long, description As String, alerts As Boolean
     Set sh = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    On Error GoTo failed
     sh.Name = image(0)
     names = image(3)
     Set top = sh.Range(image(2))
@@ -466,4 +479,17 @@ Private Sub AddMap(ByVal image As Variant)
     On Error GoTo 0
     tbl.ShowAutoFilter = False
     WriteTable tbl, image(4)
+    Exit Sub
+failed:
+    number = Err.Number
+    description = Err.Description
+    Resume remove
+remove:
+    On Error Resume Next
+    alerts = Application.DisplayAlerts
+    Application.DisplayAlerts = False
+    sh.Delete
+    Application.DisplayAlerts = alerts
+    On Error GoTo 0
+    Err.Raise number, , description
 End Sub
