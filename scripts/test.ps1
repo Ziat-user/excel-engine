@@ -188,19 +188,19 @@ $debug.Activate()
 Assert-Equal (Get-LastLog) 'Main|Stop' 'leaving the tab stops'
 Assert-Equal $log.ListRows.Count 6 'tab switch row'
 
-# --- A Turn scene has no clock -----------------------------------------------------------
+# --- A Turn scene runs the same frame loop; its world moves only on a turn (stage 5) --------
 $sceneTable = $wb.Sheets.Item('Settings').ListObjects.Item('SceneSettings')
 $turn = $sceneTable.ListRows.Add()
 $turn.Range.Value2 = @('Maze','Turn',16,16,16,16,'Fixed','',0,20,5,7,'',$false,0,0,0)
 Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main,Launch_Maze=▶ Maze/Maze' 'new scene gets a launcher'
 Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 0' 'two scenes'
 $homeTab.Activate()
+Start-Budget 500
 $null = Invoke-With PlayScene 'Maze'
+Wait-Clock 500
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'turn scene plays'
 Assert-Equal $game.Range('B2').Text 'Maze' 'title falls back to SceneID'
-Start-Sleep -Milliseconds 300
-Assert-Equal (Invoke-Macro CurrentSteps) 0 'turn scene does not tick'
-Assert-Equal (Invoke-Macro ClockActive) 'False' 'turn scene has no clock'
+if ([int](Invoke-Macro CurrentSteps) -lt 5) { throw 'turn scene frame loop did not run' }
 $null = Invoke-Macro StopGame
 $turn.Delete()
 Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main' 'launcher removed with its row'
@@ -798,8 +798,8 @@ $rejections = @(
     @{ rules = @(,@('R','Main',1,'OnActionDown','Player','Damage','Self','lots','','')); cell = 'I6'; case = 'damage that is not a number' }
     @{ rules = @(,@('R','Main',1,'OnActionDown','Player','Damage',1,1,'','')); cell = 'H6'; case = 'number as the subject' }
     @{ rules = @(,@('R','Main',1,'OnCollisionEnter','','Win','','','','')); cell = 'F6'; case = 'contact rule without Source' }
-    @{ rules = @(,@('R','Main',1,'OnStart','','PlaySE','Beep','','','')); cell = 'G6'; case = 'action of a later stage' }
-    @{ rules = @(,@('R','Main',1,'OnTurn','','Win','','','','')); cell = 'E6'; case = 'event of a later stage' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','PlaySE','Beep','','','')); cell = 'H6'; case = 'PlaySE of an unknown sound' }
+    @{ rules = @(,@('R','Main',1,'OnTurn','','Win','','','','')); cell = 'E6'; case = 'OnTurn in a Realtime scene' }
     @{ rules = @(,@('R','Main',1,'OnStart','Player','Win','','','','')); conds = @(,@('R','Self.Tag','LT','A')); cell = 'O6'; case = 'LT on text' }
 )
 foreach ($r in $rejections) {
@@ -1113,6 +1113,360 @@ Set-TableRows $spriteTable $defaultSprites
 $null = Invoke-With SetManualClock $false
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'stage 4 rows removed'
 
+# --- Stage 5: audio, dialogue, Turn mode and scene changes --------------------------------------
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+$bindTable = $wb.Sheets.Item('Input').ListObjects.Item('Bindings')
+$audioTable = $wb.Sheets.Item('Assets').ListObjects.Item('Audio')
+$lineTable = $ui.ListObjects.Item('Dialogues')
+$choiceTable = $ui.ListObjects.Item('Choices')
+$defaultBindings = @(
+    @('Main','MoveLeft','Left'), @('Main','MoveLeft','A'), @('Main','MoveRight','Right'), @('Main','MoveRight','D')
+    @('Main','MoveUp','Up'), @('Main','MoveUp','W'), @('Main','MoveDown','Down'), @('Main','MoveDown','S')
+    @('Main','Jump','Space'), @('Main','Fire','Z'), @('Main','Confirm','Enter')
+)
+$townBindings = @(
+    @('Town','MoveLeft','Left'), @('Town','MoveRight','Right'), @('Town','MoveUp','Up'), @('Town','MoveDown','Down')
+    @('Town','Confirm','Enter'), @('Town','Wait','Space')
+)
+$otherBindings = @(@('Field','Confirm','Enter'), @('Field','Fire','Z'), @('Band','Fire','Z'), @('Band','Confirm','Enter'))
+function Press([string]$action) {
+    Set-Held @($action)
+    $null = Invoke-With StepScene 1
+    $null = Invoke-Macro ClearInjectedActions
+    $null = Invoke-With StepScene 1
+}
+function Get-Pos([string]$id) { "$(Get-Actor $id X)|$(Get-Actor $id Y)" }
+function Get-Dialogue { Invoke-Macro DialogueShown }
+function Get-Scene { Invoke-Macro CurrentScene }
+function Get-Flag([string]$name) { Invoke-With FlagValue $name }
+# A mono 16-bit PCM tone. The tables set Volume 0, so nothing is heard during the tests.
+function Write-Wav([string]$path,[int]$ms) {
+    $rate = 22050
+    $n = [int]($rate * $ms / 1000)
+    $w = New-Object IO.BinaryWriter ([IO.File]::Create($path))
+    $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $n * 2)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+    $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]$rate); $w.Write([int]($rate * 2)); $w.Write([int16]2); $w.Write([int16]16)
+    $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]($n * 2))
+    for ($i = 0; $i -lt $n; $i++) { $w.Write([int16]([Math]::Sin($i * 2 * [Math]::PI * 440 / $rate) * 2000)) }
+    $w.Close()
+}
+
+# Three scenes in one workbook: a Turn town with a map, a Realtime field and a Realtime
+# scene with sound.
+$townRow = $sceneTable.ListRows.Add()
+$townRow.Range.Value2 = @('Town','Turn',10,6,10,6,'Fixed','',0,20,5,3,'',$false,22,24,28)
+$fieldRow = $sceneTable.ListRows.Add()
+# The field steps every 25 ms, the others every 20 ms.
+$fieldRow.Range.Value2 = @('Field','Realtime',10,6,10,6,'Fixed','',0,25,5,4,'',$false,22,24,28)
+$bandRow = $sceneTable.ListRows.Add()
+$bandRow.Range.Value2 = @('Band','Realtime',10,6,10,6,'Fixed','',0,20,5,5,'Song',$true,22,24,28)
+$hopRow = $sceneTable.ListRows.Add()
+$hopRow.Range.Value2 = @('Hop','Realtime',10,6,10,6,'Fixed','',0,20,5,6,'',$false,22,24,28)
+$townMap = $wb.Worksheets.Add([Type]::Missing, $wb.Sheets.Item($wb.Sheets.Count))
+$townMap.Name = 'Map_Town'
+for ($c = 1; $c -le 10; $c++) { $townMap.Cells.Item(1, $c).Value2 = 'X{0:00}' -f $c }
+$townTable = $townMap.ListObjects.Add(1, $townMap.Range($townMap.Cells.Item(1,1), $townMap.Cells.Item(7,10)), $null, 1)
+$townTable.Name = 'Map_Town'
+# Walls all round: rows 1 and 6, columns 1 and 10.
+for ($c = 1; $c -le 10; $c++) { $townMap.Cells.Item(2, $c).Value2 = '#'; $townMap.Cells.Item(7, $c).Value2 = '#' }
+for ($r = 2; $r -le 7; $r++) { $townMap.Cells.Item($r, 1).Value2 = '#'; $townMap.Cells.Item($r, 10).Value2 = '#' }
+Set-TableRows $tileTable @(,@('#','壁',$true,'Wall',''))
+$soundDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$null = New-Item -ItemType Directory $soundDir
+Write-Wav (Join-Path $soundDir 'song.wav') 5000
+Write-Wav (Join-Path $soundDir 'short.wav') 300
+Write-Wav (Join-Path $soundDir 'hit.wav') 5000
+Write-Wav (Join-Path $soundDir 'ping.wav') 5000
+$audioRows = @(
+    ,@('Song','BGM',(Join-Path $soundDir 'song.wav'),0,$true)
+    ,@('Short','BGM',(Join-Path $soundDir 'short.wav'),0,$true)
+    ,@('Hit','SE',(Join-Path $soundDir 'hit.wav'),0,$false)
+    ,@('Ping','SE',(Join-Path $soundDir 'ping.wav'),0,$false)
+)
+Set-TableRows $audioTable $audioRows
+Set-TableRows $lineTable @(
+    @('Hello','Guide','こんにちは','Ask'), @('Ask','Guide','扉を開けますか？',''), @('Sorry','Guide','残念',''), @('Thanks','Guide','ありがとう','')
+    ,@('Farewell','Guide','またね','')
+)
+# Both choices go on to Sorry; the OnChoice of Yes opens Thanks instead.
+Set-TableRows $choiceTable @(@('Ask',1,'Yes','はい','Sorry'), @('Ask',2,'No','いいえ','Sorry'))
+Set-TableRows $bindTable ($defaultBindings + $townBindings + $otherBindings)
+function Set-Stage5World {
+    Set-TableRows $objectTable @(
+        ,@('Hero','Town','','','',$true,'Player',2,2,1)
+        ,@('Npc','Town','','','',$true,'NPC',6,4,0)
+        ,@('Door','Town','','','',$true,'Door',5,5,0)
+        ,@('Pad','Town','','','',$true,'Pad',2,3,0)
+        ,@('Mover','Field','','','',$true,'',2,2,0)
+    )
+    Set-TableRows $overrideTable @(
+        @('Hero','Body','Type','Kinematic'), @('Hero','Controller','Type','GridTurn'), @('Hero','Sprite','SpriteID','Box')
+        @('Npc','Body','Type','Static'), @('Npc','Sprite','SpriteID','Wall')
+        @('Door','Body','Type','Trigger'), @('Pad','Body','Type','Trigger')
+        @('Mover','Body','Type','Kinematic'), @('Mover','Body','VX',2), @('Mover','Sprite','SpriteID','Box')
+    )
+    Set-TableRows $varTable @(
+        @('Turns','Number',0,'Scene'), @('Rang','Number',0,'Scene'), @('Gold','Number',0,'Game'), @('Mood','Text','calm','Game')
+        ,@('Bounced','Number',0,'Scene')
+    )
+    # Six HUD slots on a 6-row view: the dialogue box must start below them.
+    Set-TableRows $hudTable @(1..6 | ForEach-Object { ,@('Town',$_,"G$_",'Gold','') })
+    Set-TableRows $rulesTable @(
+        ,@('Start','Town',1,'OnStart','','SetTimer','Ring',3,'','')
+        ,@('Count','Town',1,'OnTurn','','AddVariable','Turns',1,'','')
+        ,@('Ring','Town',1,'OnTimer','','SetVariable','Rang',1,'','')
+        ,@('Talk','Town',1,'OnInteract','NPC','ShowDialogue','','Hello','','')
+        ,@('Pick','Town',1,'OnChoice','','SetFlag','DoorOpen','','','')
+        ,@('Pick','Town',2,'OnChoice','','AddVariable','Gold',5,'','')
+        ,@('Pick','Town',3,'OnChoice','','SetVariable','Mood','happy','','')
+        ,@('Pick','Town',4,'OnChoice','','ShowDialogue','','Thanks','','')
+        ,@('Leave','Town',1,'OnTriggerEnter','Door','LoadScene','Field','','','')
+        ,@('Back','Town',1,'OnTriggerEnter','Pad','MoveTo','Other','',2,2)
+        ,@('Back','Town',2,'OnTriggerEnter','Pad','AddVariable','Bounced',1,'','')
+        ,@('Tip','Field',1,'OnStart','','AddVariable','Gold',1,'','')
+        ,@('Drop','Field',1,'OnActionDown','','ClearFlag','DoorOpen','','','')
+        ,@('Bye','Field',1,'OnActionDown','','ShowDialogue','','Farewell','','')
+        ,@('Bye','Field',2,'OnActionDown','','LoadScene','Town','','','')
+        ,@('Boot','Band',1,'OnStart','','PlaySE','Hit','','','')
+        ,@('Boot','Band',2,'OnStart','','PlaySE','Ping','','','')
+        ,@('End','Band',1,'OnActionDown','','Win','','','','')
+        ,@('Again','Band',1,'OnActionDown','','LoadScene','Band','','','')
+        ,@('HopGo','Hop',1,'OnStart','','SetTimer','Go',100,'','')
+        ,@('HopOn','Hop',1,'OnTimer','','LoadScene','Field','','','')
+    )
+    Set-TableRows $condTable @(
+        @('Ring','Timer','EQ','Ring'), @('Pick','Choice','EQ','Yes'), @('Leave','Flag.DoorOpen','EQ',$true)
+        @('Bye','Action','EQ','Confirm'), @('End','Action','EQ','Fire'), @('Again','Action','EQ','Confirm'), @('Drop','Action','EQ','Fire')
+    )
+}
+Set-Stage5World
+Assert-Valid 'シーン 5 ・オブジェクト 5 ・ルール 15' 'stage 5 project validates'
+
+# Turn: one cell a press; held, the move repeats after 300 ms, then every 150 ms.
+$null = Invoke-With PlayScene 'Town'
+Assert-Equal "$(Get-Scene)|$(Get-Var Turns)|$(Get-Dialogue)" 'Town|0|' 'town starts'
+Set-Held @('MoveRight')
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)" '3|2|1' 'one cell on the press'
+$null = Invoke-With StepScene 14
+Assert-Equal (Get-Pos Hero) '3|2' 'no repeat before 300 ms'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)|$(Get-Var Rang)" '4|2|2|0' 'first repeat at 300 ms'
+$null = Invoke-With StepScene 7
+Assert-Equal (Get-Pos Hero) '4|2' 'no repeat within 150 ms'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)|$(Get-Var Rang)" '5|2|3|1' 'second repeat; the 3-turn timer rang on the third turn'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Press MoveUp
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)" '5|2|3' 'a wall tile blocks and takes no turn'
+Press Wait
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)" '5|2|4' 'Wait takes a turn'
+Press MoveDown
+Press MoveDown
+Press MoveDown
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)|$(Get-Scene)" '5|5|7|Town' 'on the door without the flag'
+Press MoveUp
+# Walking into the NPC talks to it.
+Press MoveRight
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Turns)" '5|4|8' 'bumping takes no turn'
+Assert-Equal (Get-Dialogue) 'Guide|こんにちは  ▼' 'dialogue opens'
+Press MoveLeft
+Assert-Equal "$(Get-Pos Hero)|$(Get-Dialogue)" '5|4|Guide|こんにちは  ▼' 'the world waits for the dialogue'
+Press Confirm
+Assert-Equal (Get-Dialogue) 'Guide|扉を開けますか？|▶ はい|    いいえ' 'next line with choices'
+Press MoveDown
+Assert-Equal (Get-Dialogue) 'Guide|扉を開けますか？|    はい|▶ いいえ' 'cursor down'
+Press MoveDown
+Assert-Equal (Get-Dialogue) 'Guide|扉を開けますか？|    はい|▶ いいえ' 'cursor stops at the end'
+Press MoveUp
+Assert-Equal (Get-Dialogue) 'Guide|扉を開けますか？|▶ はい|    いいえ' 'cursor up'
+Press MoveDown
+Press Confirm
+Assert-Equal "$(Get-Dialogue)|$(Get-Flag DoorOpen)|$(Get-Var Gold)" 'Guide|残念  ▼|False|0' 'No goes on to its NextID without the flag'
+# A move held through the dialogue does not repeat once it closes, until it is released.
+Set-Held @('MoveLeft')
+$null = Invoke-With StepScene 20
+Set-Held @('MoveLeft','Confirm')
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-Dialogue) '' 'dialogue closed'
+$null = Invoke-With StepScene 20
+Assert-Equal (Get-Pos Hero) '5|4' 'a move held through the dialogue does not repeat'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Invoke-With HudShownText 1)|$(Invoke-With HudShownText 6)" '0|0' 'the dialogue box leaves the HUD alone'
+Press MoveRight
+Press Confirm
+Press Confirm
+Assert-Equal "$(Get-Dialogue)|$(Get-Flag DoorOpen)|$(Get-Var Gold)|$(Get-Var Mood)" 'Guide|ありがとう  ▼|True|5|happy' 'OnChoice of Yes replaces the NextID line'
+Press Confirm
+# Stepping onto the door again moves to the Realtime field.
+Press MoveDown
+Assert-Equal (Get-Scene) 'Field' 'door leads to the field'
+Assert-Equal (Get-LastLog) 'Town|LoadScene' 'town run logged'
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Mood)|$(Get-Var Turns)|$(Get-Flag DoorOpen)" '6|happy|0|True' 'Game scope and flags carry over, Scene scope restarts'
+Assert-Equal $game.Range('B2').Text 'Field' 'field drawn'
+Press Fire
+Assert-Equal (Get-Flag DoorOpen) 'False' 'flag cleared in the field'
+$null = Invoke-Macro Retry
+Assert-Equal "$(Get-LastLog)|$(Get-Var Gold)|$(Get-Flag DoorOpen)" 'Field|Retry|6|True' 'Retry returns to how the field was entered'
+$null = Invoke-With StepScene 5
+if ([double](Get-Actor Mover X) -le 2) { throw 'mover did not move' }
+# A dialogue in a Realtime scene stops the world; the LoadScene of the same rule waits for it.
+Press Confirm
+Assert-Equal "$(Get-Dialogue)|$(Get-Scene)" 'Guide|またね  ▼|Field' 'farewell open, scene change waits'
+$frozen = Get-Actor Mover X
+$null = Invoke-With StepScene 10
+Assert-Equal (Get-Actor Mover X) $frozen 'the field waits for the dialogue'
+Press Confirm
+Assert-Equal "$(Get-Scene)|$(Get-Pos Hero)|$(Get-Var Gold)|$(Get-Var Turns)|$(Get-Flag DoorOpen)" 'Town|2|2|6|0|True' 'back in town after the dialogue'
+$null = Invoke-Macro StopGame
+# Play from Home starts a fresh game, whichever scene it starts.
+$null = Invoke-With PlayScene 'Field'
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Mood)|$(Get-Flag DoorOpen)" '1|calm|False' 'fresh field'
+$null = Invoke-Macro StopGame
+$null = Invoke-With PlayScene 'Town'
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Turns)|$(Get-Flag DoorOpen)|$(Get-Pos Hero)|$(Get-Dialogue)" '0|0|False|2|2|' 'fresh town'
+# The pad sends the hero back with MoveTo; stepping on it again is a new enter.
+Press MoveDown
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Bounced)" '2|2|1' 'the pad sends the hero back'
+Press MoveDown
+Assert-Equal "$(Get-Pos Hero)|$(Get-Var Bounced)" '2|2|2' 'stepping on the pad again fires again'
+$null = Invoke-Macro StopGame
+# Under the real clock, a LoadScene inside the frame loop goes on in the next scene at its
+# own step length.
+$null = Invoke-With SetManualClock $false
+Start-Budget 1500
+$null = Invoke-With PlayScene 'Hop'
+Wait-Clock 2500
+Assert-Equal "$(Get-Scene)|$(Get-LastLog)" 'Field|Hop|LoadScene' 'timer moved on to the field'
+$fieldSteps = [int](Invoke-Macro CurrentSteps)
+if ($fieldSteps -lt 20) { throw "the field ran only $fieldSteps steps after the LoadScene" }
+$null = Invoke-Macro StopGame
+$null = Invoke-With SetManualClock $true
+
+# Audio: the scene's BGM loops under ee_bgm, each SE has its own alias.
+$null = Invoke-With PlayScene 'Band'
+Assert-Equal (Invoke-Macro OpenAudioAliases) 'ee_bgm|ee_se_Hit|ee_se_Ping' 'aliases opened'
+Assert-Equal (Invoke-Macro RememberedAudio) 'ee_bgm|ee_se_Hit|ee_se_Ping' 'aliases remembered'
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-With AudioState ee_se_Hit)|$(Invoke-With AudioState ee_se_Ping)" 'playing|playing|playing' 'BGM and two SE at once'
+Start-Sleep -Milliseconds 1000
+$before = [int](Invoke-With2 AudioStatus ee_bgm position)
+# A LoadScene into a scene with the same BGM keeps it playing. Confirm stays held across the
+# change, so it does not count as pressed again in the new scene.
+$loads = $log.ListRows.Count
+Set-Held @('Confirm')
+# The change ends the call: the new scene has not stepped yet.
+$null = Invoke-With StepScene 5
+Assert-Equal (Invoke-Macro CurrentSteps) 0 'StepScene stops at the scene change'
+$null = Invoke-With StepScene 5
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-LastLog)|$($log.ListRows.Count - $loads)" 'Band|LoadScene|1' 'one reload for one held press'
+$after = [int](Invoke-With2 AudioStatus ee_bgm position)
+if ($after -lt $before -or $before -lt 500) { throw "BGM restarted on LoadScene: $before -> $after ms" }
+$null = Invoke-Macro PauseGame
+Assert-Equal (Invoke-With AudioState ee_bgm) 'paused' 'BGM paused with the game'
+$null = Invoke-Macro ResumeGame
+Assert-Equal (Invoke-With AudioState ee_bgm) 'playing' 'BGM resumes'
+$null = Invoke-Macro Retry
+$again = [int](Invoke-With2 AudioStatus ee_bgm position)
+if ($again -ge $after) { throw "Retry kept the BGM at $again ms" }
+# Win ends the run in this step, so no second step follows.
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Equal (Get-LastLog) 'Band|Win' 'band wins'
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-With AudioState ee_se_Hit)" '|playing' 'Win stops the BGM only'
+$null = Invoke-Macro StopGame
+Assert-Equal "$(Invoke-Macro OpenAudioAliases)|$(Invoke-Macro RememberedAudio)|$(Invoke-With AudioState ee_se_Hit)|$(Invoke-With AudioState ee_se_Ping)" '|||' 'Stop closes every alias'
+# A missing file is skipped with a warning; the run goes on.
+$audioTable.DataBodyRange.Cells.Item(4, 3).Value2 = (Join-Path $soundDir 'nope.wav')
+$null = Invoke-With PlayScene 'Band'
+if ($debug.Range('B4').Text -notlike '警告：音声を開けないので鳴らしません（Ping, *') { throw "missing SE warning: $($debug.Range('B4').Text)" }
+Assert-Equal "$(Invoke-With AudioState ee_se_Ping)|$(Invoke-With AudioState ee_se_Hit)" '|playing' 'missing SE is silent'
+$null = Invoke-With StepScene 3
+$null = Invoke-Macro StopGame
+Assert-Equal (Get-LastLog) 'Band|Stop' 'missing SE does not stop the run'
+Set-TableRows $audioTable $audioRows
+$audioTable.DataBodyRange.Cells.Item(1, 3).Value2 = (Join-Path $soundDir 'nope.wav')
+$null = Invoke-With PlayScene 'Band'
+if ($debug.Range('B4').Text -notlike '警告：音声を開けないので鳴らしません（Song, *') { throw "missing BGM warning: $($debug.Range('B4').Text)" }
+$null = Invoke-With StepScene 3
+$null = Invoke-Macro StopGame
+Assert-Equal (Get-LastLog) 'Band|Stop' 'missing BGM does not stop the run'
+Set-TableRows $audioTable $audioRows
+# A 300 ms BGM with Loop is still playing after it would have ended.
+$bandRow.Range.Cells.Item(1, 13).Value2 = 'Short'
+$null = Invoke-With PlayScene 'Band'
+Start-Sleep -Milliseconds 900
+Assert-Equal (Invoke-With AudioState ee_bgm) 'playing' 'BGM loops'
+$null = Invoke-Macro StopGame
+# Without Loop it ends; entering the same scene again plays it from the top.
+$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $false
+$null = Invoke-With PlayScene 'Band'
+Start-Sleep -Milliseconds 900
+Assert-Equal (Invoke-With AudioState ee_bgm) 'stopped' 'BGM without Loop ends'
+Press Confirm
+Assert-Equal "$(Get-LastLog)|$(Invoke-With AudioState ee_bgm)" 'Band|LoadScene|playing' 'the ended BGM plays again'
+$null = Invoke-Macro StopGame
+$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $true
+$bandRow.Range.Cells.Item(1, 14).Value2 = $false
+$null = Invoke-With PlayScene 'Band'
+Assert-Equal "$(Invoke-Macro OpenAudioAliases)|$(Invoke-With AudioState ee_bgm)" '|' 'AudioEnabled FALSE opens nothing'
+$null = Invoke-Macro StopGame
+
+# Turn, dialogue, scene change and audio rules are checked at load.
+$audioLoop = @(,@('Hit','SE',(Join-Path $soundDir 'hit.wav'),0,$true))
+$gridObject = @(@('Hero','Body','Type','Kinematic'), @('Hero','Controller','Type','GridTurn'))
+foreach ($r in @(
+    @{ rules = @(,@('R','Main',1,'OnInteract','NPC','Win','','','','')); sheet = 'Scripts'; cell = 'E6'; case = 'OnInteract in a Realtime scene' }
+    @{ rules = @(,@('R','Town',1,'OnCollisionEnter','NPC','Win','','','','')); sheet = 'Scripts'; cell = 'E6'; case = 'OnCollisionEnter in a Turn scene' }
+    @{ rules = @(,@('R','Town',1,'OnStart','Player','SetVelocity','Self','',1,'')); sheet = 'Scripts'; cell = 'G6'; case = 'SetVelocity in a Turn scene' }
+    @{ rules = @(,@('R','Town',1,'OnStart','','ShowDialogue','','Farewell','','')); binds = ($defaultBindings + @(,@('Town','Wait','Space'))); sheet = 'Scripts'; cell = 'I6'; case = 'dialogue without Confirm' }
+    @{ rules = @(,@('R','Field',1,'OnStart','','ShowDialogue','','Hello','','')); sheet = 'Scripts'; cell = 'I6'; case = 'choices without MoveUp and MoveDown' }
+    @{ rules = @(,@('R','Town',1,'OnStart','','ShowDialogue','','Nope','','')); sheet = 'Scripts'; cell = 'I6'; case = 'unknown LineID' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','LoadScene','Nowhere','','','')); sheet = 'Scripts'; cell = 'H6'; case = 'LoadScene of an unknown scene' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','PlaySE','Song','','','')); sheet = 'Scripts'; cell = 'H6'; case = 'PlaySE of a BGM' }
+    @{ rules = @(,@('R','Town',1,'OnChoice','NPC','Win','','','','')); sheet = 'Scripts'; cell = 'F6'; case = 'OnChoice with a Source' }
+    @{ rules = @(,@('R','Town',1,'OnStart','','ShowDialogue','NPC','Farewell','','')); sheet = 'Scripts'; cell = 'H6'; case = 'ShowDialogue with a Target' }
+    @{ rules = @(,@('R','Town',1,'OnStart','Player','MoveTo','Self','',2.5,3)); sheet = 'Scripts'; cell = 'J6'; case = 'MoveTo off the cell center in a Turn scene' }
+    @{ rules = @(,@('R','Town',1,'OnStart','','SetTimer','T',1.5,'','')); sheet = 'Scripts'; cell = 'I6'; case = 'part of a turn in SetTimer' }
+    @{ rules = @(,@('R','Town',1,'OnStart','','Spawn','Nope','',2,3.5)); sheet = 'Scripts'; cell = 'K6'; case = 'Spawn off the cell center in a Turn scene' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','StopBGM','Song','','','')); sheet = 'Scripts'; cell = 'H6'; case = 'StopBGM with a Target' }
+    @{ rules = @(,@('R','Main',1,'OnStart','','Win','','','','')); conds = @(,@('R','Choice','EQ','Yes')); sheet = 'Scripts'; cell = 'N6'; case = 'Choice outside OnChoice' }
+    @{ audio = $audioLoop; sheet = 'Assets'; cell = 'N6'; case = 'SE with Loop' }
+    @{ objects = @(,@('Hero','Main','','','',$true,'',3,3,0)); overrides = $gridObject; sheet = 'Hierarchy'; cell = 'B6'; case = 'GridTurn in a Realtime scene' }
+    @{ objects = @(,@('Hero','Town','','','',$true,'',3,3,0)); overrides = @(@('Hero','Body','Type','Dynamic'), @('Hero','Controller','Type','Platformer')); sheet = 'Hierarchy'; cell = 'B6'; case = 'Platformer in a Turn scene' }
+    @{ objects = @(,@('Hero','Town','','','',$true,'',2.5,3,0)); overrides = $gridObject; sheet = 'Hierarchy'; cell = 'I6'; case = 'GridTurn off the cell center' }
+    @{ objects = @(,@('Hero','Town','','','',$true,'',3,3,0)); overrides = ($gridObject + @(,@('Hero','Body','W',2))); sheet = 'Hierarchy'; cell = 'B6'; case = 'GridTurn wider than a cell' }
+)) {
+    Clear-Stage3
+    Set-TableRows $bindTable ($defaultBindings + $townBindings + $otherBindings)
+    Set-TableRows $audioTable $audioRows
+    if ($r.binds) { Set-TableRows $bindTable $r.binds }
+    if ($r.audio) { Set-TableRows $audioTable $r.audio }
+    if ($r.rules) { Set-TableRows $rulesTable $r.rules }
+    if ($r.conds) { Set-TableRows $condTable $r.conds }
+    if ($r.objects) { Set-TableRows $objectTable $r.objects }
+    if ($r.overrides) { Set-TableRows $overrideTable $r.overrides }
+    Assert-Rejected $r.sheet $r.cell $r.case
+}
+
+# Leave the workbook as stage 4 left it.
+Clear-Stage3
+foreach ($t in @($audioTable,$lineTable,$choiceTable,$tileTable)) { Clear-TableRows $t }
+Set-TableRows $bindTable $defaultBindings
+$hopRow.Delete()
+$bandRow.Delete()
+$fieldRow.Delete()
+$townRow.Delete()
+$townMap.Delete()
+Remove-Item -LiteralPath $soundDir -Recurse -Force
+$null = Invoke-With SetManualClock $false
+Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'stage 5 rows removed'
+
 # --- A copy saved during play reopens on Home ------------------------------------------------
 Start-Budget 200
 $game.Activate()
@@ -1134,4 +1488,4 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 4 tests passed'
+Write-Output 'Stage 5 tests passed'

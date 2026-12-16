@@ -161,5 +161,5 @@ $null = Add-DefinitionTable $wb.Sheets.Item('Input') Bindings 2 '1 行に 1 キ�
     'Main|MoveDown|S'
     'Main|Jump|Space'
     'Main|Fire|Z'
-    'Main|Interact|Enter'
+    'Main|Confirm|Enter'
 )

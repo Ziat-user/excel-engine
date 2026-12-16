@@ -21,6 +21,9 @@ Private originX As Double, originY As Double, unitX As Double, unitY As Double
 ' HUD rows of this scene in Slot order, and the text each shows.
 Private hudRows As Collection, hudShown() As String
 Private Const HudTop As Long = ViewTop + 4
+' The dialogue box: a row for the speaker, two merged rows for the text, then one row a
+' choice. It starts one row below the goal line; dialogueRows is how many rows it paints now.
+Private dialogueTop As Long, dialogueRows As Long
 Private Const GaugeCells As Long = 10
 
 Public Sub PrepareScreen(ByVal sceneID As String)
@@ -92,6 +95,16 @@ Public Sub PrepareScreen(ByVal sceneID As String)
         .VerticalAlignment = -4160
     End With
     PrepareHud sh, sceneID
+    ' Under the goal line, and under the HUD, whose panel the box also spans.
+    dialogueTop = ViewTop + h + 3
+    If dialogueTop < HudTop + hudRows.Count + 1 Then dialogueTop = HudTop + hudRows.Count + 1
+    dialogueRows = 0
+    sh.Rows(dialogueTop).Font.Bold = True
+    With sh.Range(sh.Cells(dialogueTop + 1, ViewLeft), sh.Cells(dialogueTop + 2, panelColumn + 1))
+        .Merge
+        .WrapText = True
+        .VerticalAlignment = -4160
+    End With
     PrepareTiles sh, sceneID
     PrepareMasters sh
     Application.ScreenUpdating = True
@@ -303,10 +316,7 @@ End Function
 
 ' ImagePath relative to the workbook's folder, unless it starts with a drive or \\.
 Private Function ImageFile(ByVal sprite As Object) As String
-    Dim path As String
-    path = Replace(CStr(sprite("ImagePath")), "/", "\")
-    If Len(path) = 0 Then Exit Function
-    If Mid$(path, 2, 1) = ":" Or Left$(path, 2) = "\\" Then ImageFile = path Else ImageFile = ThisWorkbook.Path & "\" & path
+    ImageFile = AssetPath(CStr(sprite("ImagePath")))
 End Function
 
 ' The file's path, size and time, or "" when it cannot be read or is not a PNG, JPEG, GIF or
@@ -349,6 +359,7 @@ End Function
 Public Sub RenderFrame()
     Dim i As Long, l As Double, t As Double, seen As Boolean, edgeL As Double, edgeT As Double
     UpdateHud
+    If DialogueDirty Then DrawDialogue
     edgeL = DrawLeft()
     edgeT = DrawTop()
     If HasTiles Then
@@ -425,6 +436,47 @@ End Sub
 ' For tests: the tile number drawn in view cell (row, column), counted from 1.
 Public Function ViewTile(ByVal r As Long, ByVal c As Long) As Variant
     ViewTile = GameSheet().Cells(ViewTop + r - 1, ViewLeft + c - 1).Value2
+End Function
+
+' --- Dialogue ----------------------------------------------------------------------------------
+
+Private Sub DrawDialogue()
+    Dim sh As Worksheet, lineID As String, line As Object, k As Long, n As Long, text As String, mark As String
+    DialogueDirty = False
+    Set sh = GameSheet()
+    If dialogueRows > 0 Then
+        With sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1))
+            .ClearContents
+            .Interior.Color = ThisWorkbook.Styles("Normal").Interior.Color
+        End With
+        dialogueRows = 0
+    End If
+    lineID = DialogueLine()
+    If Len(lineID) = 0 Then Exit Sub
+    Set line = DialogueLines(lineID)
+    If DialogueChoices.Exists(lineID) Then n = DialogueChoices(lineID).Count
+    dialogueRows = 3 + n
+    sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1)).Interior.Color = ColorCard
+    WriteText sh.Cells(dialogueTop, ViewLeft), CStr(line("Speaker"))
+    text = CStr(line("Text"))
+    ' A line without choices goes on with Confirm.
+    If n = 0 Then text = text & "  " & ChrW(&H25BC)
+    WriteText sh.Cells(dialogueTop + 1, ViewLeft), text
+    For k = 1 To n
+        If k = DialogueCursor() Then mark = ChrW(&H25B6) & " " Else mark = "    "
+        WriteText sh.Cells(dialogueTop + 2 + k, ViewLeft), mark & CStr(DialogueChoices(lineID)(k)("Label"))
+    Next
+End Sub
+
+' For tests: the dialogue box as drawn, its rows joined by "|"; "" when closed.
+Public Function DialogueShown() As String
+    Dim sh As Worksheet, k As Long
+    If dialogueRows = 0 Then Exit Function
+    Set sh = GameSheet()
+    DialogueShown = sh.Cells(dialogueTop, ViewLeft).Text & "|" & sh.Cells(dialogueTop + 1, ViewLeft).Text
+    For k = 1 To dialogueRows - 3
+        DialogueShown = DialogueShown & "|" & sh.Cells(dialogueTop + 2 + k, ViewLeft).Text
+    Next
 End Function
 
 ' One row a slot under MESSAGE: the label, then the value or a gauge.

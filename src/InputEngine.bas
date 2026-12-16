@@ -1,6 +1,6 @@
 Option Explicit
 
-' Realtime input. The keyboard is read once a frame, as actions named in Input / Bindings.
+' Input of Realtime and Turn scenes. The keyboard is read once a frame, as actions named in Input / Bindings.
 ' Down holds from that read until the end of the next step, so a frame of several steps
 ' sees it once and a frame of none keeps it for the next.
 Private actionKeys As Object      ' action -> Collection of virtual-key codes (this scene)
@@ -9,6 +9,12 @@ Private heldNow As Object         ' action -> True while held
 Private downPending As Object     ' action -> True until the end of the next step
 Private injected As Object        ' action -> True while a test holds it
 Private downCounts As Object      ' action -> times ActionDown fired this run
+Private heldMs As Object          ' action -> milliseconds of steps it has been held before this one
+Private latched As Object         ' action -> True: held through a dialogue, no repeat until released
+' A held GridTurn move repeats after this delay, then at this interval (docs/v2段階5計画.md 5.2).
+Private Const RepeatDelayMs As Long = 300
+Private Const RepeatMs As Long = 150
+Private stepLength As Long
 Private suppressed As Collection  ' OnKey codes this workbook switched off
 Private droppedCount As Long
 
@@ -20,6 +26,9 @@ Public Sub PrepareInput(ByVal sceneID As String)
     Set heldNow = Dict()
     Set downPending = Dict()
     Set downCounts = Dict()
+    Set heldMs = Dict()
+    Set latched = Dict()
+    stepLength = Scenes(sceneID)("StepMs")
     If injected Is Nothing Then Set injected = Dict()
     If Not KeyBindings.Exists(sceneID) Then Exit Sub
     For Each key In KeyBindings(sceneID).Keys
@@ -27,6 +36,22 @@ Public Sub PrepareInput(ByVal sceneID As String)
         boundKeys.Add key, action
         If Not actionKeys.Exists(action) Then actionKeys.Add action, New Collection
         actionKeys(action).Add KeyCode(key)
+    Next
+End Sub
+
+' After a LoadScene: actions already held count as held, not as pressed now.
+Public Sub CarryHeldKeys()
+    Dim action As Variant, code As Variant, held As Boolean, keyboard As Boolean
+    If actionKeys Is Nothing Then Exit Sub
+    keyboard = KeyboardFocused()
+    For Each action In actionKeys.Keys
+        held = injected.Exists(action)
+        If keyboard Then
+            For Each code In actionKeys(action)
+                If GetAsyncKeyState(code) < 0 Then held = True
+            Next
+        End If
+        If held Then heldNow(action) = True
     Next
 End Sub
 
@@ -50,22 +75,38 @@ End Sub
 Public Sub ResetInputState()
     If Not heldNow Is Nothing Then heldNow.RemoveAll
     If Not downPending Is Nothing Then downPending.RemoveAll
+    If Not heldMs Is Nothing Then heldMs.RemoveAll
+    If Not latched Is Nothing Then latched.RemoveAll
 End Sub
 
+' A press starts its held time from 0, even after a frame of no steps hid the release.
 Private Sub Track(ByVal action As String, ByVal held As Boolean)
     If held Then
-        If Not heldNow.Exists(action) Then downPending(action) = True
+        If Not heldNow.Exists(action) Then
+            downPending(action) = True
+            If heldMs.Exists(action) Then heldMs.Remove action
+        End If
         heldNow(action) = True
     ElseIf heldNow.Exists(action) Then
         heldNow.Remove action
+        If heldMs.Exists(action) Then heldMs.Remove action
+        If latched.Exists(action) Then latched.Remove action
     End If
+End Sub
+
+' Called on every dialogue step: keys held now do not repeat after the dialogue closes
+' until they are released, so a held move does not walk on or talk again by itself.
+Public Sub LatchHeldKeys()
+    Dim action As Variant
+    For Each action In heldNow.Keys
+        latched(action) = True
+    Next
 End Sub
 
 ' Only while this workbook's Game sheet is in front: never keys typed into another program.
 Private Function KeyboardFocused() As Boolean
     Dim front As LongPtr
     On Error GoTo done
-    If sceneMode <> "Realtime" Then Exit Function
     If Not ActiveWorkbook Is ThisWorkbook Then Exit Function
     If Not ActiveSheet Is GameSheet() Then Exit Function
     front = GetForegroundWindow()
@@ -112,10 +153,35 @@ Public Sub FireActionDowns()
     Next
 End Sub
 
-' Called at the end of each step.
-Public Sub EndInputStep()
+' Pressed now, or held long enough to repeat in this step. Held time counts in steps, so a
+' Retry with the same input repeats at the same steps.
+Public Function ActionPulse(ByVal action As String) As Boolean
+    Dim held As Long
+    If ActionDown(action) Then
+        ActionPulse = True
+        Exit Function
+    End If
+    If Not ActionHeld(action) Then Exit Function
+    If latched.Exists(action) Then Exit Function
+    If heldMs.Exists(action) Then held = heldMs(action)
+    ActionPulse = RepeatIndex(held) > RepeatIndex(held - stepLength)
+End Function
+
+Private Function RepeatIndex(ByVal ms As Long) As Long
+    If ms < RepeatDelayMs Then RepeatIndex = -1 Else RepeatIndex = (ms - RepeatDelayMs) \ RepeatMs
+End Function
+
+' Called at the end of each step with its length.
+Public Sub EndInputStep(ByVal ms As Long)
+    Dim action As Variant
     If downPending Is Nothing Then Exit Sub
     downPending.RemoveAll
+    For Each action In heldMs.Keys
+        If Not heldNow.Exists(action) Then heldMs.Remove action
+    Next
+    For Each action In heldNow.Keys
+        heldMs(action) = heldMs(action) + ms
+    Next
 End Sub
 
 ' Shift and Ctrl combinations are separate OnKey codes. Shift with a letter still types in
@@ -151,11 +217,11 @@ Public Function DroppedKeystrokes() As Long
 End Function
 
 ' Letters and Space would open cell editing and arrows would move the selection, so the
-' scene's keys are switched off while its Realtime run has the Game sheet in front.
+' scene's keys are switched off while its run has the Game sheet in front.
 Public Sub UpdateKeySuppression()
     Dim wanted As Boolean
     On Error GoTo decided
-    If playing And sceneMode = "Realtime" Then
+    If playing Then
         If ActiveWorkbook Is ThisWorkbook Then wanted = ActiveSheet Is GameSheet()
     End If
 decided:

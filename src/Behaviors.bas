@@ -150,3 +150,61 @@ Public Sub AgeBodies(ByVal dt As Double)
         End If
     Next
 End Sub
+
+' --- Turn scenes ---------------------------------------------------------------------------------
+
+' One move for every live GridTurn body, from the first of MoveLeft, MoveRight, MoveUp and
+' MoveDown that pulses (pressed now, or held past the repeat delay). True when a turn passes:
+' a body moved or Wait was pressed. A body walked into is talked to (OnInteract) instead.
+Public Function StepGridTurn() As Boolean
+    Dim i As Long, dx As Long, dy As Long, hit As Long
+    If ActionPulse("MoveLeft") Then
+        dx = -1
+    ElseIf ActionPulse("MoveRight") Then
+        dx = 1
+    ElseIf ActionPulse("MoveUp") Then
+        dy = -1
+    ElseIf ActionPulse("MoveDown") Then
+        dy = 1
+    End If
+    If dx <> 0 Or dy <> 0 Then
+        For i = 1 To ActorCount
+            If Actors(i).Alive And Not Actors(i).Pending And Actors(i).Control = ControlGridTurn Then
+                If dx <> 0 Then Face i, dx
+                hit = GridBlocker(i, Actors(i).X + dx, Actors(i).Y + dy)
+                If hit = 0 Then
+                    Actors(i).X = Actors(i).X + dx
+                    Actors(i).Y = Actors(i).Y + dy
+                    StepGridTurn = True
+                ElseIf hit > 0 Then
+                    FireInteract hit, i
+                End If
+            End If
+        Next
+    End If
+    If ActionDown("Wait") Then StepGridTurn = True
+End Function
+
+' 0 if body i can stand at (x, y); -1 for the world edge or a solid tile; otherwise the
+' first live body, other than a Trigger, whose box it would overlap.
+Private Function GridBlocker(ByVal i As Long, ByVal x As Double, ByVal y As Double) As Long
+    Dim j As Long
+    If x < 1 Or y < 1 Or x > WorldW Or y > WorldH Then
+        GridBlocker = -1
+        Exit Function
+    End If
+    If SolidAt(CLng(x), CLng(y)) Then
+        GridBlocker = -1
+        Exit Function
+    End If
+    For j = 1 To ActorCount
+        If j <> i And Actors(j).Alive And Actors(j).HasBody Then
+            If Actors(j).BodyKind <> BodyTrigger And Not Actors(j).Pending Then
+                If Abs(x - Actors(j).X) < (Actors(i).BW + Actors(j).BW) / 2 - 0.000001 And Abs(y - Actors(j).Y) < (Actors(i).BH + Actors(j).BH) / 2 - 0.000001 Then
+                    GridBlocker = j
+                    Exit Function
+                End If
+            End If
+        End If
+    Next
+End Function

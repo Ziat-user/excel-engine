@@ -42,6 +42,14 @@ Public Function IsIdentifier(ByVal value As Variant) As Boolean
     IsIdentifier = True
 End Function
 
+' A file path written in a table: absolute if it starts with a drive or "\\", otherwise
+' relative to the workbook's folder. "" stays "".
+Public Function AssetPath(ByVal text As String) As String
+    text = Replace(text, "/", "\")
+    If Len(text) = 0 Then Exit Function
+    If Mid$(text, 2, 1) = ":" Or Left$(text, 2) = "\\" Then AssetPath = text Else AssetPath = ThisWorkbook.Path & "\" & text
+End Function
+
 Public Function IsOneOf(ByVal value As Variant, ByVal options As String) As Boolean
     Dim item As Variant
     If VarType(value) <> vbString Then Exit Function

@@ -1,6 +1,6 @@
 Option Explicit
 
-' Realtime scenes advance in fixed steps of StepMs. StartClock schedules one OnTime entry per
+' Scenes advance in fixed steps of StepMs; a Turn scene moves its world only on a turn. StartClock schedules one OnTime entry per
 ' launch; PumpFrame then loops with DoEvents until the clock is cancelled.
 ' Never schedule another callback from inside DoEvents.
 Public inFrame As Boolean
@@ -37,7 +37,7 @@ Public Sub CancelClock()
 End Sub
 
 Private Function CanRunClock() As Boolean
-    If Not playing Or sceneMode <> "Realtime" Or manualClock Then Exit Function
+    If Not playing Or manualClock Then Exit Function
     If Not ActiveWorkbook Is ThisWorkbook Then Exit Function
     CanRunClock = ActiveSheet Is GameSheet()
 End Function
@@ -113,30 +113,65 @@ problem:
     If Err.Number = 18 Then Fail "Ctrl+Break でプレイを止めました" Else Fail Err.Description
 End Sub
 
-' One fixed step of the world, in the order of docs/v2段階3計画.md section 3.
+' One fixed step of the world, in the order of docs/v2段階5計画.md section 7. An open
+' dialogue stops the world; only its keys are read.
 Public Sub StepWorld()
     Dim t As Double
     If Not playing Then Exit Sub
     t = ClockSeconds()
     BeginScriptStep
-    ' Time passes for clips and shakes before any event, so one started in this step shows
-    ' its first frame in full.
-    AdvanceAnimations stepSeconds
-    StepShake stepSeconds
-    StepTimers stepSeconds
-    FireActionDowns
-    FireInputEvents
-    StepBehaviors stepSeconds
-    StepPhysics stepSeconds
-    AgeBodies stepSeconds
-    FireContacts
-    CommitChanges
-    FireAfterUpdate
-    StepCamera
-    EndInputStep
+    If DialogueOpen() Then
+        LatchHeldKeys
+        StepDialogue
+    Else
+        ' Time passes for clips and shakes before any event, so one started in this step
+        ' shows its first frame in full.
+        AdvanceAnimations stepSeconds
+        StepShake stepSeconds
+        If sceneMode = "Turn" Then
+            TurnStep
+        Else
+            StepTimers stepSeconds * 1000
+            FireActionDowns
+            FireInputEvents
+            StepBehaviors stepSeconds
+            StepPhysics stepSeconds
+            AgeBodies stepSeconds
+            FireContacts
+            CommitChanges
+            FireAfterUpdate
+        End If
+        StepCamera
+    End If
+    ' What rules moved this step (MoveTo, Spawn, Destroy, also from OnChoice) is the overlap
+    ' the next turn compares with, so leaving a Trigger by MoveTo and stepping back on fires.
+    If sceneMode = "Turn" Then RecordTurnContacts
+    EndInputStep stepMs
     physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1
-    If Len(GameResult) > 0 Then FinishRun
+    If Len(GameResult) > 0 Then
+        FinishRun
+    ElseIf Len(PendingScene) > 0 And Not DialogueOpen() Then
+        ChangeScene PendingScene
+    End If
+End Sub
+
+' Input events fire every step; the rest of the world moves only when a GridTurn body
+' stepped or Wait was pressed (docs/v2段階5計画.md section 5.3). Physics does not run.
+Private Sub TurnStep()
+    FireActionDowns
+    FireInputEvents
+    If StepGridTurn() Then
+        CommitChanges
+        StepTimers 1
+        SenseTurnContacts
+        FireContacts
+        CommitChanges
+        FireTurn
+        FireAfterUpdate
+    Else
+        CommitChanges
+    End If
 End Sub
 
 Public Sub DrawFrame()
@@ -152,16 +187,19 @@ End Sub
 ' One frame of n steps: read input once, step n times, draw once. Tests use it with the
 ' manual clock, so no frame loop runs at the same time.
 Public Sub StepScene(ByVal n As Long)
-    Dim i As Long
+    Dim i As Long, serial As Long
     On Error GoTo problem
     Require playing, "プレイ中のシーンがありません"
     Require Not inFrame, "時計が動いている間は StepScene を使えません"
     Require n >= 1, "StepScene のステップ数は 1 以上です"
     PollInput
+    serial = RunSerial
+    ' As in the frame loop, a scene change ends the frame; the new scene reads input first.
     For i = 1 To n
         StepWorld
+        If RunSerial <> serial Then Exit For
     Next
-    DrawFrame
+    If playing Then DrawFrame
     Exit Sub
 problem:
     Fail Err.Description

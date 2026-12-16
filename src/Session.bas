@@ -34,6 +34,7 @@ Public Sub PlayScene(ByVal sceneID As String)
     If launching Then Exit Sub
     launching = True
     If playing Then EndRun "Stop"
+    CloseAudio
     If ActiveWorkbook Is ThisWorkbook Then
         If Not ActiveSheet Is GameSheet() Then origin = ActiveSheet.Name
     End If
@@ -44,7 +45,7 @@ Public Sub PlayScene(ByVal sceneID As String)
     PrepareScreen sceneID
     ThisWorkbook.Activate
     GameSheet.Activate
-    BeginRun
+    BeginRun "Play"
     launching = False
     StartClock
     Exit Sub
@@ -53,26 +54,43 @@ problem:
     Fail Err.Description
 End Sub
 
-' Build the world from the loaded definitions and draw its first frame.
-Private Sub BeginRun()
+' Build the world from the loaded definitions and draw its first frame. how is "Play",
+' "LoadScene" or "Retry" (docs/v2段階5計画.md section 6.2).
+Private Sub BeginRun(ByVal how As String)
     RunSerial = RunSerial + 1
     PrepareClock sceneNow
     PrepareInput sceneNow
+    ' A key kept down through a LoadScene is not pressed again in the new scene.
+    If how = "LoadScene" Then CarryHeldKeys
     ResetWorld sceneNow
-    ResetScripts sceneNow
+    ResetScripts sceneNow, how
     CreateActorShapes
     StepCount = 0
     ShowMessage "プレイ中"
+    PrepareAudio sceneNow, how = "LoadScene"
     ResetShake
     FireStart
+    If sceneMode = "Turn" Then SenseTurnContacts
     ResetCamera sceneNow
     RenderFrame
     playing = True
     started = Now
     startedClock = ClockSeconds()
     UpdateKeySuppression
-    ' OnStart can already end the game.
+    ' OnStart can already end the game. Its LoadScene waits for the end of the first step.
     If Len(GameResult) > 0 Then FinishRun
+End Sub
+
+' LoadScene at the end of a step: record this scene, then start the next one with the
+' Game-scope variables and flags carried over. Called inside the frame loop or StepScene;
+' StartClock lets a running loop go on with the new scene.
+Public Sub ChangeScene(ByVal sceneID As String)
+    EndRun "LoadScene"
+    sceneNow = sceneID
+    sceneMode = Scenes(sceneID)("Mode")
+    PrepareScreen sceneID
+    BeginRun "LoadScene"
+    StartClock
 End Sub
 
 ' Win or GameOver: record the run and stay on the Game sheet with its last frame. Retry
@@ -82,6 +100,8 @@ Public Sub FinishRun()
     result = GameResult
     RenderFrame
     EndRun result
+    ' Only the BGM: an SE played in the last step plays out. Stop closes the rest.
+    StopMusic
     If result = "Win" Then ShowMessage "クリア！" Else ShowMessage "ゲームオーバー"
 End Sub
 
@@ -111,12 +131,18 @@ Public Sub PlayThenStop(ByVal sceneID As String)
 End Sub
 
 Public Sub StopGame()
+    Dim reason As String
     On Error GoTo problem
     EndRun "Stop"
+    CloseAudio
     ReturnToEditor
     Exit Sub
 problem:
-    ReportError Err.Description
+    ' A PlayLog that cannot be written must not leave the music playing. CloseAudio
+    ' clears Err, so the reason is kept first.
+    reason = Err.Description
+    CloseAudio
+    ReportError reason
 End Sub
 
 Private Sub ReturnToEditor()
@@ -135,7 +161,7 @@ Public Sub Retry()
     If Not ActiveSheet Is GameSheet() Then Exit Sub
     EndRun "Retry"
     PrepareScreen sceneNow
-    BeginRun
+    BeginRun "Retry"
     StartClock
     Exit Sub
 problem:
@@ -144,18 +170,23 @@ End Sub
 
 ' Leaving the Game tab ends the run.
 Public Sub LeaveGame()
+    Dim reason As String
     On Error GoTo problem
     If launching Then Exit Sub
     EndRun "Stop"
+    CloseAudio
     Exit Sub
 problem:
-    ReportError Err.Description
+    reason = Err.Description
+    CloseAudio
+    ReportError reason
 End Sub
 
 Public Sub PauseGame()
     CancelClock
     ReleaseKeys
     ResetInputState
+    PauseAudio
 End Sub
 
 ' Another window of this workbook showing another sheet pauses the run without any sheet
@@ -170,6 +201,7 @@ Public Sub ResumeGame()
     On Error GoTo problem
     If Not playing Then Exit Sub
     UpdateKeySuppression
+    ResumeAudio
     StartClock
     Exit Sub
 problem:
@@ -183,5 +215,10 @@ Public Sub Fail(ByVal reason As String)
     launching = False
     EndRun "Error"
     playing = False
+    CloseAudio
     ReportError reason
 End Sub
+
+Public Function CurrentScene() As String
+    CurrentScene = sceneNow
+End Function

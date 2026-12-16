@@ -50,6 +50,24 @@ Public Sub StepPhysics(ByVal dt As Double)
     KeepRestingContacts
 End Sub
 
+' Turn scenes do not run physics: after a turn only Trigger overlaps are recorded, so a
+' body that stepped onto one fires OnTriggerEnter once. BeginRun calls it once as well, so
+' an overlap at the start never fires.
+Public Sub SenseTurnContacts()
+    Dim spare As Object
+    Set spare = ContactBefore
+    Set ContactBefore = ContactNow
+    spare.RemoveAll
+    Set ContactNow = spare
+    SenseTriggers
+End Sub
+
+' The overlaps as they stand, without firing anything: the baseline for the next turn.
+Public Sub RecordTurnContacts()
+    ContactNow.RemoveAll
+    SenseTriggers
+End Sub
+
 ' A body that stopped against another and stays touching it without pushing again is still
 ' in contact, so its Enter does not fire a second time.
 Private Sub KeepRestingContacts()

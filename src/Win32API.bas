@@ -23,6 +23,9 @@ Public Type WinMessage
     padding As Long
 End Type
 Public Declare PtrSafe Function PeekMessage Lib "user32" Alias "PeekMessageW" (ByRef msg As WinMessage, ByVal hwnd As LongPtr, ByVal filterMin As Long, ByVal filterMax As Long, ByVal removeFlags As Long) As Long
+Public Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
+' Strings go as StrPtr: a ByVal String would be converted to ANSI.
+Public Declare PtrSafe Function mciSendStringW Lib "winmm" (ByVal command As LongPtr, ByVal returnText As LongPtr, ByVal returnLength As Long, ByVal callback As LongPtr) As Long
 
 Public Function ClockSeconds() As Double
     Static frequency As Currency

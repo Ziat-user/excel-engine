@@ -41,11 +41,10 @@ Public Const RuleActions As String = "SetVariable|AddVariable|SetFlag|ClearFlag|
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
 Private Const MaxViewH As Long = 48
-' Events and actions the runtime does not run yet. Accepting them would let a rule do
-' nothing without telling anyone, so they fail validation until their stage.
-Private Const LaterEvents As String = "OnTurn|OnInteract|OnChoice"
-Private Const LaterActions5 As String = "PlaySE|PlayBGM|StopBGM|ShowDialogue|LoadScene"
-Private Const ContactEvents As String = "OnCollisionEnter|OnTriggerEnter"
+' Events where Other is the second body: the contacts, and OnInteract's mover.
+Private Const PairEvents As String = "OnCollisionEnter|OnTriggerEnter|OnInteract"
+' Physics does not run in Turn scenes (docs/v2段階5計画.md section 5.4).
+Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump"
 Private objectCounts As Object     ' SceneID -> objects placed in it
 
 Public Sub LoadProject()
@@ -199,7 +198,8 @@ Private Sub LoadAudio()
         ChoiceField row, "Kind", AudioKinds
         TextField row, "FilePath", True
         NumberField row, "Volume", 0, 100, True
-        BoolField row, "Loop"
+        ' Nothing could stop a looping SE.
+        If BoolField(row, "Loop") Then RequireAt row("Kind") = "BGM", row, "Loop", "Loop は BGM にだけ使えます（SE は止められないため）"
         AudioClips.Add id, row
     Next
 End Sub
@@ -451,11 +451,11 @@ End Sub
 Private Sub CheckControllers()
     Dim key As Variant
     For Each key In Objects.Keys
-        CheckController CStr(key), CStr(Objects(key)("PrefabID")), Objects(key), "ID", CStr(key)
+        CheckController CStr(key), CStr(Objects(key)("PrefabID")), Objects(key), "ID", CStr(key), Scenes(Objects(key)("SceneID"))("Mode")
     Next
-    ' Prefabs alone, as Spawn makes them.
+    ' Prefabs alone, as Spawn makes them. The scene's mode is checked where a rule spawns them.
     For Each key In PrefabTypes.Keys
-        CheckController "", CStr(key), PrefabTypes(key), "PrefabID", CStr(key)
+        CheckController "", CStr(key), PrefabTypes(key), "PrefabID", CStr(key), ""
     Next
     ' An Animator changes the picture, so it needs a Sprite to show it.
     For Each key In Objects.Keys
@@ -466,12 +466,20 @@ Private Sub CheckControllers()
     Next
 End Sub
 
-Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String)
+Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String, ByVal mode As String)
     Dim kind As String, body As String
-    If Not HasComponent(objectID, prefab, "Controller") Then Exit Sub
-    kind = ComponentValue(objectID, prefab, "Controller.Type")
+    kind = ControllerKind(objectID, prefab)
     If kind = "None" Then Exit Sub
-    RequireAt kind <> "GridTurn", row, column, "Controller の GridTurn は Turn モードと一緒に対応する予定で、まだ使えません"
+    If Len(mode) > 0 Then CheckControllerMode kind, mode, row, column, name
+    ' A GridTurn body steps from cell center to cell center.
+    If kind = "GridTurn" And Len(objectID) > 0 Then
+        RequireAt row("X") = Int(row("X")), row, "X", name & " は GridTurn なので X と Y を整数（マスの中心）にしてください"
+        RequireAt row("Y") = Int(row("Y")), row, "Y", name & " は GridTurn なので X と Y を整数（マスの中心）にしてください"
+    End If
+    ' Only the cell under its center is checked for walls.
+    If kind = "GridTurn" And HasComponent(objectID, prefab, "Body") Then
+        RequireAt ComponentValue(objectID, prefab, "Body.W") <= 1 And ComponentValue(objectID, prefab, "Body.H") <= 1, row, column, name & " は GridTurn なので Body の W と H を 1 以下にしてください"
+    End If
     RequireAt HasComponent(objectID, prefab, "Body"), row, column, name & " の Controller には Body が必要です"
     body = ComponentValue(objectID, prefab, "Body.Type")
     If kind = "Projectile" Then
@@ -481,6 +489,21 @@ Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, By
     End If
     If kind = "Platformer" Or kind = "Patrol" Then RequireAt body = "Dynamic", row, column, name & " の " & kind & " は重力を使うので Body.Type を Dynamic にしてください"
     If kind = "Chase" Then RequireAt Len(CStr(ComponentValue(objectID, prefab, "Controller.TargetTag"))) > 0, row, column, name & " の Chase には Controller.TargetTag が必要です"
+End Sub
+
+Private Function ControllerKind(ByVal objectID As String, ByVal prefab As String) As String
+    ControllerKind = "None"
+    If HasComponent(objectID, prefab, "Controller") Then ControllerKind = ComponentValue(objectID, prefab, "Controller.Type")
+End Function
+
+' Turn scenes step on a grid and run no physics; Realtime scenes have no grid steps.
+Private Sub CheckControllerMode(ByVal kind As String, ByVal mode As String, ByVal row As Object, ByVal column As String, ByVal name As String)
+    If kind = "None" Then Exit Sub
+    If mode = "Turn" Then
+        RequireAt kind = "GridTurn", row, column, name & " の Controller は " & kind & " ですが、Turn のシーンで使える Controller は GridTurn だけです"
+    Else
+        RequireAt kind <> "GridTurn", row, column, name & " の Controller の GridTurn は Turn のシーンでだけ使えます"
+    End If
 End Sub
 
 Private Sub LoadVariables()
@@ -598,18 +621,21 @@ Private Sub LoadBindings()
 End Sub
 
 Private Sub LoadRules()
-    Dim row As Object, id As String, first As Object, groups As Object, key As Variant, i As Long, ordered As Collection
+    Dim row As Object, id As String, first As Object, groups As Object, key As Variant, i As Long, ordered As Collection, mode As String
     Set groups = Dict()
     For Each row In RowsOf("Scripts", "Rules", "RuleID SceneID Order Event Source Action Target Value X Y")
         id = IdField(row, "RuleID")
         SceneOf row
         NumberField row, "Order", 1, 256, True
         ChoiceField row, "Event", RuleEvents
-        RequireAt Not IsOneOf(row("Event"), LaterEvents), row, "Event", row("Event") & " は Turn モードと会話と一緒に対応する予定で、まだ使えません"
+        mode = Scenes(row("SceneID"))("Mode")
+        If IsOneOf(row("Event"), "OnTurn|OnInteract") Then RequireAt mode = "Turn", row, "Event", row("Event") & " は Turn のシーンのルールでだけ使えます"
+        If mode = "Turn" Then RequireAt row("Event") <> "OnCollisionEnter", row, "Event", "Turn のシーンでは物理が動かないので OnCollisionEnter は起きません。ぶつかったときは OnInteract を使ってください"
         IdField row, "Source", False
-        RequireAt Not IsOneOf(row("Event"), ContactEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった個体の Tag）が必要です"
+        RequireAt Not IsOneOf(row("Event"), PairEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった・話しかけられた個体の Tag）が必要です"
+        RequireAt row("Event") <> "OnChoice" Or IsEmpty(row("Source")), row, "Source", "OnChoice はシーン全体のルールなので Source を空欄にしてください"
         ChoiceField row, "Action", RuleActions
-        RequireAt Not IsOneOf(row("Action"), LaterActions5), row, "Action", row("Action") & " は音声と会話とシーン移動と一緒に対応する予定で、まだ使えません"
+        If mode = "Turn" Then RequireAt Not IsOneOf(row("Action"), PhysicsActions), row, "Action", "Turn のシーンでは物理が動かないので " & row("Action") & " は使えません"
         RequireAt IsEmpty(row("X")) Or VarType(row("X")) = vbDouble, row, "X", "X は数値か空欄です"
         RequireAt IsEmpty(row("Y")) Or VarType(row("Y")) = vbDouble, row, "Y", "Y は数値か空欄です"
         CheckRuleArguments row
@@ -651,10 +677,10 @@ End Sub
 Private Sub CheckCondition(ByVal row As Object, ByVal eventName As String)
     Dim ref As String, kind As String, v As Variant
     ref = row("Left")
-    If Left$(ref, 6) = "Other." Then RequireAt IsOneOf(eventName, ContactEvents), row, "Left", "Other は OnCollisionEnter と OnTriggerEnter のルールでだけ使えます"
+    If Left$(ref, 6) = "Other." Then RequireAt IsOneOf(eventName, PairEvents), row, "Left", "Other は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
     If ref = "Action" Then RequireAt IsOneOf(eventName, "OnActionDown|OnActionHeld"), row, "Left", "Action は OnActionDown と OnActionHeld のルールでだけ使えます"
     If ref = "Timer" Then RequireAt eventName = "OnTimer", row, "Left", "Timer は OnTimer のルールでだけ使えます"
-    RequireAt ref <> "Choice", row, "Left", "Choice は会話と一緒に対応する予定で、まだ使えません"
+    If ref = "Choice" Then RequireAt eventName = "OnChoice", row, "Left", "Choice は OnChoice のルールでだけ使えます"
     kind = LeftKind(ref)
     v = row("Right")
     Select Case kind
@@ -690,7 +716,12 @@ Private Sub CheckRuleArguments(ByVal row As Object)
     v = row("Value")
     ' A number or TRUE in Target is no subject name; compare as text so it is reported.
     If VarType(row("Target")) = vbString Then target = row("Target")
-    contact = IsOneOf(row("Event"), ContactEvents)
+    contact = IsOneOf(row("Event"), PairEvents)
+    ' GridTurn bodies stand on cell centers.
+    If Scenes(row("SceneID"))("Mode") = "Turn" And (act = "MoveTo" Or act = "Spawn") Then
+        RequireAt IsEmpty(row("X")) Or row("X") = Int(Nz0(row("X"))), row, "X", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
+        RequireAt IsEmpty(row("Y")) Or row("Y") = Int(Nz0(row("Y"))), row, "Y", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
+    End If
     Select Case act
         Case "SetVariable", "AddVariable"
             RequireAt Variables.Exists(IdField(row, "Target")), row, "Target", "Variables の GameVariables に宣言されていない変数です"
@@ -710,6 +741,7 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             IdField row, "Target"
             If act = "SetTimer" Then RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
             If act = "SetTimer" Then RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
+            If act = "SetTimer" And Scenes(row("SceneID"))("Mode") = "Turn" Then RequireAt v = Int(v), row, "Value", "Turn のシーンの SetTimer の Value はターン数（整数）です"
         Case "PlayAnim", "SetSprite"
             CheckSubject row, True, contact
             If act = "PlayAnim" Then
@@ -748,8 +780,66 @@ Private Sub CheckRuleArguments(ByVal row As Object)
         Case "ShowText"
             RequireAt Not IsEmpty(v), row, "Value", "表示する文を Value に書いてください"
             row("Value") = CStr(v)
+        Case "PlaySE", "PlayBGM"
+            RequireAt AudioClips.Exists(IdField(row, "Target")), row, "Target", "Assets の Audio にない AudioID です"
+            kind = Mid$(act, 5)
+            RequireAt AudioClips(row("Target"))("Kind") = kind, row, "Target", act & " には Kind が " & kind & " の AudioID を指定してください"
+        Case "LoadScene"
+            RequireAt Scenes.Exists(IdField(row, "Target")), row, "Target", "Settings の SceneSettings にない SceneID です"
+        Case "StopBGM"
+            RequireAt IsEmpty(row("Target")), row, "Target", "StopBGM の Target は空欄です"
+        Case "ShowDialogue"
+            RequireAt IsEmpty(row("Target")), row, "Target", "ShowDialogue の Target は空欄です（LineID は Value に書きます）"
+            RequireAt DialogueLines.Exists(IdField(row, "Value")), row, "Value", "UI の Dialogues にない LineID です"
+            CheckDialogueKeys row
     End Select
 End Sub
+
+' A dialogue is read with Confirm; one that reaches a line with choices also needs MoveUp
+' and MoveDown to pick one.
+Private Sub CheckDialogueKeys(ByVal row As Object)
+    Dim scene As String, todo As Collection, seen As Object, lineID As String, choice As Variant, choices As Boolean, k As Variant
+    scene = row("SceneID")
+    RequireAt BindsAction(scene, "Confirm"), row, "Value", "会話を進めるため、Input の Bindings でこのシーンに Confirm を割り当ててください"
+    Set todo = New Collection
+    Set seen = Dict()
+    todo.Add CStr(row("Value"))
+    Do While todo.Count > 0
+        lineID = todo(1)
+        todo.Remove 1
+        If Len(lineID) > 0 And Not seen.Exists(lineID) Then
+            seen.Add lineID, True
+            If DialogueChoices.Exists(lineID) Then
+                choices = True
+                For Each choice In DialogueChoices(lineID)
+                    todo.Add CStr(choice("NextID"))
+                Next
+            Else
+                todo.Add CStr(DialogueLines(lineID)("NextID"))
+            End If
+        End If
+    Loop
+    If choices Then
+        For Each k In Array("MoveUp", "MoveDown")
+            RequireAt BindsAction(scene, CStr(k)), row, "Value", "選択肢を選ぶため、Input の Bindings でこのシーンに MoveUp と MoveDown を割り当ててください"
+        Next
+    End If
+End Sub
+
+Private Function BindsAction(ByVal scene As String, ByVal action As String) As Boolean
+    Dim key As Variant
+    If Not KeyBindings.Exists(scene) Then Exit Function
+    For Each key In KeyBindings(scene).Keys
+        If KeyBindings(scene)(key) = action Then
+            BindsAction = True
+            Exit Function
+        End If
+    Next
+End Function
+
+Private Function Nz0(ByVal v As Variant) As Double
+    If Not IsEmpty(v) Then Nz0 = v
+End Function
 
 Private Function Nonnegative(ByVal v As Variant) As Boolean
     If IsEmpty(v) Then
@@ -759,7 +849,7 @@ Private Function Nonnegative(ByVal v As Variant) As Boolean
     End If
 End Function
 
-' Self needs a Source; Other only exists in contact events.
+' Self needs a Source; Other only exists in contact events and OnInteract.
 Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByVal contact As Boolean)
     Dim target As String
     If VarType(row("Target")) = vbString Then target = row("Target")
@@ -769,7 +859,7 @@ Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByV
         RequireAt target = "Self", row, "Target", row("Action") & " の Target は Self です"
     End If
     If target = "Self" Then RequireAt Not IsEmpty(row("Source")), row, "Target", "Self は Rules の Source に Tag を指定したルールでだけ使えます"
-    If target = "Other" Then RequireAt contact, row, "Target", "Other は OnCollisionEnter と OnTriggerEnter のルールでだけ使えます"
+    If target = "Other" Then RequireAt contact, row, "Target", "Other は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
 End Sub
 
 Private Sub CheckObjectTarget(ByVal row As Object)
@@ -790,6 +880,7 @@ Private Sub CountPools()
                 prefab = row("Target")
                 If Not ScenePools.Exists(scene) Then ScenePools.Add scene, Dict()
                 If Not ScenePools(scene).Exists(prefab) Then
+                    CheckControllerMode ControllerKind("", prefab), Scenes(scene)("Mode"), row, "Target", prefab
                     ScenePools(scene).Add prefab, CLng(PrefabTypes(prefab)("PoolSize"))
                     total = 0
                     If objectCounts.Exists(scene) Then total = objectCounts(scene)

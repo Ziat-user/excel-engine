@@ -11,15 +11,24 @@ Private flags As Object            ' flag -> True while set
 Private timers As Object           ' timer -> milliseconds left
 Private serials As Object          ' PrefabID -> last number given to a spawned actor
 Private actionCount As Long
-Private actionNow As String, timerNow As String
+Private actionNow As String, timerNow As String, choiceNow As String
 Private lastWarning As String
+' Game-scope variables and flags as they were when this scene was entered, for Retry.
+Private entryValues As Object, entryFlags As Object
+' The open dialogue line, "" when none, and the chosen row of its choices.
+Private lineNow As String, cursorNow As Long
+' Set when the dialogue changes, so it is redrawn only then.
+Public DialogueDirty As Boolean
+' A LoadScene waiting for the end of the step and for the dialogue to close.
+Public PendingScene As String
 ' "", "Win" or "GameOver": the run ends after the step that set it.
 Public GameResult As String
 ' Set when a variable changes, so the HUD is redrawn only then.
 Public HudDirty As Boolean
 
-' Called by BeginRun after ResetWorld.
-Public Sub ResetScripts(ByVal sceneID As String)
+' Called by BeginRun after ResetWorld. how is "Play" (a fresh game), "LoadScene" (Game-scope
+' variables and flags carry over) or "Retry" (back to how this scene was entered).
+Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
     Dim key As Variant, row As Object, ev As String
     Set byEvent = Dict()
     For Each key In Rules.Keys
@@ -30,28 +39,53 @@ Public Sub ResetScripts(ByVal sceneID As String)
             byEvent(ev).Add CStr(key)
         End If
     Next
-    Set values = Dict()
-    ' Qualified: the Variables sheet's code name would hide the dictionary.
-    For Each key In DataLoader.Variables.Keys
-        Set row = DataLoader.Variables(key)
-        If IsEmpty(row("Initial")) Then
-            Select Case row("Type")
-                Case "Number": values.Add key, 0#
-                Case "Bool": values.Add key, False
-                Case Else: values.Add key, ""
-            End Select
-        Else
-            values.Add key, row("Initial")
+    If how = "Retry" And Not entryValues Is Nothing Then
+        Set values = Copied(entryValues)
+        Set flags = Copied(entryFlags)
+    Else
+        If how <> "LoadScene" Or values Is Nothing Then
+            Set values = Dict()
+            Set flags = Dict()
         End If
-    Next
-    Set flags = Dict()
+        ' Qualified: the Variables sheet's code name would hide the dictionary.
+        For Each key In DataLoader.Variables.Keys
+            Set row = DataLoader.Variables(key)
+            If row("Scope") = "Scene" Or Not values.Exists(key) Then values(key) = InitialValue(row)
+        Next
+        Set entryValues = Copied(values)
+        Set entryFlags = Copied(flags)
+    End If
     Set timers = Dict()
     Set serials = Dict()
     GameResult = ""
+    PendingScene = ""
+    lineNow = ""
+    cursorNow = 0
+    DialogueDirty = True
     lastWarning = ""
     HudDirty = True
     actionCount = 0
 End Sub
+
+Private Function InitialValue(ByVal row As Object) As Variant
+    If Not IsEmpty(row("Initial")) Then
+        InitialValue = row("Initial")
+        Exit Function
+    End If
+    Select Case row("Type")
+        Case "Number": InitialValue = 0#
+        Case "Bool": InitialValue = False
+        Case Else: InitialValue = ""
+    End Select
+End Function
+
+Private Function Copied(ByVal source As Object) As Object
+    Dim key As Variant
+    Set Copied = Dict()
+    For Each key In source.Keys
+        Copied.Add key, source(key)
+    Next
+End Function
 
 ' --- The parts of one step, in the order StepWorld calls them -------------------------------
 
@@ -66,14 +100,15 @@ Public Sub FireStart()
 End Sub
 
 ' Every timer counts down first; those that ran out then fire OnTimer in the order they
-' were first set. A timer set by OnTimer starts counting in the next step.
-Public Sub StepTimers(ByVal dt As Double)
+' were first set. A timer set by OnTimer starts counting in the next step. Realtime counts
+' milliseconds, Turn counts turns.
+Public Sub StepTimers(ByVal amount As Double)
     Dim names As Variant, i As Long, expired As Collection, name As Variant
     If timers.Count = 0 Then Exit Sub
     Set expired = New Collection
     names = timers.Keys
     For i = 0 To UBound(names)
-        timers(names(i)) = timers(names(i)) - dt * 1000
+        timers(names(i)) = timers(names(i)) - amount
         If timers(names(i)) <= 0.000001 Then
             timers.Remove names(i)
             expired.Add names(i)
@@ -146,6 +181,66 @@ End Sub
 Public Sub FireAfterUpdate()
     FireAll "OnAfterUpdate"
 End Sub
+
+Public Sub FireTurn()
+    FireAll "OnTurn"
+End Sub
+
+' A GridTurn mover walked into another body: the bumped one is Self, the mover Other.
+Public Sub FireInteract(ByVal bumped As Long, ByVal mover As Long)
+    FireFor "OnInteract", bumped, mover
+End Sub
+
+' --- Dialogue ---------------------------------------------------------------------------------
+
+Public Function DialogueOpen() As Boolean
+    DialogueOpen = Len(lineNow) > 0
+End Function
+
+' "" closes the dialogue.
+Private Sub OpenLine(ByVal lineID As String)
+    lineNow = lineID
+    cursorNow = 0
+    If Len(lineID) > 0 Then
+        If DialogueChoices.Exists(lineID) Then cursorNow = 1
+    End If
+    DialogueDirty = True
+End Sub
+
+' A step while a dialogue is open: only Confirm, MoveUp and MoveDown do anything. A choice
+' moves on to its NextID first, then OnChoice runs and may open another line instead.
+Public Sub StepDialogue()
+    Dim picked As Object, count As Long
+    If DialogueChoices.Exists(lineNow) Then
+        count = DialogueChoices(lineNow).Count
+        If ActionDown("MoveUp") And cursorNow > 1 Then
+            cursorNow = cursorNow - 1
+            DialogueDirty = True
+        End If
+        If ActionDown("MoveDown") And cursorNow < count Then
+            cursorNow = cursorNow + 1
+            DialogueDirty = True
+        End If
+        If ActionDown("Confirm") Then
+            Set picked = DialogueChoices(lineNow)(cursorNow)
+            OpenLine CStr(picked("NextID"))
+            choiceNow = picked("ChoiceID")
+            FireAll "OnChoice"
+            choiceNow = ""
+            CommitChanges
+        End If
+    ElseIf ActionDown("Confirm") Then
+        OpenLine CStr(DialogueLines(lineNow)("NextID"))
+    End If
+End Sub
+
+Public Function DialogueLine() As String
+    DialogueLine = lineNow
+End Function
+
+Public Function DialogueCursor() As Long
+    DialogueCursor = cursorNow
+End Function
 
 ' --- Evaluating rules -------------------------------------------------------------------------
 
@@ -233,6 +328,7 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
         Case "Self.Grounded": Reference = Actors(self).Grounded
         Case "Action": Reference = actionNow
         Case "Timer": Reference = timerNow
+        Case "Choice": Reference = choiceNow
         Case Else
             If Left$(ref, 4) = "Var." Then
                 Reference = values(Mid$(ref, 5))
@@ -303,6 +399,12 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
         Case "CameraShake": StartShake CDbl(v), Nz(row("X")), Nz(row("Y"))
         Case "Spawn": Spawn row, self
         Case "ShowText": ShowMessage CStr(v)
+        Case "ShowDialogue": OpenLine CStr(v)
+        Case "PlaySE": PlaySoundEffect CStr(row("Target"))
+        Case "PlayBGM": PlayMusic CStr(row("Target"))
+        Case "StopBGM": StopMusic
+        ' The first LoadScene of a step wins, as Win and GameOver do.
+        Case "LoadScene": If Len(PendingScene) = 0 Then PendingScene = row("Target")
         Case "Win", "GameOver": If Len(GameResult) = 0 Then GameResult = row("Action")
     End Select
 End Sub
@@ -379,6 +481,11 @@ Private Sub Spawn(ByVal row As Object, ByVal self As Long)
         Else
             .X = row("X")
             .Y = row("Y")
+        End If
+        ' Relative to a Self off the grid, a Turn scene still places it on a cell center.
+        If sceneMode = "Turn" Then
+            .X = Int(.X + 0.5)
+            .Y = Int(.Y + 0.5)
         End If
         .HomeX = .X
         If Not IsEmpty(row("Value")) Then
