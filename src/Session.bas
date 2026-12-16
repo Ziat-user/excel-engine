@@ -6,19 +6,29 @@ Private px As Long, py As Long, card As Boolean, steps As Long, bumps As Long
 Private started As Date, version As Long
 Private origin As Worksheet
 
-Private Sub TrackVersion()
-    Dim x As Long, y As Long, signature As String
+' Debug!J (hidden) holds one "SceneID<Tab>version<Tab>terrain" line per Turn scene from J2 down.
+Private Sub TrackVersion(ByVal sceneID As String)
+    Dim x As Long, y As Long, r As Long, signature As String, parts As Variant
     For y = 1 To Size
         For x = 1 To Size
             signature = signature & Tiles(y, x)
         Next
     Next
+    parts = Array(sceneID, "0", "")
     With ThisWorkbook.Sheets("Debug")
-        version = CLng(.Range("J2").Value2)
-        If .Range("J3").Value2 <> signature Then
+        r = 2
+        Do While Len(.Cells(r, 10).Value2) > 0
+            If Split(.Cells(r, 10).Value2, vbTab)(0) = sceneID Then
+                parts = Split(.Cells(r, 10).Value2, vbTab)
+                Exit Do
+            End If
+            r = r + 1
+        Loop
+        version = CLng(parts(1))
+        If parts(2) <> signature Then
             version = version + 1
-            .Range("J2").Value2 = version
-            .Range("J3").Value2 = signature
+            .Cells(r, 10).NumberFormat = "@"
+            .Cells(r, 10).Value2 = sceneID & vbTab & version & vbTab & signature
         End If
     End With
 End Sub
@@ -35,6 +45,8 @@ Public Sub Finish(ByVal result As String)
         .Cells(1, 1).Resize(1, 6).Value = Array(started, version, result, steps, Best, bumps)
         .Cells(1, 1).NumberFormat = "yyyy/mm/dd hh:mm:ss"
         .Cells(1, 7).FormulaR1C1 = "=IF(RC[-4]=""Clear"",RC[-3]-RC[-2],"""")"
+        .Cells(1, 8).NumberFormat = "@"
+        .Cells(1, 8).Value2 = sceneNow
     End With
 End Sub
 
@@ -46,29 +58,55 @@ Public Sub Fail(ByVal reason As String)
     running = False
     playing = False
     ready = False
-    ThisWorkbook.Sheets("Scene").Activate
-    ThisWorkbook.Sheets("Scene").Range("S14").Value2 = "エラー " & reason
+    EditorSheet.Activate
+    EditorSheet.Range("S14").Value2 = "エラー " & reason
     ThisWorkbook.Sheets("Debug").Range("B4").Value2 = "エラー " & reason
 End Sub
 
+' The first SceneSettings row is the start scene: Game tab, Retry before any run.
 Public Sub Play()
-    PlayScene "Library"
+    On Error GoTo problem
+    If launching Or playing Then Exit Sub
+    LoadSceneModes
+    Require SceneModes.Count > 0, "Settings の SceneSettings にシーンがありません"
+    PlayScene SceneModes.Keys()(0)
+    Exit Sub
+problem:
+    Fail Err.Description
 End Sub
 
-' Every launcher goes through here. Any Realtime scene runs; Turn still means the Library maze.
+' The Play button of a map sheet starts the scene whose Map_ table is on that sheet.
+Public Sub PlayMap()
+    Dim sceneID As String, id As Variant
+    On Error GoTo problem
+    sceneID = MapSceneOf(ActiveSheet)
+    If Len(sceneID) = 0 Then
+        ' A map sheet whose table lost its Map_ name must not start some other scene.
+        If TypeName(ActiveSheet) = "Worksheet" Then Reject ActiveSheet.Range("B4"), "B4:Q20 に " & MapPrefix & "<SceneID> のテーブルが必要です"
+        Exit Sub
+    End If
+    ' Table names ignore case, so match the registered spelling of the SceneID.
+    LoadSceneModes
+    For Each id In SceneModes.Keys
+        If StrComp(id, sceneID, vbTextCompare) = 0 Then sceneID = id
+    Next
+    PlayScene sceneID
+    Exit Sub
+problem:
+    Fail Err.Description
+End Sub
+
+' Every launcher goes through here. Turn scenes walk their Map_ terrain; Realtime scenes run physics.
 Public Sub PlayScene(ByVal sceneID As String)
     Dim mode As String
     On Error GoTo problem
     If launching Or playing Then Exit Sub
-    If sceneID = "Library" Then
-        ' The maze path reports a missing row or a non-Turn mode itself and opens Scene.
-        Launch sceneID, False
-        Exit Sub
-    End If
     LoadSceneModes
     If SceneModes.Exists(sceneID) Then mode = SceneModes(sceneID)
     If mode = "Realtime" Then
         Launch sceneID, True
+    ElseIf mode = "Turn" Then
+        Launch sceneID, False
     Else
         On Error Resume Next
         ThisWorkbook.Sheets("Home").Range(HomeStatus).Value2 = "未対応のシーン    /    " & sceneID
@@ -83,15 +121,15 @@ Private Sub Launch(ByVal sceneID As String, ByVal realtime As Boolean)
     On Error GoTo problem
     If launching Or playing Then Exit Sub
     sceneNow = sceneID
-    Set origin = ThisWorkbook.Sheets("Scene")
-    If ActiveSheet.Name = "Home" Then Set origin = ActiveSheet
+    Set origin = EditorSheet
+    If ActiveSheet.Name = "Home" Or Len(MapSceneOf(ActiveSheet)) > 0 Then Set origin = ActiveSheet
     arcade = realtime
     If arcade Then
         If Not LoadObjects(Dict()) Then Exit Sub
         LoadArena sceneID
     Else
-        If Not LoadMap() Then Exit Sub
-        TrackVersion
+        If Not LoadMap(sceneID) Then Exit Sub
+        TrackVersion sceneID
     End If
     LoadPresentation sceneID
     LoadRules sceneID
@@ -127,7 +165,7 @@ End Sub
 Public Sub Retry()
     On Error GoTo problem
     If Not ready Then
-        PlayScene IIf(Len(sceneNow) > 0, sceneNow, "Library")
+        If Len(sceneNow) > 0 Then PlayScene sceneNow Else Play
         Exit Sub
     End If
     Finish "Retry"
@@ -150,7 +188,7 @@ End Sub
 Public Sub StopGame()
     On Error GoTo problem
     LeaveGame
-    If origin Is Nothing Then Set origin = ThisWorkbook.Sheets("Scene")
+    If origin Is Nothing Then Set origin = EditorSheet
     origin.Activate
     Exit Sub
 problem:
@@ -165,16 +203,16 @@ Public Sub Walk(ByVal dx As Long, ByVal dy As Long)
     x = px + dx
     y = py + dy
     If x < 1 Or x > Size Or y < 1 Or y > Size Then
-        screen.Range("S14").Value2 = "図書館の外には進めません"
+        screen.Range("S14").Value2 = "マップの外には進めません"
         Exit Sub
     End If
     tile = Tiles(y, x)
     If Not CanEnter(x, y, card) Then
         If tile = "W" Then
             bumps = bumps + 1
-            screen.Range("S14").Value2 = "本棚で通れません"
+            screen.Range("S14").Value2 = "壁で通れません"
         Else
-            screen.Range("S14").Value2 = "学生証が必要です"
+            screen.Range("S14").Value2 = PickupName & "が必要です"
         End If
         Exit Sub
     End If
@@ -187,13 +225,13 @@ Public Sub Walk(ByVal dx As Long, ByVal dy As Long)
         card = True
         Fire "OnCollisionEnter", "Pickup"
         screen.Range("S7").Value2 = "取得済み"
-        message = "学生証を取得！ 出口 " & ExitGlyph & " へ"
+        message = PickupName & "を取得！ " & ExitName & " " & ExitGlyph & " へ"
     ElseIf tile = "G" Then
         Fire "OnCollisionEnter", "Exit"
-        message = "脱出成功！    " & steps & " 歩でクリア"
+        message = "クリア！    " & steps & " 歩"
         Finish "Clear"
     Else
-        message = IIf(card, "出口 " & ExitGlyph & " へ進もう", "学生証 " & PickupGlyph & " を探そう")
+        message = IIf(card, ExitName & " " & ExitGlyph & " へ進もう", PickupName & " " & PickupGlyph & " を探そう")
     End If
     If playing Then Fire "OnAfterUpdate"
     If playing And variablesNow("StepLimit") > 0 And steps >= variablesNow("StepLimit") Then
@@ -217,29 +255,29 @@ Public Sub CheckProject()
     On Error GoTo problem
     If playing Or ActiveSheet.Name = "Game" Then Exit Sub
     RefreshHome
-    arcade = False
-    If Not LoadMap() Then
-        reason = ThisWorkbook.Sheets("Debug").Range("B4").Value2
-        GoTo report
-    End If
-    LoadPresentation "Library"
-    LoadRules "Library"
-    reason = "検証 OK    /    Library 最短 " & Best & " 歩"
-    arcade = True
+    LoadSceneModes
+    Require SceneModes.Count > 0, "Settings の SceneSettings にシーンがありません"
+    reason = "検証 OK"
     For Each id In SceneModes.Keys
-        If SceneModes(id) = "Realtime" Then
+        arcade = (SceneModes(id) = "Realtime")
+        If arcade Then
+            If Not LoadObjects(Dict()) Then GoTo rejected
             LoadArena id
-            LoadPresentation id
-            LoadRules id
             reason = reason & "    /    " & id & " " & totalBricks & " 個"
-        ElseIf id <> "Library" Then
-            Require False, id & " は未対応の Turn シーンです"
+        Else
+            If Not LoadMap(id) Then GoTo rejected
+            reason = reason & "    /    " & id & " 最短 " & Best & " 歩"
         End If
+        LoadPresentation id
+        LoadRules id
     Next
     With ThisWorkbook.Sheets("Functions")
         .Range("H6:H12").Calculate
         Require Not IsError(.Range("H12").Value2), "Functions!H12 の数式を確認してください"
     End With
+    GoTo report
+rejected:
+    reason = ThisWorkbook.Sheets("Debug").Range("B4").Value2
 report:
     arcade = False
     On Error Resume Next

@@ -24,12 +24,12 @@ Public Sub LoadPresentation(ByVal sceneID As String)
     Require Not labels Is Nothing, "UI に " & sceneID & " がありません"
     If Not arcade Then
         For Each row In RowsOf("Settings", "SceneSettings", "SceneID Mode StepMs MaxSteps Renderer Sound Effects")
-            If row("SceneID") = "Library" Then
-                Require Not sceneFound And row("Mode") = "Turn" And row("Renderer") = "Cell", row("Source") & " Library は Turn・Cell です"
+            If row("SceneID") = sceneID Then
+                Require Not sceneFound And row("Mode") = "Turn" And row("Renderer") = "Cell", row("Source") & " " & sceneID & " は Turn・Cell です"
                 sceneFound = True
             End If
         Next
-        Require sceneFound, "Library の設定がありません"
+        Require sceneFound, sceneID & " の設定がありません"
         Exit Sub
     End If
     Set layers = Dict()

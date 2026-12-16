@@ -91,7 +91,8 @@ try {
         for ($i=1;$i -le 16;$i++) { $sheet.Cells.Item(4,$i+1).Value2 = 'X{0:D2}' -f $i }
         if ($sheet.Name -eq 'Scene') {
             $table = $sheet.ListObjects.Add(1,$sheet.Range('B4:Q20'),$null,1)
-            $table.Name = 'MapTiles'
+            # Map_<SceneID> ties this terrain to the Library scene.
+            $table.Name = 'Map_Library'
             $table.ShowAutoFilter = $false
             $table.TableStyle = 'TableStyleLight1'
             $grid.Validation.Add(3,1,1,'F,W,S,K,G')
@@ -109,7 +110,7 @@ try {
     }
     Set-Label $scene 'S2:V2' 'SCENE    /    マップ編集' $teal $white 12
     $i = 5
-    foreach ($entry in 'F床','W本棚','S開始地点','K学生証','G出口') {
+    foreach ($entry in 'F床','W壁','S開始','K取得物','G出口') {
         $k = $entry.Substring(0,1)
         Set-Label $scene "S$i" $k $palette[$k] $(if ($k -eq 'W') {$white} else {$navy})
         Set-Label $scene "T${i}:U$i" $entry.Substring(1)
@@ -117,7 +118,7 @@ try {
         $i++
     }
     Set-Label $scene 'S10:V11' 'S・K・G は各 1 個。編集は B5:Q20 に値のみ貼り付け。'
-    Add-Action $scene 'S18:V19' 'Play    /    開始' 'Play' $teal
+    Add-Action $scene 'S18:V19' 'Play    /    開始' 'PlayMap' $teal
     Set-Label $game 'S2:V2' 'GAME    /    学生証を拾って出口へ' $teal $white 12
     Set-Label $game 'S4:V4' '@ 自分     W 本棚     K 学生証     G 出口'
     Set-Label $game 'S6:V6' '学生証' $navy $white
@@ -128,13 +129,13 @@ try {
     Set-Label $game 'U10:V11' '4' 0xEFE7DC $navy 16
     Add-Action $game 'S18:T19' 'Retry' 'Retry' $teal
     Add-Action $game 'U18:V19' 'Stop' 'StopGame' $navy
-    $debug.Range('B:H').ColumnWidth = 15
+    $debug.Range('B:I').ColumnWidth = 15
     $debug.Range('B:B').ColumnWidth = 26
     $debug.Columns.Item(10).ColumnWidth = 0
     Set-Label $debug 'B2:H2' 'DEBUG    /    プレイ履歴' $navy $white 14
     Set-Label $debug 'B4:H4' '未検証'
-    $debug.Range('B6:H6').Value2 = @('開始日時','マップ版','結果','歩数','基準歩数','壁への衝突','超過歩数')
-    $log = $debug.ListObjects.Add(1,$debug.Range('B6:H6'),$null,1)
+    $debug.Range('B6:I6').Value2 = @('開始日時','マップ版','結果','歩数','基準歩数','壁への衝突','超過歩数','シーン')
+    $log = $debug.ListObjects.Add(1,$debug.Range('B6:I6'),$null,1)
     $log.Name = 'PlayLog'
     $log.TableStyle = 'TableStyleMedium4'
     . "$PSScriptRoot/editor.ps1"

@@ -2,6 +2,7 @@ Option Explicit
 
 Public StartX As Long, StartY As Long, Best As Long
 Public PlayerGlyph As String, PickupGlyph As String, ExitGlyph As String
+Public PlayerName As String, PickupName As String, ExitName As String
 Public InitialView As Variant
 
 ' Convert the original markers to default coordinates without modifying Scene.
@@ -40,21 +41,48 @@ Private Function ReadAnchors(ByVal area As Range) As Object
     Set ReadAnchors = result
 End Function
 
-Public Function LoadMap() As Boolean
-    Dim ws As Worksheet, area As Range, anchors As Object, obj As Object, id As Variant
+' S, K and G of every Turn scene's map, keyed by SceneID. Nothing when a map is invalid.
+Public Function ReadAllAnchors() As Object
+    Dim result As Object, id As Variant, roles As Object
+    LoadSceneModes
+    Set result = Dict()
+    For Each id In SceneModes.Keys
+        If SceneModes(id) = "Turn" Then
+            If Not ReadTerrain(id) Then Exit Function
+            Set roles = ReadAnchors(mapSheet.Range(Board))
+            If roles Is Nothing Then Exit Function
+            result.Add id, roles
+        End If
+    Next
+    Set ReadAllAnchors = result
+End Function
+
+Private Function NameOf(ByVal obj As Object) As String
+    NameOf = obj("ID")
+    If VarType(obj("Name")) = vbString Then
+        If Len(obj("Name")) > 0 Then NameOf = obj("Name")
+    End If
+    ' Names are written into Game cells and messages, so they must not read as a formula.
+    Require InStr("=+-@'", Left$(NameOf, 1)) = 0, obj("Source") & " Name の先頭に = + - @ ' は使えません"
+End Function
+
+Public Function LoadMap(ByVal sceneID As String) As Boolean
+    Dim ws As Worksheet, area As Range, anchors As Object, roles As Object, obj As Object, id As Variant
     Dim x As Long, y As Long, kx As Long, ky As Long, gx As Long, gy As Long
     Dim first As Long, second As Long, glyph As String
-    If Not ReadTerrain() Then Exit Function
-    Set ws = ThisWorkbook.Sheets("Scene")
+    If Not ReadTerrain(sceneID) Then Exit Function
+    Set ws = mapSheet
     Set area = ws.Range(Board)
-    Set anchors = ReadAnchors(area)
-    If anchors Is Nothing Then Exit Function
+    Set roles = ReadAnchors(area)
+    If roles Is Nothing Then Exit Function
+    Set anchors = Dict()
+    anchors.Add sceneID, roles
     If Not LoadObjects(anchors) Then Exit Function
     InitialView = Tiles
     StartX = 0
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)
-        If obj("Enabled") And obj("SceneID") = "Library" Then
+        If obj("Enabled") And obj("SceneID") = sceneID Then
             x = obj("Transform.X")
             y = obj("Transform.Y")
             glyph = obj("CellRenderer.Glyph")
@@ -65,15 +93,15 @@ Public Function LoadMap() As Boolean
             Select Case obj("Tag")
                 Case "Player"
                     If StartX <> 0 Then GoTo duplicate
-                    StartX = x: StartY = y: PlayerGlyph = glyph
+                    StartX = x: StartY = y: PlayerGlyph = glyph: PlayerName = NameOf(obj)
                     Tiles(y, x) = "S"
                 Case "Pickup"
                     If kx <> 0 Then GoTo duplicate
-                    kx = x: ky = y: PickupGlyph = glyph
+                    kx = x: ky = y: PickupGlyph = glyph: PickupName = NameOf(obj)
                     Tiles(y, x) = "K"
                 Case "Exit"
                     If gx <> 0 Then GoTo duplicate
-                    gx = x: gy = y: ExitGlyph = glyph
+                    gx = x: gy = y: ExitGlyph = glyph: ExitName = NameOf(obj)
                     Tiles(y, x) = "G"
                 Case "Barrier"
                     Tiles(y, x) = "W"
@@ -87,12 +115,12 @@ Public Function LoadMap() As Boolean
     If StartX = 0 Or kx = 0 Or gx = 0 Then GoTo duplicate
     first = Distance(StartX, StartY, "K")
     If first = 0 Then
-        Reject area.Cells(ky, kx), "出口を通らず学生証まで進める道を作ってください"
+        Reject area.Cells(ky, kx), ExitName & " を通らず " & PickupName & " まで進める道を作ってください"
         Exit Function
     End If
     second = Distance(kx, ky, "G")
     If second = 0 Then
-        Reject area.Cells(gy, gx), "学生証から出口までの道を作ってください"
+        Reject area.Cells(gy, gx), PickupName & " から " & ExitName & " までの道を作ってください"
         Exit Function
     End If
     Best = first + second

@@ -40,9 +40,10 @@ $extra = $sceneTable.ListRows.Add()
 $extra.Range.Value2 = @('Pinball','Turn',20,5,'Cell',$false,$false)
 if ((Get-Launchers) -notlike '*,Launch_Pinball=Pinball@B13') { throw (Get-Launchers) }
 Invoke-Scene PlayScene Pinball
-Assert-Equal $wb.ActiveSheet.Name 'Home' 'unsupported scene stays home'
-Assert-Equal $homeTab.Range('D7').Text '未対応のシーン    /    Pinball' 'unsupported scene status'
+Assert-Equal $wb.ActiveSheet.Name 'Scene' 'turn scene without a map'
+if ($debug.Range('B4').Text -notlike 'Scene!B4 *Map_Pinball*') { throw $debug.Range('B4').Text }
 $extra.Delete()
+$homeTab.Activate()
 Assert-Equal (Get-Launchers) 'Launch_Library=閉館後の図書館@B10,Launch_Breakout=ブロック崩し@D10,Demo_Breakout=ブロック崩し    /    デモ@F10' 'launcher removed'
 $preview = $wb.Sheets.Item('Inspector')
 $preview.Activate()
@@ -118,10 +119,10 @@ $scene.Range('P20').Value2 = 'F'
 $scene.Range('B4').Value2 = 'Wrong'
 Assert-Rejected B4
 $scene.Range('B4').Value2 = 'X01'
-$scene.ListObjects.Item('MapTiles').Name = 'Wrong'
+$scene.ListObjects.Item('Map_Library').Name = 'Wrong'
 Assert-Rejected B4
 Assert-Equal $log.ListRows.Count 5 'no failed runs'
-$scene.ListObjects.Item("Wrong").Name = "MapTiles"
+$scene.ListObjects.Item("Wrong").Name = "Map_Library"
 $scene.Range("B5:Q20").Value2 = "F"
 $scene.Range("B5").Value2 = "S"
 $scene.Range("C5").Value2 = "W"
@@ -348,12 +349,12 @@ $twin = Add-Row Settings SceneSettings @('mini','Realtime',20,5,'Hybrid',$false,
 Invoke-Moves CheckProject
 if ($debug.Range('B4').Text -notlike '*大文字・小文字*') { throw "Case twin accepted: $($debug.Range('B4').Text)" }
 $twin.Delete()
-# Library always takes the maze path, so a wrong Mode is reported there instead of running Realtime.
+# Mode decides the runtime: Library as Realtime lacks Ball and Paddle bodies and is rejected.
 $libraryMode = $wb.Sheets.Item('Settings').Range('C6')
 $libraryMode.Value2 = 'Realtime'
 Invoke-Moves Play
 Assert-Equal $wb.ActiveSheet.Name 'Scene' 'library mode rejected'
-if ($debug.Range('B4').Text -notlike '*Library は Turn*') { throw $debug.Range('B4').Text }
+if ($debug.Range('B4').Text -notlike 'エラー *Player*') { throw $debug.Range('B4').Text }
 $libraryMode.Value2 = 'Turn'
 $homeTab.Activate()
 # Remove the scene but leave its Labels row behind: validation must flag the orphan.
@@ -365,4 +366,49 @@ if ($debug.Range('B4').Text -notlike '*UI!B*未登録の SceneID*') { throw "Orp
 $label.Delete()
 Invoke-Scene PlayScene Mini
 Assert-Equal $homeTab.Range('D7').Text '未対応のシーン    /    Mini' 'removed scene'
+# A second Turn scene: copy the Scene sheet, rename its table to Map_<SceneID>, add rows.
+$wb.Sheets.Item('Variables').Range('D7').Value2 = '0'
+$scene.Copy([Type]::Missing, $wb.Sheets.Item($wb.Sheets.Count))
+$annex = $wb.Sheets.Item($wb.Sheets.Count)
+# Table names ignore case; PlayMap still resolves the registered SceneID Annex.
+$annex.ListObjects.Item(1).Name = 'Map_annex'
+$annex.Range('B5:Q20').Value2 = 'F'
+$annex.Range('B5').Value2 = 'S'
+$annex.Range('D5').Value2 = 'K'
+$annex.Range('F5').Value2 = 'G'
+$annexRows = @(
+    Add-Row Settings SceneSettings @('Annex','Turn',20,5,'Cell',$false,$false)
+    Add-Row UI Labels @('Annex','別館','鍵を拾って扉へ','歩数','最短')
+    Add-Row Hierarchy GameObjects @('AnnexHero','Annex','探索者','','Hero',$true,'Player')
+    Add-Row Hierarchy GameObjects @('AnnexKey','Annex','鍵','','Collectible',$true,'Pickup')
+    Add-Row Hierarchy GameObjects @('AnnexDoor','Annex','扉','','Gateway',$true,'Exit')
+    Add-Row Input Bindings @('Annex','Left','MoveLeft')
+    Add-Row Input Bindings @('Annex','Right','MoveRight')
+    Add-Row Input Bindings @('Annex','Up','MoveUp')
+    Add-Row Input Bindings @('Annex','Down','MoveDown')
+)
+$annex.Activate()
+$annex.ListObjects.Item(1).Name = 'AnnexMap'
+Invoke-Moves PlayMap
+Assert-Equal $wb.ActiveSheet.Name $annex.Name 'map sheet without Map_ table'
+if ($debug.Range('B4').Text -notlike "$($annex.Name)!B4 *Map_*") { throw $debug.Range('B4').Text }
+$annex.ListObjects.Item(1).Name = 'Map_annex'
+Invoke-Moves PlayMap
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'turn scene from its map sheet'
+Assert-Equal $game.Range('B2').Value2 '別館' 'turn scene title'
+Assert-Equal $game.Range('U10').Value2 4 'turn scene shortest'
+Assert-Equal $game.Range('S6').Value2 '鍵' 'pickup name'
+Invoke-Moves GoRight,GoRight
+Assert-Equal $game.Range('S14').Text '鍵を取得！ 扉 G へ' 'pickup message'
+Invoke-Moves GoRight,GoRight
+$last = $log.ListRows.Item($log.ListRows.Count).Range
+Assert-Equal $last.Cells.Item(1,3).Value2 'Clear' 'turn scene clear'
+Assert-Equal $last.Cells.Item(1,8).Value2 'Annex' 'turn log scene'
+Invoke-Moves StopGame
+Assert-Equal $wb.ActiveSheet.Name $annex.Name 'return to map sheet'
+Invoke-Moves CheckProject
+if ($debug.Range('B4').Text -notlike '*検証 OK*Library 最短*Annex 最短 4 歩*') { throw $debug.Range('B4').Text }
+[array]::Reverse($annexRows)
+foreach ($row in $annexRows) { $row.Delete() }
+$annex.Delete()
 Write-Output 'Excel integration tests passed'

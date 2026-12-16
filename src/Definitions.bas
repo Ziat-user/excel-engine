@@ -146,7 +146,10 @@ Private Sub ResolveObject(ByVal obj As Object, ByVal anchors As Object)
             obj("From:" & key) = "Schema"
         End If
     Next
-    If anchors.Exists(obj("Tag")) Then ApplyValues obj, anchors(obj("Tag")), "Scene"
+    ' anchors maps SceneID -> Tag -> position read from that scene's own map.
+    If anchors.Exists(obj("SceneID")) Then
+        If anchors(obj("SceneID")).Exists(obj("Tag")) Then ApplyValues obj, anchors(obj("SceneID"))(obj("Tag")), "Scene"
+    End If
     prefab = obj("PrefabID")
     If Len(prefab) > 0 Then
         Require templates.Exists(prefab), "Prefab が存在しません " & prefab
@@ -179,11 +182,11 @@ Public Function LoadObjects(ByVal anchors As Object) As Boolean
     LoadObjects = True
     Exit Function
 invalid:
-    Reject ThisWorkbook.Sheets("Scene").Range("B5"), location & "  " & Err.Description
+    Reject EditorSheet.Range("B5"), location & "  " & Err.Description
 End Function
 
 Public Sub InspectObjects()
-    Dim ws As Worksheet, id As Variant, obj As Object, key As Variant, r As Long
+    Dim ws As Worksheet, id As Variant, obj As Object, key As Variant, r As Long, anchors As Object
     On Error GoTo problem
     If playing Or ActiveSheet.Name = "Game" Then Exit Sub
     Set ws = ThisWorkbook.Sheets("Inspector")
@@ -193,7 +196,9 @@ Public Sub InspectObjects()
     End If
     ws.Range("H6").ClearContents
     ws.Range("B6:G" & Application.Max(6, ws.Cells(ws.Rows.Count, 2).End(xlUp).Row)).ClearContents
-    If Not LoadMap() Then Exit Sub
+    Set anchors = ReadAllAnchors()
+    If anchors Is Nothing Then Exit Sub
+    If Not LoadObjects(anchors) Then Exit Sub
     r = 6
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)

@@ -43,5 +43,5 @@ Public Sub GoRight()
 End Sub
 
 Public Sub OpenScene()
-    ThisWorkbook.Sheets("Scene").Activate
+    EditorSheet.Activate
 End Sub
