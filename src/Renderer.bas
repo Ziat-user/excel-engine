@@ -3,8 +3,9 @@ Option Explicit
 Public Sub DrawStart()
     HideActors
     With screen
-        .Range(Board).Interior.Color = RGB(247, 248, 250)
-        .Range(Board).Borders.Color = RGB(255, 255, 255)
+        ' Dark viewport: floor tone under the tiles, sheet tone for the grid gaps.
+        .Range(Board).Interior.Color = RGB(46, 49, 56)
+        .Range(Board).Borders.Color = RGB(30, 31, 34)
         .Range("S6").Value2 = PickupName
 
         .Range("B22").Value2 = "SCORE    /    " & points

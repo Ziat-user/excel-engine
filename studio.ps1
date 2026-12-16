@@ -28,11 +28,11 @@ Add-StudioTable Profiler Measurements '直近の実行を計測。時間は累�
 $wb.Sheets.Item('Profiler').Range('E6:H6').NumberFormat = '0.00'
 $debug.Range('L:Q').ColumnWidth = 16
 $debug.Range('L:L').ColumnWidth = 24
-Set-Label $debug 'L2:Q2' 'REALTIME    /    プレイ履歴' $navy $white 14
+Set-Title $debug 'L2:Q2' 'REALTIME    /    プレイ履歴' 14
 $debug.Range('L6:Q6').Value2 = @('開始日時','シーン','結果','得点','残り','更新回数')
 $history = $debug.ListObjects.Add(1,$debug.Range('L6:Q6'),$null,1)
 $history.Name = 'ArcadeLog'
-$history.TableStyle = 'TableStyleMedium4'
+$history.TableStyle = 'EngineDark'
 Add-StudioTable Scripts Rules 'RuleID ごとに条件を一度判定し、Order 順に実行します。Hit の加点は H7 で変更できます。' @(
     'RuleID|Order|Event|Condition|Action|Target|Argument|SceneID'
     'Init|1|OnStart|TRUE|SetVariable|Score|0|Breakout'
@@ -69,19 +69,21 @@ $fn = $wb.Sheets.Item('Functions')
 $null = $wb.Names.Add('CLAMP','=LAMBDA(val,low,high,MIN(high,MAX(low,val)))')
 $null = $wb.Names.Add('DISTANCE','=LAMBDA(ax,ay,bx,by,SQRT((ax-bx)^2+(ay-by)^2))')
 $null = $wb.Names.Add('LERP','=LAMBDA(startVal,endVal,amount,startVal+(endVal-startVal)*amount)')
-Set-Label $fn 'B3:H3' '水色の入力値で試算します。H12 はブロック崩しの残量ゲージに使います。'
+Set-Label $fn 'B3:H3' '青い入力欄の値で試算します。H12 はブロック崩しの残量ゲージに使います。'
 $fn.Range('B5:H5').Value2 = @('関数','入力 1','入力 2','入力 3','入力 4','単位','結果')
-$fn.Range('B5:H5').Interior.Color = $navy
-$fn.Range('B5:H5').Font.Color = $white
+Set-HeaderRow $fn.Range('B5:H5')
 $fn.Range('B6:G6').Value2 = @('DISTANCE',0,0,3,4,'マス')
 $fn.Range('B7:G7').Value2 = @('CLAMP',12,0,10,'','範囲内')
 $fn.Range('B8:G8').Value2 = @('LERP',2,10,0.25,'','補間値')
-$fn.Range('C6:F8').Interior.Color = 0xF8EBD9
+$fn.Range('C6:F8').Interior.Color = $field
+$fn.Range('H6:H8').Font.Color = $accent
+$fn.Range('H6:H8').Font.Bold = $true
 $fn.Range('H6').Formula2 = '=DISTANCE(C6,D6,E6,F6)'
 $fn.Range('H7').Formula2 = '=CLAMP(C7,D7,E7)'
 $fn.Range('H8').Formula2 = '=LERP(C8,D8,E8)'
-Set-Label $fn 'B10:H10' '実行時の入力と出力    /    ブロック数の変更時にだけ計算' $navy $white
+Set-Section $fn 'B10:H10' '実行時の入力と出力    /    ブロック数の変更時にだけ計算'
 $fn.Range('B11:H11').Value2 = @('項目','残り','初期数','','','','残量')
+Set-HeaderRow $fn.Range('B11:H11')
 $fn.Range('B12:D12').Value2 = @('Brick',20,20)
 $fn.Range('H12').Formula2 = '=CLAMP(IFERROR(C12/D12,0),0,1)'
 $fn.Range('H12').NumberFormat = '0%'
@@ -101,43 +103,68 @@ Set-Label $tile 'B3:H3' 'Library    /    Scene を参照しています。地形
 $tile.Range('B5:Q20').ColumnWidth = 6
 $tile.Range('B5:Q20').FormulaR1C1 = '=Scene!RC'
 $tile.Range('B5:Q20').HorizontalAlignment = -4108
-$tile.Range('B5:Q20').Borders.Color = $white
+$tile.Range('B5:Q20').Borders.Color = $base
+$tile.Range('B5:Q20').Font.Bold = $true
 foreach ($key in $palette.Keys) {
     $rule = $tile.Range('B5:Q20').FormatConditions.Add(1,3,('="' + $key + '"'))
     $rule.Interior.Color = $palette[$key]
-    $rule.Font.Color = if ($key -in 'W','@') { $white } else {$navy}
+    $rule.Font.Color = $glyphInk[$key]
 }
 $tile.Range('B3:H3').UnMerge()
 Set-Label $tile 'B3:Q3' 'Library は Scene の地形を参照。右の表で Realtime シーンの背景色を設定します。'
 $tile.Range('B2:H2').UnMerge()
-Set-Label $tile 'B2:Q2' 'EXCEL ENGINE    /    Tilemap' $navy $white 14
+Set-Title $tile 'B2:Q2' 'EXCEL ENGINE    /    Tilemap' 14
 $tile.Range('S:V').ColumnWidth = 14
 $tile.Range('S5:V5').Value2 = @('Layer','Red','Green','Blue')
-$tile.Range('S6:V6').Value2 = @('Background',19,34,57)
-$tile.Range('S7:V7').Value2 = @('Grid',34,51,76)
+$tile.Range('S6:V6').Value2 = @('Background',22,24,28)
+$tile.Range('S7:V7').Value2 = @('Grid',36,39,45)
 $back = $tile.ListObjects.Add(1,$tile.Range('S5:V7'),$null,1)
 $back.Name = 'Backdrop'
-$back.TableStyle = 'TableStyleMedium4'
-Add-Action $tile 'S9:V10' 'Scene    /    地形を編集' 'OpenScene' $teal
-Set-Label $game 'B22:Q22' 'SCORE' $navy $white
-Set-Label $game 'S21:V22' 'プレイ中の情報' $navy $white
+$back.TableStyle = 'EngineDark'
+Add-Action $tile 'S9:V10' 'Scene    /    地形を編集' 'OpenScene' $raised
+Set-Label $game 'B22:Q22' 'SCORE' $chrome $accent 11
+$game.Range('B22:Q22').HorizontalAlignment = -4131
+$game.Range('B22:Q22').IndentLevel = 1
+Set-Label $game 'S21:V22' 'プレイ中の情報' $chrome $muted 11
+$game.Range('S21:V22').Font.Name = 'Consolas'
 $wb.Sheets.Item('Settings').Range('F7').Validation.Add(3,1,1,'Hybrid,Shape,Cell,Off')
 $wb.Sheets.Item('Settings').Range('G7:H7').Validation.Add(3,1,1,'TRUE,FALSE')
 Set-Label $wb.Sheets.Item('Settings') 'B10:H11' 'Hybrid はセル背景と図形、Shape は図形背景、Cell は文字で表示します。Off でも得点と残数は表示します。'
 Set-Label $wb.Sheets.Item('Settings') 'B13:H14' 'Sound はブロックを消したときの通知音、Effects はボールの色アニメーションです。'
-Set-Label $homeTab 'B2:H2' 'EXCEL ENGINE    /    1.0' $navy $white 14
+Set-Title $homeTab 'B2:H2' 'EXCEL ENGINE    /    1.0' 14
 # Home holds editor shortcuts, the validation status in D7 and scene launchers from row 10.
-Add-Action $homeTab 'B4:C5' 'Scene' 'OpenScene' $navy
-Add-Action $homeTab 'D4:E5' 'Scripts' 'OpenRules' $navy
-Add-Action $homeTab 'F4:H5' 'Inspector' 'InspectObjects' $navy
-Add-Action $homeTab 'B7:C8' '全体を検証' 'CheckProject' $navy
+Add-Action $homeTab 'B4:C5' 'Scene' 'OpenScene' $raised
+Add-Action $homeTab 'D4:E5' 'Scripts' 'OpenRules' $raised
+Add-Action $homeTab 'F4:H5' 'Inspector' 'InspectObjects' $raised
+Add-Action $homeTab 'B7:C8' '✓  全体を検証' 'CheckProject' $press
 Set-Label $homeTab 'D7:H8' ''
+$homeTab.Range('D7:H8').HorizontalAlignment = -4131
+$homeTab.Range('D7:H8').IndentLevel = 1
+Add-StatusColors $homeTab.Range('D7:H8')
+# Small panel captions above the tool, project and scene rows.
+foreach ($caption in @(@('B3','TOOLS'),@('B6','PROJECT'),@('B9','SCENES'))) {
+    $cell = $homeTab.Range($caption[0])
+    $cell.Value2 = $caption[1]
+    $cell.Font.Color = $muted
+    $cell.Font.Bold = $true
+    $cell.Font.Size = 8
+    $cell.HorizontalAlignment = -4131
+    $cell.VerticalAlignment = -4107
+}
 # Launchers are generated by VBA from Settings / SceneSettings and UI / Labels.
 $excel.Run("'$($wb.Name)'!RefreshHome")
-Set-Label $wb.Sheets.Item('Profiler') 'B9:H9' '直近の実行    /    1 フレームあたり' $navy $white
+Set-Section $wb.Sheets.Item('Profiler') 'B9:H9' '直近の実行    /    1 フレームあたり'
 $wb.Sheets.Item('Profiler').Range('B10:D10').Value2 = @('平均描画 ms','平均物理 ms','更新 / 描画')
+Set-HeaderRow $wb.Sheets.Item('Profiler').Range('B10:D10')
+$wb.Sheets.Item('Profiler').Range('B11:D11').Font.Color = $accent
+$wb.Sheets.Item('Profiler').Range('B11:D11').Font.Name = 'Consolas'
 $wb.Sheets.Item('Profiler').Range('B11').Formula = '=IFERROR(G6/C6,0)'
 $wb.Sheets.Item('Profiler').Range('C11').Formula = '=IFERROR(F6/D6,0)'
 $wb.Sheets.Item('Profiler').Range('D11').Formula = '=IFERROR(D6/C6,0)'
 $wb.Sheets.Item('Profiler').Range('B11:D11').NumberFormat = '0.000'
+# Play surfaces hide the row and column headings; editor sheets keep them for cell addresses.
+foreach ($surface in 'Home','Game') {
+    $wb.Sheets.Item($surface).Activate()
+    $excel.ActiveWindow.DisplayHeadings = $false
+}
 $homeTab.Activate()

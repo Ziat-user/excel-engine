@@ -16,14 +16,14 @@ function Add-DefinitionTable($sheet,$name,$start,$rows) {
     $null = $area.GetType().InvokeMember("Value2", [Reflection.BindingFlags]::SetProperty, $null, $area, (, $matrix))
     $list = $sheet.ListObjects.Add(1,$area,$null,1)
     $list.Name = $name
-    $list.TableStyle = 'TableStyleMedium4'
+    $list.TableStyle = 'EngineDark'
 }
 foreach ($name in 'Home','Hierarchy','Prefabs','Components','Inspector','Assets','Tilemap','Animation','UI','Scripts','Variables','Functions','Input','Physics','Settings','Profiler') {
     $tab = $wb.Sheets.Item($name)
     $tab.Activate()
     $excel.ActiveWindow.Zoom = 85
     $excel.ActiveWindow.DisplayGridlines = $false
-    $tab.Tab.Color = $navy
+    $tab.Tab.Color = Get-TabColor $name
     $tab.Columns.Item(1).ColumnWidth = 2
     $panel = $tab.Range('B1:H24')
     $panel.ColumnWidth = 18
@@ -31,7 +31,7 @@ foreach ($name in 'Home','Hierarchy','Prefabs','Components','Inspector','Assets'
     $panel.Font.Name = 'Yu Gothic UI'
     $panel.Font.Size = 11
     $panel.VerticalAlignment = -4108
-    Set-Label $tab 'B2:H2' "EXCEL ENGINE    /    $name" $navy $white 14
+    Set-Title $tab 'B2:H2' "EXCEL ENGINE    /    $name" 14
 }
 $homeTab = $wb.Sheets.Item('Home')
 $entities = @('Orb|Breakout|ボール||Orb|TRUE|Ball','Bat|Breakout|パドル||Bat|TRUE|Paddle')
@@ -92,14 +92,13 @@ $inspect = $wb.Sheets.Item('Inspector')
 $inspect.Columns.Item(4).ColumnWidth = 26
 $inspect.Columns.Item(6).ColumnWidth = 28
 Set-Label $inspect 'B3:F3' 'G 列に値を入力し、そのセルを選択して「適用」。空欄で適用すると継承に戻ります。'
-Add-Action $inspect 'G3:G4' '再検証・更新' 'InspectObjects' $teal
-Add-Action $inspect 'H3:H4' '選択行を適用' 'ApplySetting' $navy
+Add-Action $inspect 'G3:G4' '↻  再検証・更新' 'InspectObjects' $raised
+Add-Action $inspect 'H3:H4' '✓  選択行を適用' 'ApplySetting' $press
 $inspect.Range('G5').Value2 = '新しい値'
-$inspect.Range('G6:G150').Interior.Color = 0xF8EBD9
+$inspect.Range('G6:G150').Interior.Color = $field
 $inspect.Columns.Item(8).ColumnWidth = 32
 $inspect.Range('H6').WrapText = $true
 $inspect.Range('B5:F5').Value2 = @('ID','有効','項目','実効値','出所')
-$inspect.Range('B5:F5').Interior.Color = $navy
-$inspect.Range('B5:F5').Font.Color = $white
-Add-Action $scene 'S21:V22' 'Inspector    /    設定を確認' 'InspectObjects' $navy
+Set-HeaderRow $inspect.Range('B5:G5')
+Add-Action $scene 'S21:V22' 'Inspector    /    設定を確認' 'InspectObjects' $raised
 $homeTab.Activate()

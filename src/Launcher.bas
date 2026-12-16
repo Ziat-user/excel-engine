@@ -4,7 +4,11 @@ Option Explicit
 ' so adding or renaming a scene never requires editing the Home sheet by hand.
 Public Const HomeStatus As String = "D7"
 Private Const firstRow As Long = 10
-Private Const launchColor As Long = &H736609
+' Theme colors as BGR longs: play green, raised gray, outline and text, matching build.ps1.
+Private Const launchColor As Long = &H4F8B2E
+Private Const demoColor As Long = &H403B38
+Private Const outlineColor As Long = &H564E4A
+Private Const inkColor As Long = &HE4DFDC
 
 Public Sub RefreshHome()
     Dim titles As Object, seen As Object, entries As Collection, row As Object, id As String
@@ -49,11 +53,24 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
     Set shp = home.Shapes.AddShape(5, area.Left, area.Top, area.Width, area.Height)
     shp.Name = entry(0)
     shp.AlternativeText = entry(2)
-    shp.Fill.ForeColor.RGB = launchColor
-    shp.Line.Visible = False
+    shp.Adjustments.Item(1) = 0.12
+    If Left$(entry(0), 5) = "Demo_" Then
+        shp.Fill.ForeColor.RGB = demoColor
+        shp.Line.ForeColor.RGB = outlineColor
+        shp.Line.Weight = 0.75
+    Else
+        shp.Fill.ForeColor.RGB = launchColor
+        shp.Line.Visible = False
+    End If
     ' TextFrame2 has no 255-character limit, so a long title cannot abort the rebuild.
     shp.TextFrame2.TextRange.Text = entry(1)
-    shp.TextFrame2.TextRange.Font.Bold = True
+    With shp.TextFrame2.TextRange.Font
+        .Bold = True
+        .Size = 11
+        .Name = "Segoe UI"
+        .NameFarEast = "Yu Gothic UI"
+        .Fill.ForeColor.RGB = IIf(Left$(entry(0), 5) = "Demo_", inkColor, vbWhite)
+    End With
     shp.TextFrame.HorizontalAlignment = -4108
     shp.TextFrame.VerticalAlignment = -4108
     shp.OnAction = "LaunchFromHome"

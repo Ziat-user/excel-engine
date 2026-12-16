@@ -62,7 +62,7 @@ $scene.Activate()
 Assert-Equal $log.ListRows.Count 0 'initial log'
 Assert-Equal $scene.Range('V7').Value2 1 'start count'
 Assert-Equal $scene.Range('B5').Validation.Type 3 'list'
-Assert-Equal $scene.Range('C5').DisplayFormat.Interior.Color 0x422919 'wall style'
+Assert-Equal $scene.Range('C5').DisplayFormat.Interior.Color 0x766258 'wall style'
 Invoke-Moves Play,GoRight,GoLeft
 Assert-Equal $game.Range('S10').Value2 0 'wall and boundary'
 Assert-Equal $game.Range('U10').Value2 4 'shortest'
