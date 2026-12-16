@@ -21,6 +21,10 @@ Public Sub PreparePhysics()
             If Actors(i).BH < stride Then stride = Actors(i).BH
         End If
     Next
+    ' A body placed on the floor can jump on the first step.
+    For i = 1 To ActorCount
+        If Actors(i).HasBody And Actors(i).BodyKind <> BodyStatic Then Actors(i).Grounded = Supported(i)
+    Next
 End Sub
 
 Public Sub StepPhysics(ByVal dt As Double)
@@ -41,10 +45,11 @@ Private Sub MoveBody(ByVal i As Long, ByVal dt As Double)
             Actors(i).VX = Actors(i).VX * factor
             Actors(i).VY = Actors(i).VY * factor
         End If
-        Actors(i).VY = Actors(i).VY + Gravity * Actors(i).GravityScale * dt
+        If Not Actors(i).NoGravity Then Actors(i).VY = Actors(i).VY + Gravity * Actors(i).GravityScale * dt
     End If
     Actors(i).VX = Capped(Actors(i).VX)
     Actors(i).VY = Capped(Actors(i).VY)
+    Actors(i).BlockedX = False
     reach = Abs(Actors(i).VX * dt)
     If Abs(Actors(i).VY * dt) > reach Then reach = Abs(Actors(i).VY * dt)
     strides = -Int(-reach / stride)
@@ -108,6 +113,7 @@ Private Sub MoveAxis(ByVal i As Long, ByVal delta As Double, ByVal horizontal As
     Next
     If hit Then
         If horizontal Then
+            Actors(i).BlockedX = True
             Actors(i).X = stopAt
             Actors(i).VX = Rebound(Actors(i).VX, Actors(i).Bounce)
         Else
@@ -174,21 +180,22 @@ Private Sub KeepInWorld(ByVal i As Long)
             Or Actors(i).Y + Actors(i).BH / 2 <= 0.5 Or Actors(i).Y - Actors(i).BH / 2 >= WorldH + 0.5 Then Actors(i).Alive = False
         Exit Sub
     End If
-    KeepOnAxis Actors(i).X, Actors(i).VX, Actors(i).BW, WorldW, Actors(i).Bounds
+    If KeepOnAxis(Actors(i).X, Actors(i).VX, Actors(i).BW, WorldW, Actors(i).Bounds) Then Actors(i).BlockedX = True
     KeepOnAxis Actors(i).Y, Actors(i).VY, Actors(i).BH, WorldH, Actors(i).Bounds
 End Sub
 
 ' Clamp stops at the edge. Bounce mirrors the overshoot back inside, so no distance is lost.
-' A body wider than the world stays centered.
-Private Sub KeepOnAxis(ByRef pos As Double, ByRef speed As Double, ByVal size As Double, ByVal span As Double, ByVal mode As Long)
+' A body wider than the world stays centered. True if the edge was reached.
+Private Function KeepOnAxis(ByRef pos As Double, ByRef speed As Double, ByVal size As Double, ByVal span As Double, ByVal mode As Long) As Boolean
     Dim low As Double, high As Double
     low = 0.5 + size / 2
     high = span + 0.5 - size / 2
     If low > high Then
         pos = (span + 1) / 2
         speed = 0
-        Exit Sub
+        Exit Function
     End If
+    KeepOnAxis = (pos < low Or pos > high)
     If pos < low Then
         If mode = BoundsBounce Then
             pos = 2 * low - pos
@@ -209,4 +216,4 @@ Private Sub KeepOnAxis(ByRef pos As Double, ByRef speed As Double, ByVal size As
     ' An overshoot longer than the free span ends at the edge.
     If pos < low Then pos = low
     If pos > high Then pos = high
-End Sub
+End Function

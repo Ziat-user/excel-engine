@@ -1,6 +1,7 @@
 Option Explicit
 
 Private Sub Workbook_Open()
+    ReleaseRememberedKeys
     ' A copy saved mid-play reopens on the editor instead of starting a run.
     If Me.ActiveSheet.Name = "Game" Then Me.Worksheets("Home").Activate
 End Sub
@@ -17,6 +18,10 @@ Private Sub Workbook_Deactivate()
     PauseGame
 End Sub
 
+Private Sub Workbook_WindowActivate(ByVal Wn As Window)
+    WindowChanged
+End Sub
+
 Private Sub Workbook_Activate()
     ResumeGame
 End Sub
@@ -30,6 +35,7 @@ Private Sub Workbook_BeforeClose(Cancel As Boolean)
         Exit Sub
     End If
     If playing Then StopGame
+    ReleaseKeys
 End Sub
 
 Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal Target As Range)

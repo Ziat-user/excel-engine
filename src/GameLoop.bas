@@ -67,11 +67,14 @@ Public Sub PumpFrame()
     pending = False
     If Not clockOn Or Not CanRunClock() Then Exit Sub
     inFrame = True
+    ' Ctrl+Break raises error 18 here instead of ending VBA with the keys still switched off.
+    Application.EnableCancelKey = 2
     prior = ClockSeconds()
     If runBudget > 0 Then stopAt = prior + runBudget / 1000
     Do While clockOn And playing
         If Not ActiveSheet Is GameSheet() Then
             clockOn = False
+            UpdateKeySuppression
             Exit Do
         End If
         ' Count the time the last frame took to draw before deciding how long to sleep.
@@ -88,6 +91,7 @@ Public Sub PumpFrame()
         ' After a stall, catch up at most MaxSteps steps and drop the rest.
         If accumulator > stepSeconds * maxSteps Then accumulator = stepSeconds * maxSteps
         prior = t
+        PollInput
         ' Take the time off before stepping: a step that restarts the clock resets it to 0.
         Do While accumulator >= stepSeconds And clockOn And playing
             accumulator = accumulator - stepSeconds
@@ -98,10 +102,12 @@ Public Sub PumpFrame()
         If clockOn And playing Then DoEvents
     Loop
     inFrame = False
+    Application.EnableCancelKey = 1
     Exit Sub
 problem:
     inFrame = False
-    Fail Err.Description
+    Application.EnableCancelKey = 1
+    If Err.Number = 18 Then Fail "Ctrl+Break でプレイを止めました" Else Fail Err.Description
 End Sub
 
 ' One fixed step of the world. Behaviors and rules join here in later stages.
@@ -109,7 +115,11 @@ Public Sub StepWorld()
     Dim t As Double
     If Not playing Then Exit Sub
     t = ClockSeconds()
+    FireActionDowns
+    StepBehaviors stepSeconds
     StepPhysics stepSeconds
+    AgeBodies stepSeconds
+    EndInputStep
     physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1
 End Sub
@@ -124,7 +134,7 @@ Public Sub DrawFrame()
     frames = frames + 1
 End Sub
 
-' Advance a playing scene by n steps at once and draw the result. Tests use it with the
+' One frame of n steps: read input once, step n times, draw once. Tests use it with the
 ' manual clock, so no frame loop runs at the same time.
 Public Sub StepScene(ByVal n As Long)
     Dim i As Long
@@ -132,6 +142,7 @@ Public Sub StepScene(ByVal n As Long)
     Require playing, "プレイ中のシーンがありません"
     Require Not inFrame, "時計が動いている間は StepScene を使えません"
     Require n >= 1, "StepScene のステップ数は 1 以上です"
+    PollInput
     For i = 1 To n
         StepWorld
     Next
@@ -185,6 +196,7 @@ Public Function MeasureFrames(ByVal n As Long) As Variant
     t = ClockSeconds()
     For i = 1 To n
         If Not playing Or RunSerial <> serial Then Exit For
+        PollInput
         StepWorld
         DrawFrame
         DoEvents

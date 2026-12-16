@@ -57,6 +57,7 @@ End Sub
 Private Sub BeginRun()
     RunSerial = RunSerial + 1
     PrepareClock sceneNow
+    PrepareInput sceneNow
     ResetWorld sceneNow
     CreateActorShapes
     RenderFrame
@@ -64,11 +65,14 @@ Private Sub BeginRun()
     started = Now
     startedClock = ClockSeconds()
     ShowMessage "プレイ中"
+    UpdateKeySuppression
 End Sub
 
 ' Close the current run and record it. Safe to call when nothing is playing.
 Private Sub EndRun(ByVal result As String)
     CancelClock
+    ReleaseKeys
+    ResetInputState
     If Not playing Then Exit Sub
     playing = False
     With AppendRow(TableOf("Debug", "PlayLog", "StartedAt SceneID Result Steps Seconds"))
@@ -133,10 +137,26 @@ End Sub
 
 Public Sub PauseGame()
     CancelClock
+    ReleaseKeys
+    ResetInputState
+End Sub
+
+' Another window of this workbook showing another sheet pauses the run without any sheet
+' event; coming back to a window on Game resumes it.
+Public Sub WindowChanged()
+    On Error Resume Next
+    If Not playing Then Exit Sub
+    If ActiveSheet Is GameSheet() Then ResumeGame Else PauseGame
 End Sub
 
 Public Sub ResumeGame()
-    If playing Then StartClock
+    On Error GoTo problem
+    If Not playing Then Exit Sub
+    UpdateKeySuppression
+    StartClock
+    Exit Sub
+problem:
+    Fail Err.Description
 End Sub
 
 ' Report the original failure even if recording the run fails as well.

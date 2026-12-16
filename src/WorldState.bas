@@ -35,6 +35,18 @@ Public Type ActorState
     SH As Double
     FlipX As Boolean
     SortOrder As Long
+    ' Controller
+    Control As Long
+    Speed As Double
+    JumpSpeed As Double
+    Range As Double
+    TargetTag As String
+    LifetimeMs As Double
+    AgeMs As Double
+    NoGravity As Boolean
+    Facing As Long          ' +1 right, -1 left
+    HomeX As Double         ' where Patrol was placed
+    BlockedX As Boolean     ' the last step ran into something across
 End Type
 
 Public Actors() As ActorState
@@ -101,6 +113,17 @@ Private Sub AddActor(ByVal row As Object)
             .SH = ComponentValue(id, prefab, "Sprite.H")
             .FlipX = ComponentValue(id, prefab, "Sprite.FlipX")
         End If
+        .Facing = IIf(.FlipX, -1, 1)
+        .HomeX = .X
+        If HasComponent(id, prefab, "Controller") Then
+            .Control = IndexOf(ComponentValue(id, prefab, "Controller.Type"), ControlTypes)
+            .Speed = ComponentValue(id, prefab, "Controller.Speed")
+            .JumpSpeed = ComponentValue(id, prefab, "Controller.JumpSpeed")
+            .Range = ComponentValue(id, prefab, "Controller.Range")
+            .TargetTag = CStr(ComponentValue(id, prefab, "Controller.TargetTag"))
+            .LifetimeMs = ComponentValue(id, prefab, "Controller.LifetimeMs")
+            .NoGravity = (.Control = ControlTopDown Or .Control = ControlPaddle Or .Control = ControlProjectile)
+        End If
     End With
     ActorIndex.Add id, n
 End Sub
@@ -143,6 +166,7 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "VY": ActorValue = Actors(i).VY
         Case "Grounded": ActorValue = Actors(i).Grounded
         Case "Alive": ActorValue = Actors(i).Alive
+        Case "FlipX": ActorValue = Actors(i).FlipX
         Case Else: Require False, field & " は読めません"
     End Select
 End Function

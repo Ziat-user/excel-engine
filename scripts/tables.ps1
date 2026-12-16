@@ -75,7 +75,7 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Controller','Type','Enum','None','','','None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile','入力や AI による標準の動き')
     ,@('Controller','Speed','Number','5','0','100','','移動の速さ（マス毎秒）')
     ,@('Controller','JumpSpeed','Number','10','0','100','','ジャンプの初速（マス毎秒）')
-    ,@('Controller','Range','Number','3','0','256','','巡回・追跡の範囲（マス）')
+    ,@('Controller','Range','Number','3','0','256','','Patrol が往復する幅と、Chase が標的を探す距離（マス）。Patrol は 0 で幅の制限なし')
     ,@('Controller','TargetTag','Tag','','','','','Chase が追う Tag')
     ,@('Controller','LifetimeMs','Integer','0','0','600000','','Projectile が消えるまでのミリ秒。0 は無期限')
     ,@('Health','HP','Integer','1','0','999999','','体力。Damage で 0 以下になると削除')

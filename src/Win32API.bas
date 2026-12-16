@@ -4,6 +4,9 @@ Option Explicit
 Public Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Public Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef value As Currency) As Long
 Public Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef value As Currency) As Long
+' Negative while the key is down. The lowest bit is unreliable and not used.
+Public Declare PtrSafe Function GetAsyncKeyState Lib "user32" (ByVal vKey As Long) As Integer
+Public Declare PtrSafe Function GetForegroundWindow Lib "user32" () As LongPtr
 
 Public Function ClockSeconds() As Double
     Static frequency As Currency
@@ -11,6 +14,23 @@ Public Function ClockSeconds() As Double
     If frequency = 0 Then QueryPerformanceFrequency frequency
     QueryPerformanceCounter value
     ClockSeconds = value / frequency
+End Function
+
+' The Application.OnKey codes that stop a key from reaching the sheet. Shift and Ctrl alone
+' never start editing, so they have none.
+Public Function OnKeyCodes(ByVal name As String) As Variant
+    Select Case name
+        Case "Left": OnKeyCodes = Array("{LEFT}")
+        Case "Up": OnKeyCodes = Array("{UP}")
+        Case "Right": OnKeyCodes = Array("{RIGHT}")
+        Case "Down": OnKeyCodes = Array("{DOWN}")
+        Case "Space": OnKeyCodes = Array(" ")
+        Case "Enter": OnKeyCodes = Array("~", "{ENTER}")
+        Case "Escape": OnKeyCodes = Array("{ESC}")
+        Case "Tab": OnKeyCodes = Array("{TAB}")
+        Case "Shift", "Ctrl": OnKeyCodes = Array()
+        Case Else: OnKeyCodes = Array(LCase$(name))
+    End Select
 End Function
 
 ' Key names usable in Input / Bindings, mapped to Windows virtual-key codes. 0 means unknown.

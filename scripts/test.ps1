@@ -26,12 +26,15 @@ function Set-TableRows($table,$rows) {
     }
     Clear-TableRows $table
     $null = $table.Resize($table.HeaderRowRange.Resize($rows.Count + 1, $width))
-    $body = $table.DataBodyRange
+    # The cells under the header, not DataBodyRange: with the selection inside an emptied
+    # table Excel counts its only row as the insert row, and writing turns it into data.
+    $body = $table.HeaderRowRange.Offset(1,0).Resize($rows.Count, $width)
     $null = $body.GetType().InvokeMember('Value2', [Reflection.BindingFlags]::SetProperty, $null, $body, (, $matrix))
 }
 # Back to one blank row, as in a new workbook.
 function Clear-TableRows($table) {
-    $table.DataBodyRange.ClearContents()
+    # A table emptied by Excel has no body, only its insert row.
+    if ($table.DataBodyRange) { $table.DataBodyRange.ClearContents() }
     $null = $table.Resize($table.HeaderRowRange.Resize(2, $table.ListColumns.Count))
 }
 function Assert-Near($actual,$expected,$case) {
@@ -357,6 +360,178 @@ Clear-TableRows $objectTable
 $null = Invoke-With SetManualClock $false
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'physics rows removed'
 
+# --- Stage 2: input and controllers -------------------------------------------------------
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+function Set-Held([string[]]$actions) {
+    $null = Invoke-Macro ClearInjectedActions
+    foreach ($a in $actions) { $null = Invoke-With2 InjectAction $a $true }
+}
+function Get-DownCount([string]$action) { Invoke-With ActionDownCount $action }
+Set-TableRows $objectTable @(
+    ,@('Floor','Main','床','','',$true,'Ground',10.5,12,0)
+    ,@('Hero','Main','主人公','','',$true,'Player',3,11,0)
+    ,@('Walker','Main','見下ろし','','',$true,'Player',10,3,0)
+    ,@('Bat','Main','パドル','','',$true,'Paddle',17,6,0)
+    ,@('Guard','Main','巡回','','',$true,'Enemy',10,8,0)
+    ,@('Post','Main','杭','','',$true,'Wall',13.5,8,0)
+    ,@('Hunter','Main','追跡','','',$true,'Enemy',16,3,0)
+    ,@('Idler','Main','範囲外','','',$true,'Enemy',16,1,0)
+    ,@('Bait','Main','標的','','',$true,'Bait',16,7,0)
+    ,@('Arrow','Main','矢','','',$true,'Shot',10,10,0)
+)
+Set-TableRows $overrideTable @(
+    @('Floor','Body','Type','Static'), @('Floor','Body','W',20)
+    @('Hero','Body','Type','Dynamic'), @('Hero','Controller','Type','Platformer'), @('Hero','Controller','Speed',5), @('Hero','Controller','JumpSpeed',10)
+    @('Walker','Body','Type','Dynamic'), @('Walker','Controller','Type','TopDown'), @('Walker','Controller','Speed',4)
+    @('Bat','Body','Type','Kinematic'), @('Bat','Body','Bounds','Clamp'), @('Bat','Controller','Type','Paddle'), @('Bat','Controller','Speed',10)
+    @('Guard','Body','Type','Dynamic'), @('Guard','Body','GravityScale',0), @('Guard','Controller','Type','Patrol'), @('Guard','Controller','Speed',2), @('Guard','Controller','Range',5)
+    ,@('Post','Body','Type','Static')
+    @('Hunter','Body','Type','Kinematic'), @('Hunter','Controller','Type','Chase'), @('Hunter','Controller','Speed',3), @('Hunter','Controller','Range',6), @('Hunter','Controller','TargetTag','Bait')
+    @('Idler','Body','Type','Kinematic'), @('Idler','Controller','Type','Chase'), @('Idler','Controller','Speed',3), @('Idler','Controller','Range',2), @('Idler','Controller','TargetTag','Bait')
+    ,@('Bait','Sprite','SpriteID','Box')
+    @('Arrow','Body','Type','Kinematic'), @('Arrow','Sprite','FlipX',$true), @('Arrow','Controller','Type','Projectile'), @('Arrow','Controller','Speed',10), @('Arrow','Controller','LifetimeMs',200)
+)
+Assert-Valid 'シーン 1 ・オブジェクト 10 ・ルール 0' 'controller scene'
+$homeTab.Activate()
+$null = Invoke-With PlayScene 'Main'
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'controller scene plays'
+# The scene's keys are kept away from the sheet while it plays (Enter has two codes).
+Assert-Equal (Invoke-Macro SuppressedKeys) '{LEFT}|a|{RIGHT}|d|{UP}|w|{DOWN}|s| |z|~|{ENTER}' 'bound keys suppressed'
+# Arrows also with Shift, Ctrl and both; the other 7 codes with Shift: 5 x 4 + 7 x 2.
+Assert-Equal (Invoke-Macro SuppressedCount) 34 'shift and ctrl forms suppressed'
+# Kept outside VBA too, so opening the workbook after a VBA reset can give them back.
+Assert-Equal ((Invoke-Macro RememberedKeys).Split('|').Count) 34 'suppressed keys remembered'
+
+# Projectile: starts still, faces left (FlipX), flies at Speed and vanishes after 200 ms.
+# Chase: Hunter heads straight down to Bait 4 units away; Idler's Range 2 does not reach it.
+$null = Invoke-With StepScene 5
+Assert-Near (Get-Actor Arrow X) 9 'projectile flies the way it faces'
+Assert-Equal (Get-Actor Arrow Alive) 'True' 'projectile alive before its lifetime'
+Assert-Near (Get-Actor Hunter Y) 3.3 'chaser moves toward its target'
+Assert-Near (Get-Actor Hunter X) 16 'chaser goes straight at its target'
+Assert-Near (Get-Actor Idler Y) 1 'target out of range'
+$null = Invoke-With StepScene 5
+Assert-Equal (Get-Actor Arrow Alive) 'False' 'projectile gone after its lifetime'
+Assert-Near (Get-Actor Arrow X) 8 'projectile moves through its last step'
+
+# Platformer, TopDown and Paddle all follow MoveRight.
+Set-Held @('MoveRight')
+$null = Invoke-With StepScene 25
+Assert-Near (Get-Actor Hero X) 5.5 'platformer walks right'
+Assert-Equal (Get-Actor Hero FlipX) 'False' 'platformer faces right'
+Assert-Near (Get-Actor Hero Y) 11 'platformer stays on the floor'
+Assert-Near (Get-Actor Walker X) 12 'top-down walks right'
+Assert-Near (Get-Actor Walker Y) 3 'top-down ignores gravity'
+Assert-Near (Get-Actor Bat X) 20 'paddle stops at the world edge'
+Assert-Near (Get-Actor Bat VY) 0 'paddle moves only across'
+Set-Held @('MoveLeft')
+$null = Invoke-With StepScene 10
+Assert-Near (Get-Actor Hero X) 4.5 'platformer walks left'
+Assert-Equal (Get-Actor Hero FlipX) 'True' 'platformer faces left'
+
+# One frame of three steps sees one Down; the jump starts at -10 and gravity adds 0.4 a step.
+Set-Held @('Jump')
+$null = Invoke-With StepScene 3
+Assert-Equal (Get-DownCount Jump) 1 'one ActionDown in a frame of three steps'
+Assert-Near (Get-Actor Hero VY) -8.8 'jumped once'
+Assert-Equal (Get-Actor Hero Grounded) 'False' 'in the air'
+$null = Invoke-With StepScene 3
+Assert-Equal (Get-DownCount Jump) 1 'holding Jump does not fire again'
+Set-Held @()
+$null = Invoke-With StepScene 1
+Set-Held @('Jump')
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-DownCount Jump) 2 'pressing again fires again'
+# Without a second jump VY keeps rising by 0.4 a step: -8.8, then 3 + 1 + 1 more steps.
+Assert-Near (Get-Actor Hero VY) -6.8 'no second jump in the air'
+Set-Held @()
+$null = Invoke-With StepScene 100
+Assert-Equal (Get-Actor Hero Grounded) 'True' 'landed'
+Assert-Near (Get-Actor Hero Y) 11 'back on the floor'
+
+# TopDown moves in eight directions at one speed.
+$root = 4 / [Math]::Sqrt(2)
+foreach ($case in @(
+    @(@('MoveRight'), 4, 0), @(@('MoveLeft'), -4, 0), @(@('MoveDown'), 0, 4), @(@('MoveUp'), 0, -4),
+    @(@('MoveRight','MoveDown'), $root, $root), @(@('MoveRight','MoveUp'), $root, -$root),
+    @(@('MoveLeft','MoveDown'), -$root, $root), @(@('MoveLeft','MoveUp'), -$root, -$root),
+    @(@('MoveLeft','MoveRight'), 0, 0))) {
+    Set-Held $case[0]
+    $null = Invoke-With StepScene 1
+    $name = $case[0] -join '+'
+    Assert-Near (Get-Actor Walker VX) $case[1] "top-down VX for $name"
+    Assert-Near (Get-Actor Walker VY) $case[2] "top-down VY for $name"
+}
+
+# Injected actions outlast Retry until cleared.
+Set-Held @('MoveUp')
+$null = Invoke-Macro Retry
+Assert-Equal (Invoke-Macro InjectedCount) 1 'injection survives Retry'
+$null = Invoke-Macro ClearInjectedActions
+Assert-Equal (Invoke-Macro InjectedCount) 0 'injection cleared'
+# A body placed on the floor can jump on the very first step.
+Set-Held @('Jump')
+$null = Invoke-Macro Retry
+$null = Invoke-With StepScene 1
+Assert-Near (Get-Actor Hero VY) -9.6 'jump on the first step of a run'
+# Only bound actions count.
+Set-Held @('Teleport')
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-DownCount Teleport) 0 'unbound action ignored'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-Macro Retry
+
+# Patrol turns back at the post (its face at 13, so the guard stops at 12.5) and at 10 - 5.
+# A blocked step leaves VX at 0 for a step, so a turn is a sign change between moving steps.
+$turns = @()
+$heading = 0
+for ($n = 0; $n -lt 320 -and $turns.Count -lt 2; $n++) {
+    $null = Invoke-With StepScene 1
+    $sign = [Math]::Sign([double](Get-Actor Guard VX))
+    if ($sign -ne 0) {
+        if ($heading -ne 0 -and $sign -ne $heading) { $turns += [double](Get-Actor Guard X) }
+        $heading = $sign
+    }
+}
+Assert-Equal $turns.Count 2 'patrol turned twice'
+if ($turns[0] -lt 12.4 -or $turns[0] -gt 12.5) { throw "patrol turned at $($turns[0]), not at the post" }
+if ($turns[1] -lt 4.95 -or $turns[1] -gt 5.05) { throw "patrol turned at $($turns[1]), not at its range" }
+
+# Leaving the Game tab, another workbook and Stop all give the keys back.
+$other = $excel.Workbooks.Add()
+Assert-Equal (Invoke-Macro SuppressedKeys) '' 'keys back while another workbook is active'
+$other.Close($false)
+$wb.Activate()
+$null = Invoke-Macro ResumeGame
+if ((Invoke-Macro SuppressedKeys) -eq '') { throw 'keys not suppressed again on return' }
+$null = Invoke-Macro StopGame
+Assert-Equal (Invoke-Macro SuppressedKeys) '' 'keys back after Stop'
+Assert-Equal (Invoke-Macro RememberedKeys) '' 'nothing left to give back after Stop'
+$null = Invoke-With PlayScene 'Main'
+$debug.Activate()
+Assert-Equal (Invoke-Macro SuppressedKeys) '' 'keys back after leaving the Game tab'
+# An error ends the run and gives the keys back too.
+$null = Invoke-With PlayScene 'Main'
+$null = Invoke-With StepScene 0
+Assert-Equal (Invoke-Macro SuppressedKeys) '' 'keys back after an error'
+Assert-Equal (Get-LastLog) 'Main|Error' 'error logged'
+
+# A Controller needs a moving body; Platformer needs Dynamic; Chase needs a target.
+foreach ($case in @(
+    @(@(@('Rock','Body','Type','Static'), @('Rock','Controller','Type','Paddle')), 'controller on a static body'),
+    @(@(@('Rock','Body','Type','Kinematic'), @('Rock','Controller','Type','Platformer')), 'platformer on a kinematic body'),
+    @(@(@('Rock','Body','Type','Kinematic'), @('Rock','Controller','Type','Chase')), 'chase without a target'),
+    @(@(,@('Rock','Controller','Type','TopDown')), 'controller without a body'))) {
+    Set-TableRows $objectTable @(,@('Rock','Main','','','',$true,'',5,5,0))
+    Set-TableRows $overrideTable $case[0]
+    Assert-Rejected Hierarchy B6 $case[1]
+}
+Clear-TableRows $overrideTable
+Clear-TableRows $objectTable
+$null = Invoke-With SetManualClock $false
+Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'controller rows removed'
+
 # --- A copy saved during play reopens on Home ------------------------------------------------
 Start-Budget 200
 $game.Activate()
@@ -378,4 +553,4 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 1 tests passed'
+Write-Output 'Stage 2 tests passed'

@@ -52,6 +52,7 @@ Public Sub LoadProject()
     Set PrefabDefaults = LoadComponentValues("Prefabs", "Defaults", "PrefabID")
     LoadObjects
     Set ObjectOverrides = LoadComponentValues("Components", "Overrides", "ObjectID")
+    CheckControllers
     LoadVariables
     LoadLabels
     LoadHud
@@ -377,6 +378,27 @@ Private Sub LoadObjects()
                 walk = CStr(Objects(walk)("ParentID"))
                 hops = hops + 1
             Loop
+        End If
+    Next
+End Sub
+
+' A Controller sets the velocity of a moving body; Platformer and Patrol also need gravity
+' and grounding, and Chase needs something to chase. Reported on the object's ID cell.
+Private Sub CheckControllers()
+    Dim key As Variant, row As Object, prefab As String, kind As String, body As String
+    For Each key In Objects.Keys
+        Set row = Objects(key)
+        prefab = CStr(row("PrefabID"))
+        If HasComponent(CStr(key), prefab, "Controller") Then
+            kind = ComponentValue(CStr(key), prefab, "Controller.Type")
+            If kind <> "None" Then
+                RequireAt kind <> "GridTurn", row, "ID", "Controller の GridTurn は Turn モードと一緒に対応する予定で、まだ使えません"
+                RequireAt HasComponent(CStr(key), prefab, "Body"), row, "ID", key & " の Controller には Body が必要です"
+                body = ComponentValue(CStr(key), prefab, "Body.Type")
+                RequireAt body = "Dynamic" Or body = "Kinematic", row, "ID", key & " の Controller は Body.Type が Dynamic か Kinematic のときだけ使えます"
+                If kind = "Platformer" Or kind = "Patrol" Then RequireAt body = "Dynamic", row, "ID", key & " の " & kind & " は重力を使うので Body.Type を Dynamic にしてください"
+                If kind = "Chase" Then RequireAt Len(CStr(ComponentValue(CStr(key), prefab, "Controller.TargetTag"))) > 0, row, "ID", key & " の Chase には Controller.TargetTag が必要です"
+            End If
         End If
     Next
 End Sub

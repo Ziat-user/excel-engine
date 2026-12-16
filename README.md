@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。計画と進み具合は [v2 実装計画](docs/v2実装計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 1）
+## 現在の状態（段階 2）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には空の 2D シーン **Main** の起動ボタンと「全体を検証」があります。
 
@@ -11,7 +11,9 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **物理** — Static・Dynamic・Kinematic・Trigger の 4 種の Body。重力、Drag、反発、世界の端での Clamp・Bounce・Destroy、接地判定があります。薄い壁を速い物体がすり抜けないよう、移動をシーンで最も薄い物体の幅ずつに分けて当たりを調べます。
 - **Debug の PlayLog と Profiler** — Stop、Retry、タブの切り替えで終わったプレイを 1 行ずつ記録し、Profiler には直近のプレイの物理と描画の時間を書きます。
 
-入力、Controller による動き、ルールの実行はまだありません。1 シーンに置ける個体は 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
+- **入力と Controller** — Input の Bindings のキーで操作します。Controller は Platformer、TopDown、Paddle、Patrol、Chase、Projectile の 6 種です。プレイ中は Bindings のキーを Excel に渡さないので、英字や矢印を押してもセルは編集されません。Stop、タブやブックの切り替え、ブックを閉じるときに元に戻します。
+
+ルールの実行と GridTurn はまだありません。1 シーンに置ける個体は 128 個までです。表の列は計画の第 3 節のとおりで、1.0 の [表の仕様](docs/TABLES.md) とは互換がありません。
 
 ## 再生成と検証
 
