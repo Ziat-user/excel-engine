@@ -170,7 +170,6 @@ try {
         @('Scene','マップと配置の編集画面は段階 4 で作ります。'),
         @('Inspector','個体の実効値の確認と上書きは段階 6 で作ります。'),
         @('Functions','2.0 のランタイムは数式を読みません。このシートを残すかは未決です。'),
-        @('Profiler','処理時間の計測は段階 1 で作ります。'),
         @('CopilotGuide','Copilot 向けの表の説明は段階 6 で Schema と命令一覧から生成します。')
     )) { Set-Label $wb.Sheets.Item($note[0]) 'B4:H4' $note[1] }
     foreach ($surface in 'Home','Game') {

@@ -1,0 +1,212 @@
+Option Explicit
+
+' Axis-aligned boxes that do not rotate. Each mover moves in strides, X first and then Y, and
+' stops at the nearest solid face it reaches. A stride is never longer than the thinnest
+' body in the scene, so no body can step over another.
+' Bounces slower than this stop, so a body coming to rest does not jitter forever.
+Private Const RestSpeed As Double = 0.5
+' Speeds are capped so a body falling forever does not need ever more strides.
+Public Const MaxSpeed As Double = 100
+' Faces closer than this count as touching.
+Private Const Contact As Double = 0.000001
+Private stride As Double
+
+' Called by ResetWorld once the actors exist.
+Public Sub PreparePhysics()
+    Dim i As Long
+    stride = 0.5
+    For i = 1 To ActorCount
+        If Actors(i).HasBody Then
+            If Actors(i).BW < stride Then stride = Actors(i).BW
+            If Actors(i).BH < stride Then stride = Actors(i).BH
+        End If
+    Next
+End Sub
+
+Public Sub StepPhysics(ByVal dt As Double)
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Actors(i).Alive And Actors(i).HasBody Then
+            If Actors(i).BodyKind <> BodyStatic Then MoveBody i, dt
+        End If
+    Next
+End Sub
+
+Private Sub MoveBody(ByVal i As Long, ByVal dt As Double)
+    Dim strides As Long, s As Long, reach As Double, factor As Double
+    If Actors(i).BodyKind = BodyDynamic Then
+        ' Drag first, as a factor that never reaches 0, so even strong drag leaves gravity.
+        If Actors(i).Drag > 0 Then
+            factor = 1 / (1 + Actors(i).Drag * dt)
+            Actors(i).VX = Actors(i).VX * factor
+            Actors(i).VY = Actors(i).VY * factor
+        End If
+        Actors(i).VY = Actors(i).VY + Gravity * Actors(i).GravityScale * dt
+    End If
+    Actors(i).VX = Capped(Actors(i).VX)
+    Actors(i).VY = Capped(Actors(i).VY)
+    reach = Abs(Actors(i).VX * dt)
+    If Abs(Actors(i).VY * dt) > reach Then reach = Abs(Actors(i).VY * dt)
+    strides = -Int(-reach / stride)
+    If strides < 1 Then strides = 1
+    ' Each stride uses the current velocity, so a bounce mid-step turns the rest of the move.
+    For s = 1 To strides
+        MoveAxis i, Actors(i).VX * dt / strides, True
+        MoveAxis i, Actors(i).VY * dt / strides, False
+        KeepInWorld i
+        If Not Actors(i).Alive Then Exit Sub
+    Next
+    Actors(i).Grounded = Supported(i)
+End Sub
+
+Private Function Capped(ByVal speed As Double) As Double
+    Capped = speed
+    If Capped > MaxSpeed Then Capped = MaxSpeed
+    If Capped < -MaxSpeed Then Capped = -MaxSpeed
+End Function
+
+' Which bodies stop a mover: Dynamic bodies hit every other solid body, Kinematic bodies
+' only Static ones, and Triggers pass through everything.
+Private Function Blocks(ByVal mover As Long, ByVal other As Long) As Boolean
+    If other = mover Then Exit Function
+    If Not Actors(other).Alive Or Not Actors(other).HasBody Then Exit Function
+    If Actors(other).BodyKind = BodyTrigger Then Exit Function
+    Select Case Actors(mover).BodyKind
+        Case BodyDynamic: Blocks = True
+        Case BodyKinematic: Blocks = (Actors(other).BodyKind = BodyStatic)
+    End Select
+End Function
+
+' Touching faces do not overlap.
+Public Function Overlaps(ByVal a As Long, ByVal b As Long) As Boolean
+    Overlaps = Abs(Actors(a).X - Actors(b).X) < (Actors(a).BW + Actors(b).BW) / 2 - Contact _
+        And Abs(Actors(a).Y - Actors(b).Y) < (Actors(a).BH + Actors(b).BH) / 2 - Contact
+End Function
+
+Private Sub MoveAxis(ByVal i As Long, ByVal delta As Double, ByVal horizontal As Boolean)
+    Dim j As Long, hit As Boolean, stopAt As Double, edge As Double
+    If delta = 0 Then Exit Sub
+    If horizontal Then Actors(i).X = Actors(i).X + delta Else Actors(i).Y = Actors(i).Y + delta
+    If Actors(i).BodyKind = BodyTrigger Then Exit Sub
+    ' Stop at the nearest face among everything entered, whatever the table order.
+    For j = 1 To ActorCount
+        If Blocks(i, j) Then
+            If Overlaps(i, j) Then
+                If horizontal Then
+                    edge = Actors(j).X - Sgn(delta) * (Actors(i).BW + Actors(j).BW) / 2
+                Else
+                    edge = Actors(j).Y - Sgn(delta) * (Actors(i).BH + Actors(j).BH) / 2
+                End If
+                If Not hit Then
+                    stopAt = edge
+                ElseIf (edge - stopAt) * Sgn(delta) < 0 Then
+                    stopAt = edge
+                End If
+                hit = True
+            End If
+        End If
+    Next
+    If hit Then
+        If horizontal Then
+            Actors(i).X = stopAt
+            Actors(i).VX = Rebound(Actors(i).VX, Actors(i).Bounce)
+        Else
+            Actors(i).Y = stopAt
+            Actors(i).VY = Rebound(Actors(i).VY, Actors(i).Bounce)
+        End If
+    End If
+    If Actors(i).BodyKind = BodyKinematic Then Carry i, horizontal, Sgn(delta)
+End Sub
+
+' A Kinematic body pushes the Dynamic bodies it enters out of its way.
+Private Sub Carry(ByVal mover As Long, ByVal horizontal As Boolean, ByVal direction As Long)
+    Dim j As Long
+    For j = 1 To ActorCount
+        If j <> mover And Actors(j).Alive And Actors(j).HasBody Then
+            If Actors(j).BodyKind = BodyDynamic Then
+                If Overlaps(mover, j) Then
+                    If horizontal Then
+                        Actors(j).X = Actors(mover).X + direction * (Actors(mover).BW + Actors(j).BW) / 2
+                    Else
+                        Actors(j).Y = Actors(mover).Y + direction * (Actors(mover).BH + Actors(j).BH) / 2
+                    End If
+                End If
+            End If
+        End If
+    Next
+End Sub
+
+' A perfectly elastic body (Bounce 1) keeps every speed.
+Private Function Rebound(ByVal speed As Double, ByVal bounce As Double) As Double
+    Rebound = -speed * bounce
+    If bounce < 1 And Abs(Rebound) < RestSpeed Then Rebound = 0
+End Function
+
+' Standing on a solid body or on the floor of the world.
+Private Function Supported(ByVal i As Long) As Boolean
+    Dim j As Long, bottom As Double
+    bottom = Actors(i).Y + Actors(i).BH / 2
+    If Actors(i).Bounds = BoundsClamp Or Actors(i).Bounds = BoundsBounce Then
+        If bottom >= WorldH + 0.5 - Contact Then
+            Supported = True
+            Exit Function
+        End If
+    End If
+    If Actors(i).BodyKind = BodyTrigger Then Exit Function
+    For j = 1 To ActorCount
+        If Blocks(i, j) Then
+            If Abs(bottom - (Actors(j).Y - Actors(j).BH / 2)) <= Contact * 10 Then
+                If Abs(Actors(i).X - Actors(j).X) < (Actors(i).BW + Actors(j).BW) / 2 - Contact Then
+                    Supported = True
+                    Exit Function
+                End If
+            End If
+        End If
+    Next
+End Function
+
+' The world spans 0.5 to WorldW + 0.5 across and 0.5 to WorldH + 0.5 down.
+Private Sub KeepInWorld(ByVal i As Long)
+    If Actors(i).Bounds = BoundsNone Then Exit Sub
+    If Actors(i).Bounds = BoundsDestroy Then
+        ' Removed once wholly outside.
+        If Actors(i).X + Actors(i).BW / 2 <= 0.5 Or Actors(i).X - Actors(i).BW / 2 >= WorldW + 0.5 _
+            Or Actors(i).Y + Actors(i).BH / 2 <= 0.5 Or Actors(i).Y - Actors(i).BH / 2 >= WorldH + 0.5 Then Actors(i).Alive = False
+        Exit Sub
+    End If
+    KeepOnAxis Actors(i).X, Actors(i).VX, Actors(i).BW, WorldW, Actors(i).Bounds
+    KeepOnAxis Actors(i).Y, Actors(i).VY, Actors(i).BH, WorldH, Actors(i).Bounds
+End Sub
+
+' Clamp stops at the edge. Bounce mirrors the overshoot back inside, so no distance is lost.
+' A body wider than the world stays centered.
+Private Sub KeepOnAxis(ByRef pos As Double, ByRef speed As Double, ByVal size As Double, ByVal span As Double, ByVal mode As Long)
+    Dim low As Double, high As Double
+    low = 0.5 + size / 2
+    high = span + 0.5 - size / 2
+    If low > high Then
+        pos = (span + 1) / 2
+        speed = 0
+        Exit Sub
+    End If
+    If pos < low Then
+        If mode = BoundsBounce Then
+            pos = 2 * low - pos
+            speed = Abs(speed)
+        Else
+            pos = low
+            If speed < 0 Then speed = 0
+        End If
+    ElseIf pos > high Then
+        If mode = BoundsBounce Then
+            pos = 2 * high - pos
+            speed = -Abs(speed)
+        Else
+            pos = high
+            If speed > 0 Then speed = 0
+        End If
+    End If
+    ' An overshoot longer than the free span ends at the edge.
+    If pos < low Then pos = low
+    If pos > high Then pos = high
+End Sub

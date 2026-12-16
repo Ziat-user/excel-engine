@@ -7,10 +7,25 @@ Public inFrame As Boolean
 Public StepCount As Long
 Private clockOn As Boolean, pending As Boolean, due As Date, callbackName As String
 Private prior As Double, accumulator As Double, stepSeconds As Double, stepMs As Long, maxSteps As Long
-' Automated tests must not call into Excel while the loop runs, so they set a budget: every
-' run then stops by itself after that many milliseconds, however often activation events
-' restart the clock. OnTime fires up to a second late, so the budget counts from the first frame.
-Private budgetMs As Long, runBudget As Long, stopAt As Double
+' Automated tests must not call into Excel while the loop runs. They either set a budget, so
+' every run stops by itself after that many milliseconds however often activation events
+' restart it, or switch the clock to manual and advance with StepScene.
+' OnTime fires up to a second late, so the budget counts from the first frame.
+Private budgetMs As Long, runBudget As Long, stopAt As Double, manualClock As Boolean
+' Profiler totals for the current run, in seconds.
+Private frames As Long, physicsTime As Double, drawTime As Double, maxDraw As Double
+
+' Called by BeginRun: the step length of the scene and fresh profiler totals.
+Public Sub PrepareClock(ByVal sceneID As String)
+    stepMs = Scenes(sceneID)("StepMs")
+    stepSeconds = stepMs / 1000
+    maxSteps = Scenes(sceneID)("MaxSteps")
+    StepCount = 0
+    frames = 0
+    physicsTime = 0
+    drawTime = 0
+    maxDraw = 0
+End Sub
 
 ' If the OnTime entry cannot be withdrawn, it still fires later; PumpFrame then finds
 ' pending False and returns at once, so clearing pending is what stops the clock.
@@ -22,7 +37,7 @@ Public Sub CancelClock()
 End Sub
 
 Private Function CanRunClock() As Boolean
-    If Not playing Or sceneMode <> "Realtime" Then Exit Function
+    If Not playing Or sceneMode <> "Realtime" Or manualClock Then Exit Function
     If Not ActiveWorkbook Is ThisWorkbook Then Exit Function
     CanRunClock = ActiveSheet Is GameSheet()
 End Function
@@ -30,9 +45,6 @@ End Function
 Public Sub StartClock()
     CancelClock
     If Not CanRunClock() Then Exit Sub
-    stepMs = Scenes(sceneNow)("StepMs")
-    stepSeconds = stepMs / 1000
-    maxSteps = Scenes(sceneNow)("MaxSteps")
     clockOn = True
     runBudget = budgetMs
     stopAt = 0
@@ -62,13 +74,17 @@ Public Sub PumpFrame()
             clockOn = False
             Exit Do
         End If
-        ' Sleep only until the next step is due.
-        wait = CLng((stepSeconds - accumulator) * 1000)
-        If wait < 1 Then wait = 1
-        If wait > stepMs Then wait = stepMs
-        Sleep wait
+        ' Count the time the last frame took to draw before deciding how long to sleep.
         t = ClockSeconds()
         accumulator = accumulator + t - prior
+        prior = t
+        If accumulator < stepSeconds Then
+            wait = CLng((stepSeconds - accumulator) * 1000)
+            If wait < 1 Then wait = 1
+            Sleep wait
+            t = ClockSeconds()
+            accumulator = accumulator + t - prior
+        End If
         ' After a stall, catch up at most MaxSteps steps and drop the rest.
         If accumulator > stepSeconds * maxSteps Then accumulator = stepSeconds * maxSteps
         prior = t
@@ -77,6 +93,7 @@ Public Sub PumpFrame()
             accumulator = accumulator - stepSeconds
             StepWorld
         Loop
+        If clockOn And playing Then DrawFrame
         If stopAt > 0 And t >= stopAt Then clockOn = False
         If clockOn And playing Then DoEvents
     Loop
@@ -87,13 +104,106 @@ problem:
     Fail Err.Description
 End Sub
 
-' One fixed step of the world. Physics, behaviors and rules join here in later stages.
+' One fixed step of the world. Behaviors and rules join here in later stages.
 Public Sub StepWorld()
+    Dim t As Double
+    If Not playing Then Exit Sub
+    t = ClockSeconds()
+    StepPhysics stepSeconds
+    physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1
 End Sub
 
+Public Sub DrawFrame()
+    Dim t As Double, spent As Double
+    t = ClockSeconds()
+    RenderFrame
+    spent = ClockSeconds() - t
+    drawTime = drawTime + spent
+    If spent > maxDraw Then maxDraw = spent
+    frames = frames + 1
+End Sub
+
+' Advance a playing scene by n steps at once and draw the result. Tests use it with the
+' manual clock, so no frame loop runs at the same time.
+Public Sub StepScene(ByVal n As Long)
+    Dim i As Long
+    On Error GoTo problem
+    Require playing, "プレイ中のシーンがありません"
+    Require Not inFrame, "時計が動いている間は StepScene を使えません"
+    Require n >= 1, "StepScene のステップ数は 1 以上です"
+    For i = 1 To n
+        StepWorld
+    Next
+    DrawFrame
+    Exit Sub
+problem:
+    Fail Err.Description
+End Sub
+
+' Replace the Profiler row with this run's totals. It is a diagnostic: a broken Profiler
+' table is reported in Debug but never keeps a run from ending.
+Public Sub RecordProfile(ByVal sceneID As String)
+    Dim tbl As ListObject
+    On Error GoTo problem
+    Set tbl = TableOf("Profiler", "Measurements", "SceneID Actors Frames Steps AvgPhysicsMs AvgDrawMs MaxDrawMs")
+    Do While tbl.ListRows.Count > 1
+        tbl.ListRows(tbl.ListRows.Count).Delete
+    Loop
+    If tbl.ListRows.Count = 0 Then tbl.ListRows.Add
+    With tbl.DataBodyRange
+        WriteText .Cells(1, 1), sceneID
+        .Cells(1, 2).Resize(1, 6).Value2 = Array(ActorCount, frames, StepCount, PerCall(physicsTime, StepCount), PerCall(drawTime, frames), Round(maxDraw * 1000, 3))
+    End With
+    Exit Sub
+problem:
+    FailAddress = ""
+    ShowStatus "Profiler に記録できません: " & Err.Description
+End Sub
+
+Private Function PerCall(ByVal seconds As Double, ByVal count As Long) As Double
+    If count > 0 Then PerCall = Round(seconds * 1000 / count, 3)
+End Function
+
+' For the performance measurement: run n frames of one step each, drawing every frame, and
+' return (frames, avgPhysicsMs, avgDrawMs, maxDrawMs, avgFrameMs). A frame includes the DoEvents
+' in which Excel repaints the sheet. Stop or Retry during the measurement ends it.
+Public Function MeasureFrames(ByVal n As Long) As Variant
+    Dim i As Long, t As Double, serial As Long
+    Require playing, "プレイ中のシーンがありません"
+    Require Not inFrame, "時計が動いている間は計測できません"
+    Require n >= 1, "計測するフレーム数は 1 以上です"
+    serial = RunSerial
+    ' DoEvents runs inside: closing the workbook meanwhile must wait, as for the frame loop.
+    inFrame = True
+    On Error GoTo problem
+    frames = 0
+    physicsTime = 0
+    drawTime = 0
+    maxDraw = 0
+    StepCount = 0
+    t = ClockSeconds()
+    For i = 1 To n
+        If Not playing Or RunSerial <> serial Then Exit For
+        StepWorld
+        DrawFrame
+        DoEvents
+    Next
+    inFrame = False
+    MeasureFrames = Array(frames, PerCall(physicsTime, StepCount), PerCall(drawTime, frames), Round(maxDraw * 1000, 3), PerCall(ClockSeconds() - t, frames))
+    Exit Function
+problem:
+    inFrame = False
+    Err.Raise Err.Number, , Err.Description
+End Function
+
 Public Sub SetClockBudget(ByVal ms As Long)
     budgetMs = ms
+End Sub
+
+Public Sub SetManualClock(ByVal manual As Boolean)
+    manualClock = manual
+    If manual Then CancelClock
 End Sub
 
 Public Function ClockActive() As Boolean

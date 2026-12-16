@@ -34,6 +34,8 @@ Public Const Scopes As String = "Game|Scene"
 Public Const Operators As String = "EQ|NE|LT|LE|GT|GE"
 Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnCollisionEnter|OnTriggerEnter|OnInteract|OnChoice|OnTimer|OnDestroy"
 Public Const RuleActions As String = "SetVariable|AddVariable|SetFlag|ClearFlag|SetVelocity|AddVelocity|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|PlaySE|PlayBGM|StopBGM|PlayAnim|SetSprite|CameraShake|ShowText|ShowDialogue|SetTimer|LoadScene|Win|GameOver"
+' Stage 1 measured 50 FPS with 64 colliding bodies and 36 FPS with 128 (docs/v2実装計画.md 4.4).
+Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
 Private Const MaxViewH As Long = 48
 
@@ -59,6 +61,57 @@ Public Sub LoadProject()
     CheckSceneReferences
     ProjectReady = True
 End Sub
+
+' Effective component values: Schema default, then the prefab, then the object's override.
+' An object has a component only if its prefab or its overrides name it.
+Public Function HasComponent(ByVal objectID As String, ByVal prefabID As String, ByVal component As String) As Boolean
+    HasComponent = NamesComponent(ObjectOverrides, objectID, component) Or NamesComponent(PrefabDefaults, prefabID, component)
+End Function
+
+Private Function NamesComponent(ByVal values As Object, ByVal owner As String, ByVal component As String) As Boolean
+    Dim key As Variant
+    If Len(owner) = 0 Then Exit Function
+    If Not values.Exists(owner) Then Exit Function
+    For Each key In values(owner).Keys
+        If Left$(key, Len(component) + 1) = component & "." Then
+            NamesComponent = True
+            Exit Function
+        End If
+    Next
+End Function
+
+Public Function ComponentValue(ByVal objectID As String, ByVal prefabID As String, ByVal key As String) As Variant
+    If Len(objectID) > 0 Then
+        If ObjectOverrides.Exists(objectID) Then
+            If ObjectOverrides(objectID).Exists(key) Then
+                ComponentValue = ObjectOverrides(objectID)(key)
+                Exit Function
+            End If
+        End If
+    End If
+    If Len(prefabID) > 0 Then
+        If PrefabDefaults.Exists(prefabID) Then
+            If PrefabDefaults(prefabID).Exists(key) Then
+                ComponentValue = PrefabDefaults(prefabID)(key)
+                Exit Function
+            End If
+        End If
+    End If
+    ComponentValue = Schema(key)("Default")
+End Function
+
+' An object is active only if it and every ancestor are.
+Public Function ObjectActive(ByVal objectID As String) As Boolean
+    Dim walk As String, hops As Long
+    walk = objectID
+    Do While Len(walk) > 0 And hops <= Objects.Count
+        If Not Objects.Exists(walk) Then Exit Function
+        If Not Objects(walk)("Active") Then Exit Function
+        walk = CStr(Objects(walk)("ParentID"))
+        hops = hops + 1
+    Loop
+    ObjectActive = True
+End Function
 
 Public Function ProjectSummary() As String
     ProjectSummary = "シーン " & Scenes.Count & " ・オブジェクト " & Objects.Count & " ・ルール " & Rules.Count
@@ -113,8 +166,8 @@ Private Sub LoadScenes()
         NumberField row, "Gravity", -100, 100
         NumberField row, "StepMs", 10, 50, True
         NumberField row, "MaxSteps", 1, 12, True
-        ' xorshift never leaves the zero state, so the seed starts at 1.
-        NumberField row, "Seed", 1, 2147483647, True
+        ' The Park-Miller generator works modulo 2^31 - 1 and never leaves the zero state.
+        NumberField row, "Seed", 1, 2147483646, True
         IdField row, "BGM", False
         BoolField row, "AudioEnabled"
         RgbOf row, "BG"
@@ -208,6 +261,10 @@ Private Sub LoadSchema()
             NumberField row, "Min", -1000000, 1000000, spec(0) = "Integer"
             NumberField row, "Max", -1000000, 1000000, spec(0) = "Integer"
             RequireAt row("Min") <= row("Max"), row, "Max", "Max は Min 以上にしてください"
+            ' Physics strides by the thinnest body, so sizes keep a floor.
+            If IsOneOf(key, "Body.W|Body.H|Sprite.W|Sprite.H") Then RequireAt row("Min") >= 0.05, row, "Min", key & " の Min は 0.05 以上にしてください"
+            ' A bounce above 1 would speed a body up past the stride it was given.
+            If key = "Body.Bounce" Then RequireAt row("Max") <= 1, row, "Max", key & " の Max は 1 以下にしてください"
         Else
             RequireAt IsEmpty(row("Min")), row, "Min", key & " に Min は指定できません"
             RequireAt IsEmpty(row("Max")), row, "Max", key & " に Max は指定できません"
@@ -284,8 +341,10 @@ End Function
 
 Private Sub LoadObjects()
     Dim row As Object, id As String, folded As Object, scene As Object, key As Variant, walk As String, hops As Long
+    Dim perScene As Object
     Set Objects = Dict()
     Set folded = Dict()
+    Set perScene = Dict()
     For Each row In RowsOf("Hierarchy", "GameObjects", "ID SceneID Name ParentID PrefabID Active Tag X Y SortOrder")
         id = IdField(row, "ID")
         ' Every object may own a shape.
@@ -300,6 +359,8 @@ Private Sub LoadObjects()
         NumberField row, "X", 0.5, scene("WorldW") + 0.5
         NumberField row, "Y", 0.5, scene("WorldH") + 0.5
         NumberOr row, "SortOrder", 0, -1000, 1000, True
+        perScene(row("SceneID")) = perScene(row("SceneID")) + 1
+        RequireAt perScene(row("SceneID")) <= MaxObjectsPerScene, row, "ID", "1 つのシーンに置ける個体は " & MaxObjectsPerScene & " 個までです"
         Objects.Add id, row
     Next
     For Each key In Objects.Keys

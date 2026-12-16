@@ -143,6 +143,12 @@ $variables = Add-DefinitionTable $wb.Sheets.Item('Variables') GameVariables 2 'G
 Set-Choices $variables Type 'Number,Text,Bool'
 Set-Choices $variables Scope 'Game,Scene'
 
+# Written by the engine when a run ends: the newest run only. Times are milliseconds.
+$measurements = Add-DefinitionTable $wb.Sheets.Item('Profiler') Measurements 2 '直近のプレイの計測値。時間は 1 回あたりのミリ秒' @(
+    'SceneID|Actors|Frames|Steps|AvgPhysicsMs|AvgDrawMs|MaxDrawMs'
+)
+$measurements.DataBodyRange.Columns.Item(5).Resize(1,3).NumberFormat = '0.000'
+
 $null = Add-DefinitionTable $wb.Sheets.Item('Input') Bindings 2 '1 行に 1 キー。複数のキーは行を増やします' @(
     'SceneID|Action|Key'
     'Main|MoveLeft|Left'

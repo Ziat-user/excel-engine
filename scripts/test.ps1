@@ -12,6 +12,31 @@ function Assert-Equal($actual,$expected,$case) {
 }
 function Invoke-Macro([string]$name) { $excel.Run("$book$name") }
 function Invoke-With([string]$name,$argument) { $excel.Run("$book$name",$argument) }
+function Invoke-With2([string]$name,$first,$second) { $excel.Run("$book$name",$first,$second) }
+function Get-Actor([string]$id,[string]$field) { Invoke-With2 ActorValue $id $field }
+# Replace a table's rows. Rows are arrays; '' leaves a cell blank.
+function Set-TableRows($table,$rows) {
+    $width = $table.ListColumns.Count
+    $matrix = [object[,]]::new($rows.Count,$width)
+    for ($r = 0; $r -lt $rows.Count; $r++) {
+        for ($c = 0; $c -lt $width; $c++) {
+            $value = $rows[$r][$c]
+            if ("$value" -ne '') { $matrix[$r,$c] = $value }
+        }
+    }
+    Clear-TableRows $table
+    $null = $table.Resize($table.HeaderRowRange.Resize($rows.Count + 1, $width))
+    $body = $table.DataBodyRange
+    $null = $body.GetType().InvokeMember('Value2', [Reflection.BindingFlags]::SetProperty, $null, $body, (, $matrix))
+}
+# Back to one blank row, as in a new workbook.
+function Clear-TableRows($table) {
+    $table.DataBodyRange.ClearContents()
+    $null = $table.Resize($table.HeaderRowRange.Resize(2, $table.ListColumns.Count))
+}
+function Assert-Near($actual,$expected,$case) {
+    if ([Math]::Abs([double]$actual - [double]$expected) -gt 0.000001) { throw "$case expected [$expected] got [$actual]" }
+}
 # The frame loop runs inside VBA; no COM call may arrive while it runs. The tests set a
 # budget so every run stops by itself, and wait until it has.
 function Start-Budget([int]$ms) { $null = Invoke-With SetClockBudget $ms }
@@ -178,6 +203,7 @@ function Test-Cell($sheet,$address,$value,$case) {
 Test-Cell Settings C6 'Fast' 'unknown mode'
 Test-Cell Settings F6 30 'view wider than world'
 Test-Cell Settings M6 0 'zero seed'
+Test-Cell Settings M6 2147483647 'seed past the generator range'
 Test-Cell Settings C5 'Mode2' 'renamed header'
 Test-Cell Assets B7 'Box' 'duplicate sprite'
 Test-Cell Assets B7 'box' 'sprite IDs that differ only in case'
@@ -188,6 +214,8 @@ $digit.Range.Value2 = @('Main','Fire',1)
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'digit key'
 $digit.Delete()
 Test-Cell Components D6 'Text' 'schema type is fixed'
+Test-Cell Components F11 0.01 'body size keeps a floor'
+Test-Cell Components G17 1.5 'bounce above 1'
 $settings.Range('J6').Formula = '=10+10'
 Assert-Rejected Settings J6 'formula in a value column'
 $settings.Range('J6').Value2 = 20
@@ -240,6 +268,95 @@ Assert-Equal $wb.ActiveSheet.Name 'Settings' 'invalid play opens the cell'
 Assert-Equal $log.ListRows.Count 7 'nothing logged for a failed play (the Maze run made the seventh row)'
 $settings.Range('C6').Value2 = 'Realtime'
 
+# --- Stage 1: bodies, collisions and shapes --------------------------------------------------
+# The manual clock keeps the frame loop off; StepScene advances the world instead.
+$null = Invoke-With SetManualClock $true
+$objectTable = $wb.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects')
+$overrideTable = $wb.Sheets.Item('Components').ListObjects.Item('Overrides')
+Set-TableRows $objectTable @(
+    ,@('Floor','Main','床','','',$true,'Ground',10.5,12,0)
+    ,@('Box','Main','箱','','',$true,'Crate',5,2,1)
+    ,@('Wall','Main','薄い壁','','',$true,'Wall',8,6,0)
+    ,@('Shot','Main','弾','','',$true,'Shot',2,6,2)
+    ,@('Ball','Main','球','','',$true,'Ball',15,9.5,0)
+    ,@('Pusher','Main','押す床','','',$true,'Mover',14,11,0)
+    ,@('Crate','Main','押される箱','','',$true,'Crate',12,11,0)
+)
+Set-TableRows $overrideTable @(
+    @('Floor','Body','Type','Static'), @('Floor','Body','W',20), @('Floor','Sprite','SpriteID','Wall'), @('Floor','Sprite','W',20)
+    @('Box','Body','Type','Dynamic'), @('Box','Sprite','SpriteID','Box')
+    @('Wall','Body','Type','Static'), @('Wall','Body','W',0.1), @('Wall','Body','H',3)
+    @('Wall','Sprite','SpriteID','Wall'), @('Wall','Sprite','W',0.1), @('Wall','Sprite','H',3)
+    @('Shot','Body','Type','Kinematic'), @('Shot','Body','VX',100), @('Shot','Body','W',0.2), @('Shot','Body','H',0.2)
+    @('Shot','Sprite','W',0.2), @('Shot','Sprite','H',0.2)
+    @('Ball','Body','Type','Kinematic'), @('Ball','Body','VX',-40), @('Ball','Body','Bounds','Bounce'), @('Ball','Sprite','SpriteID','Box')
+    @('Pusher','Body','Type','Kinematic'), @('Pusher','Body','VX',-2)
+    ,@('Crate','Body','Type','Dynamic')
+)
+Assert-Valid 'シーン 1 ・オブジェクト 7 ・ルール 0' 'physics scene'
+$homeTab.Activate()
+$null = Invoke-With PlayScene 'Main'
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'physics scene plays'
+Assert-Equal (Invoke-Macro ClockActive) 'False' 'manual clock'
+Assert-Near (Get-Actor Box Y) 2 'box starts where Hierarchy puts it'
+$null = Invoke-With StepScene 30
+# 30 steps of 20 ms move the ball 24 units: 14 left to the edge at x 1, then 10 back.
+Assert-Near (Get-Actor Ball X) 11 'ball turned at the world edge without losing distance'
+Assert-Near (Get-Actor Ball VX) 40 'ball bounced back'
+$null = Invoke-With StepScene 70
+Assert-Near (Get-Actor Box Y) 11 'box rests on the floor (floor top 11.5, box half 0.5)'
+Assert-Near (Get-Actor Box VY) 0 'box stopped'
+Assert-Equal (Get-Actor Box Grounded) 'True' 'box grounded'
+Assert-Near (Get-Actor Shot X) 7.85 'fast shot stops at the thin wall (2 units per step against 0.1)'
+Assert-Near (Get-Actor Shot VX) 0 'shot stopped'
+# The pusher moves 4 units left and pushes the crate from the first contact on.
+Assert-Near (Get-Actor Pusher X) 10 'kinematic pusher'
+Assert-Near (Get-Actor Crate X) 9 'crate pushed ahead of the pusher'
+Assert-Equal (Get-Actor Crate Grounded) 'True' 'pushed crate stays on the floor'
+Assert-Equal (Get-Actor Ball Grounded) 'False' 'ball in the air is not grounded'
+# The box covers world cell (5, 11): the viewport cell 4 columns right of and 10 rows below its corner.
+$boxCell = $game.Cells.Item(4 + 10, 2 + 4)
+$boxShape = $game.Shapes.Item('Actor_Box')
+Assert-Equal $boxShape.Visible -1 'box shape shown'
+if ([Math]::Abs($boxShape.Top - $boxCell.Top) -gt 0.5) { throw "box shape top $($boxShape.Top), cell top $($boxCell.Top)" }
+if ([Math]::Abs($boxShape.Left - $boxCell.Left) -gt 0.5) { throw "box shape left $($boxShape.Left), cell left $($boxCell.Left)" }
+Assert-Equal $game.Shapes.Item('Actor_Floor').Visible -1 'floor shape shown'
+# The same definitions and Seed replay the same steps.
+$null = Invoke-Macro Retry
+$firstRandom = Invoke-Macro RandomSample
+$null = Invoke-With StepScene 37
+$replay = "$(Get-Actor Box Y)|$(Get-Actor Ball X)|$(Get-Actor Shot X)"
+# Seed 1: the Park-Miller state goes 16807, 282475249, ...
+if ([Math]::Abs([double]$firstRandom - 16806 / 2147483646) -gt 1e-15) { throw "first random $firstRandom" }
+$null = Invoke-Macro Retry
+Assert-Equal (Invoke-Macro RandomSample) $firstRandom 'seeded random repeats after Retry'
+if ((Invoke-Macro RandomSample) -eq $firstRandom) { throw 'random sequence does not advance' }
+$null = Invoke-With StepScene 37
+Assert-Equal "$(Get-Actor Box Y)|$(Get-Actor Ball X)|$(Get-Actor Shot X)" $replay 'retry replays the same positions'
+$null = Invoke-Macro StopGame
+$measured = $wb.Sheets.Item('Profiler').ListObjects.Item('Measurements').DataBodyRange
+Assert-Equal "$($measured.Cells.Item(1,1).Text)|$($measured.Cells.Item(1,2).Value2)|$($measured.Cells.Item(1,4).Value2)" 'Main|7|37' 'profiler row for the last run'
+if ([int]$measured.Cells.Item(1,3).Value2 -lt 1) { throw 'profiler counted no frames' }
+Assert-Equal $wb.Sheets.Item('Profiler').ListObjects.Item('Measurements').ListRows.Count 1 'profiler keeps the newest run only'
+$physicsMs = $measured.Cells.Item(1,5).Value2
+$drawMs = $measured.Cells.Item(1,6).Value2
+$maxDrawMs = $measured.Cells.Item(1,7).Value2
+if (-not ($physicsMs -is [double] -and $drawMs -is [double] -and $maxDrawMs -is [double])) { throw 'profiler times are not numbers' }
+if ($physicsMs -le 0 -or $drawMs -lt 0 -or $maxDrawMs -lt $drawMs) { throw "profiler times $physicsMs / $drawMs / $maxDrawMs" }
+# A stopped run does not step.
+$null = Invoke-With StepScene 5
+Assert-Equal (Invoke-Macro CurrentSteps) 37 'a stopped run does not step'
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'stepping a stopped run reports instead'
+Clear-TableRows $overrideTable
+# One scene holds at most 128 objects; the 129th row is reported.
+$many = @()
+for ($i = 1; $i -le 129; $i++) { $many += ,@("Thing$i",'Main','','','',$true,'',1,1,0) }
+Set-TableRows $objectTable $many
+Assert-Rejected Hierarchy B134 'object limit per scene'
+Clear-TableRows $objectTable
+$null = Invoke-With SetManualClock $false
+Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'physics rows removed'
+
 # --- A copy saved during play reopens on Home ------------------------------------------------
 Start-Budget 200
 $game.Activate()
@@ -261,4 +378,4 @@ try {
 $wb.Activate()
 Wait-Clock 200
 $homeTab.Activate()
-Write-Output 'Stage 0 tests passed'
+Write-Output 'Stage 1 tests passed'

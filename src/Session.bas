@@ -5,6 +5,8 @@ Option Explicit
 Public playing As Boolean, launching As Boolean
 Public sceneNow As String, sceneMode As String
 Private started As Date, startedClock As Double, origin As String
+' Counts runs, so work spread over DoEvents can tell that a Retry began a new one.
+Public RunSerial As Long
 
 Public Function GameSheet() As Worksheet
     Set GameSheet = ThisWorkbook.Worksheets("Game")
@@ -51,9 +53,14 @@ problem:
     Fail Err.Description
 End Sub
 
+' Build the world from the loaded definitions and draw its first frame.
 Private Sub BeginRun()
+    RunSerial = RunSerial + 1
+    PrepareClock sceneNow
+    ResetWorld sceneNow
+    CreateActorShapes
+    RenderFrame
     playing = True
-    StepCount = 0
     started = Now
     startedClock = ClockSeconds()
     ShowMessage "プレイ中"
@@ -72,6 +79,7 @@ Private Sub EndRun(ByVal result As String)
         .Cells(1, 4).Value2 = StepCount
         .Cells(1, 5).Value2 = Round(ClockSeconds() - startedClock, 2)
     End With
+    RecordProfile sceneNow
 End Sub
 
 ' For tests: Stop while the first frame is still only scheduled. OnTime cannot fire inside
