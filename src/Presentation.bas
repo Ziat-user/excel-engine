@@ -12,6 +12,7 @@ Public Sub LoadPresentation(ByVal sceneID As String)
     Dim row As Object, key As Variant, duration As Double, sceneFound As Boolean
     Set labels = Nothing
     For Each row In RowsOf("UI", "Labels", "SceneID Title Goal ScoreLabel CounterLabel")
+        Require SceneModes.Exists(row("SceneID")), row("Source") & " Settings に未登録の SceneID です"
         If row("SceneID") = sceneID Then
             Require labels Is Nothing, row("Source") & " UI が重複しています"
             Set labels = row
@@ -58,7 +59,8 @@ Public Sub DrawLabels()
         .Range("S2").Value2 = "GAME    /    " & labels("Goal")
         .Range("S9").Value2 = labels("ScoreLabel")
         .Range("U9").Value2 = labels("CounterLabel")
-        .Range("S21").Value2 = IIf(arcade, "BREAKOUT", "LIBRARY")
+        .Range("S21").NumberFormat = "@"
+        .Range("S21").Value2 = UCase$(sceneNow)
     End With
 End Sub
 

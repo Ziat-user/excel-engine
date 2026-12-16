@@ -55,20 +55,28 @@ Public Sub Play()
     PlayScene "Library"
 End Sub
 
-Public Sub PlayArcade()
-    PlayScene "Breakout"
-End Sub
-
-' Every launcher goes through here. The runtime still implements only these two scenes.
+' Every launcher goes through here. Any Realtime scene runs; Turn still means the Library maze.
 Public Sub PlayScene(ByVal sceneID As String)
-    Select Case sceneID
-        Case "Library": Launch sceneID, False
-        Case "Breakout": Launch sceneID, True
-        Case Else
-            On Error Resume Next
-            ThisWorkbook.Sheets("Home").Range(HomeStatus).Value2 = "未対応のシーン    /    " & sceneID
-            ThisWorkbook.Sheets("Debug").Range("B4").Value2 = "未対応のシーン    /    " & sceneID
-    End Select
+    Dim mode As String
+    On Error GoTo problem
+    If launching Or playing Then Exit Sub
+    If sceneID = "Library" Then
+        ' The maze path reports a missing row or a non-Turn mode itself and opens Scene.
+        Launch sceneID, False
+        Exit Sub
+    End If
+    LoadSceneModes
+    If SceneModes.Exists(sceneID) Then mode = SceneModes(sceneID)
+    If mode = "Realtime" Then
+        Launch sceneID, True
+    Else
+        On Error Resume Next
+        ThisWorkbook.Sheets("Home").Range(HomeStatus).Value2 = "未対応のシーン    /    " & sceneID
+        ThisWorkbook.Sheets("Debug").Range("B4").Value2 = "未対応のシーン    /    " & sceneID
+    End If
+    Exit Sub
+problem:
+    Fail Err.Description
 End Sub
 
 Private Sub Launch(ByVal sceneID As String, ByVal realtime As Boolean)
@@ -80,7 +88,7 @@ Private Sub Launch(ByVal sceneID As String, ByVal realtime As Boolean)
     arcade = realtime
     If arcade Then
         If Not LoadObjects(Dict()) Then Exit Sub
-        LoadArena
+        LoadArena sceneID
     Else
         If Not LoadMap() Then Exit Sub
         TrackVersion
@@ -205,7 +213,7 @@ problem:
 End Sub
 
 Public Sub CheckProject()
-    Dim reason As String
+    Dim reason As String, id As Variant
     On Error GoTo problem
     If playing Or ActiveSheet.Name = "Game" Then Exit Sub
     RefreshHome
@@ -216,15 +224,22 @@ Public Sub CheckProject()
     End If
     LoadPresentation "Library"
     LoadRules "Library"
+    reason = "検証 OK    /    Library 最短 " & Best & " 歩"
     arcade = True
-    LoadArena
-    LoadPresentation "Breakout"
-    LoadRules "Breakout"
+    For Each id In SceneModes.Keys
+        If SceneModes(id) = "Realtime" Then
+            LoadArena id
+            LoadPresentation id
+            LoadRules id
+            reason = reason & "    /    " & id & " " & totalBricks & " 個"
+        ElseIf id <> "Library" Then
+            Require False, id & " は未対応の Turn シーンです"
+        End If
+    Next
     With ThisWorkbook.Sheets("Functions")
         .Range("H6:H12").Calculate
         Require Not IsError(.Range("H12").Value2), "Functions!H12 の数式を確認してください"
     End With
-    reason = "検証 OK    /    Library 最短 " & Best & " 歩    /    Breakout " & totalBricks & " 個"
 report:
     arcade = False
     On Error Resume Next

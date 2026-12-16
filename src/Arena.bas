@@ -3,7 +3,7 @@ Option Explicit
 Public arcade As Boolean, running As Boolean
 Public arenaConfig As Object, bodies As Object, palette As Object
 Public actors As Object, orb As Object, bat As Object
-Public points As Double, remaining As Long, totalBricks As Long
+Public points As Double, remaining As Long, totalBricks As Long, arenaScene As String
 Public ticks As Long, frameCount As Long, inputMs As Double, physicsMs As Double, drawMs As Double, peakDraw As Double
 Private arenaStart As Date
 Private definitions As Object, deferred As Object
@@ -37,18 +37,20 @@ Private Function MakeActor(ByVal obj As Object) As Object
     Set MakeActor = a
 End Function
 
-Public Sub LoadArena()
+' Any SceneSettings row with Mode Realtime runs here, using the objects of that SceneID.
+Public Sub LoadArena(ByVal sceneID As String)
     Dim row As Object, id As Variant, tag As String, obj As Object, actor As Object, other As Variant
     Dim ballCount As Long, batCount As Long
     Set bodies = Dict()
     Set palette = Dict()
     Set definitions = Dict()
     Set arenaConfig = Nothing
+    arenaScene = sceneID
     For Each row In RowsOf("Settings", "SceneSettings", "SceneID Mode StepMs MaxSteps Renderer Sound Effects")
-        If row("SceneID") = "Breakout" Then
-            Require arenaConfig Is Nothing, "Breakout 設定が重複しています"
+        If row("SceneID") = sceneID Then
+            Require arenaConfig Is Nothing, sceneID & " の設定が重複しています"
             Set arenaConfig = row
-            Require row("Mode") = "Realtime", "Breakout は Realtime です"
+            Require row("Mode") = "Realtime", sceneID & " は Realtime ではありません"
             NumericField row, "StepMs", 10, 50
             NumericField row, "MaxSteps", 1, 12
             Require Fix(row("MaxSteps")) = row("MaxSteps"), "MaxSteps は整数です"
@@ -59,7 +61,7 @@ Public Sub LoadArena()
             End Select
         End If
     Next
-    Require Not arenaConfig Is Nothing, "Settings に Breakout がありません"
+    Require Not arenaConfig Is Nothing, "Settings に " & sceneID & " がありません"
     For Each row In RowsOf("Physics", "Bodies", "Tag Width Height VX VY Gravity Bounce")
         tag = row("Tag")
         Require Not bodies.Exists(tag), row("Source") & " Tag 重複"
@@ -80,7 +82,7 @@ Public Sub LoadArena()
     totalBricks = 0
     For Each id In ObjectsByID.Keys
         Set obj = ObjectsByID(id)
-        If obj("SceneID") = "Breakout" And (obj("Enabled") Or obj("Tag") = "Brick") Then
+        If obj("SceneID") = sceneID And (obj("Enabled") Or obj("Tag") = "Brick") Then
             Set actor = MakeActor(obj)
             Select Case obj("Tag")
                 Case "Ball": ballCount = ballCount + 1
@@ -95,7 +97,7 @@ Public Sub LoadArena()
         End If
     Next
     Require palette.Exists("Ball"), "Assets に Ball が必要です"
-    Require ballCount = 1 And batCount = 1 And totalBricks > 0, "Ball・Paddle 各 1 個と Brick が必要です"
+    Require ballCount = 1 And batCount = 1 And totalBricks > 0, sceneID & " には Ball・Paddle 各 1 個と Brick が必要です"
 End Sub
 
 Public Sub ResetArena()
@@ -263,20 +265,19 @@ End Sub
 
 Public Sub RecordArcade(ByVal result As String)
     running = False
+    ' Text format keeps a SceneID such as 001 from being stored as the number 1.
     With ThisWorkbook.Sheets("Profiler")
-        .Range("B6:H6").Value2 = Array("Breakout", frameCount, ticks, inputMs, physicsMs, drawMs, peakDraw)
+        .Range("B6").NumberFormat = "@"
+        .Range("B6:H6").Value2 = Array(arenaScene, frameCount, ticks, inputMs, physicsMs, drawMs, peakDraw)
     End With
     With ThisWorkbook.Sheets("Debug").ListObjects("ArcadeLog").ListRows.Add.Range
-        .Value = Array(arenaStart, result, points, remaining, ticks)
+        .Cells(1, 2).NumberFormat = "@"
+        .Value = Array(arenaStart, arenaScene, result, points, remaining, ticks)
         .Cells(1, 1).NumberFormat = "yyyy/mm/dd hh:mm:ss"
     End With
 End Sub
 
 ' A repeatable demo drives the same fixed-step simulation without wall-clock delays.
-Public Sub DemoArcade()
-    DemoScene "Breakout"
-End Sub
-
 Public Sub DemoScene(ByVal sceneID As String)
     Dim before As Long, target As Double, dx As Long
     On Error GoTo problem
@@ -293,7 +294,7 @@ Public Sub DemoScene(ByVal sceneID As String)
         StepArena
         If playing And (remaining <> before Or ticks Mod 50 = 0) Then PaintArena
     Loop
-    If playing Then screen.Range("S14").Value2 = "デモ上限に到達。↑ で手動再開"
+    If playing Then screen.Range("S14").Value2 = "デモ上限に到達。" & ButtonFor("Launch") & " で手動再開"
     Exit Sub
 problem:
     Fail Err.Description

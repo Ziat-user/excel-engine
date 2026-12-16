@@ -10,6 +10,7 @@ function Assert-Equal($actual,$expected,$case) {
 function Invoke-Moves([string[]]$actions) {
     foreach ($action in $actions) { Write-Verbose $action; $excel.Run("'$($wb.Name)'!$action") }
 }
+function Invoke-Scene($macro,$sceneID) { $null = $excel.Run("'$($wb.Name)'!$macro", $sceneID) }
 function Assert-Rejected($address) {
     $game.Activate()
     Assert-Equal $wb.ActiveSheet.Name 'Scene' "invalid map $address"
@@ -38,7 +39,7 @@ $sceneTable = $wb.Sheets.Item('Settings').ListObjects.Item('SceneSettings')
 $extra = $sceneTable.ListRows.Add()
 $extra.Range.Value2 = @('Pinball','Turn',20,5,'Cell',$false,$false)
 if ((Get-Launchers) -notlike '*,Launch_Pinball=Pinball@B13') { throw (Get-Launchers) }
-$null = $excel.Run("'$($wb.Name)'!PlayScene", 'Pinball')
+Invoke-Scene PlayScene Pinball
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'unsupported scene stays home'
 Assert-Equal $homeTab.Range('D7').Text '未対応のシーン    /    Pinball' 'unsupported scene status'
 $extra.Delete()
@@ -212,7 +213,7 @@ $velocity.Value2 = '-2'
 $lateral = $wb.Sheets.Item('Physics').Range('E6')
 $oldVX = $lateral.Value2
 $lateral.Value2 = '22'
-Invoke-Moves PlayArcade
+Invoke-Scene PlayScene Breakout
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'arcade launch'
 Assert-Equal $game.Range('U10').Value2 20 'brick count'
 $ball = $game.Shapes.Item('Actor_1')
@@ -253,7 +254,7 @@ $rules = $wb.Sheets.Item('Scripts')
 $settings = $wb.Sheets.Item('Settings')
 $profile = $wb.Sheets.Item('Profiler')
 $arcadeLog = $debug.ListObjects.Item('ArcadeLog')
-Invoke-Moves DemoArcade
+Invoke-Scene DemoScene Breakout
 Assert-Equal $game.Range('S7').Value2 'RESULT' 'result screen'
 Assert-Equal $game.Range('S10').Value2 2000 '20 unique collisions'
 Assert-Equal $game.Range('U10').Value2 0 'all bricks removed'
@@ -264,7 +265,7 @@ Invoke-Moves StopGame
 Assert-Equal $arcadeLog.ListRows.Count $logged 'no duplicate record'
 foreach ($renderMode in 'Cell','Shape','Off') {
     $settings.Range('F7').Value2 = $renderMode
-    Invoke-Moves DemoArcade
+    Invoke-Scene DemoScene Breakout
     Assert-Equal $game.Range('S10').Value2 2000 "$renderMode score"
     Assert-Equal $profile.Range('D6').Value2 $ticks "$renderMode deterministic"
     Invoke-Moves StopGame
@@ -272,7 +273,7 @@ foreach ($renderMode in 'Cell','Shape','Off') {
 $rules.Range('H7').Value2 = '150'
 $settings.Range('F7').Value2 = 'Off'
 $settings.Range('H7').Value2 = 'FALSE'
-Invoke-Moves DemoArcade
+Invoke-Scene DemoScene Breakout
 Assert-Equal $game.Range('S10').Value2 3000 'table-driven award'
 Assert-Equal $profile.Range('D6').Value2 $ticks 'presentation-independent result'
 Invoke-Moves StopGame
@@ -281,20 +282,21 @@ $timer = $rules.ListObjects.Item('Rules').ListRows.Add()
 $timer.Range.Value2 = @('Wait',1,'OnStart','TRUE','SetTimer','Timer',2,'Breakout')
 $spawn = $rules.ListObjects.Item('Rules').ListRows.Add()
 $spawn.Range.Value2 = @('Create',1,'OnTimer','TRUE','Spawn','Brick01','','Breakout')
-Invoke-Moves PlayArcade
+Invoke-Scene PlayScene Breakout
 Assert-Equal $game.Range('U10').Value2 19 'inactive brick'
-Invoke-Moves StopGame,DemoArcade
+Invoke-Moves StopGame
+Invoke-Scene DemoScene Breakout
 Assert-Equal $game.Range('S10').Value2 3000 'timed spawn and collision'
 Invoke-Moves StopGame
 $spawn.Delete()
 $timer.Delete()
 $hier.Range('G13').Value2 = 'TRUE'
 $rules.Range('F7').Value2 = 'Unknown'
-Invoke-Moves PlayArcade
+Invoke-Scene PlayScene Breakout
 if ($debug.Range('B4').Text -notlike '*Scripts!B7*') { throw 'Invalid action not localized' }
 $rules.Range('F7').Value2 = 'AddVariable'
 $rules.Range('C8').Value2 = '1'
-Invoke-Moves PlayArcade
+Invoke-Scene PlayScene Breakout
 if ($debug.Range('B4').Text -notlike '*重複*') { throw 'Duplicate script order' }
 $rules.Range('C8').Value2 = '2'
 $hier.Range('G9').Value2 = 'FALSE'
@@ -309,4 +311,58 @@ $wb.Sheets.Item('Variables').Range('D7').Value2 = '2'
 Invoke-Moves Play,GoDown,GoLeft,GoLeft
 Assert-Equal $game.Range('S10').Value2 2 'library turn limit'
 Invoke-Moves StopGame
+# A second Realtime scene built only from table rows runs on the same VBA.
+function Add-Row($tab,$table,$values) {
+    $row = $wb.Sheets.Item($tab).ListObjects.Item($table).ListRows.Add()
+    $row.Range.Value2 = [object[]]$values
+    $row
+}
+$added = @(
+    Add-Row Settings SceneSettings @('Mini','Realtime',20,5,'Hybrid',$false,$false)
+    Add-Row UI Labels @('Mini','ミニ','1 個だけ消そう','得点','残り')
+    Add-Row Hierarchy GameObjects @('MiniBall','Mini','ボール','','Orb',$true,'Ball')
+    Add-Row Hierarchy GameObjects @('MiniBat','Mini','パドル','','Bat',$true,'Paddle')
+    Add-Row Hierarchy GameObjects @('MiniBrick','Mini','ブロック','','Brick',$true,'Brick')
+    Add-Row Components Overrides @('MiniBrick','Transform','X',8)
+    Add-Row Components Overrides @('MiniBrick','Transform','Y',3)
+    Add-Row Input Bindings @('Mini','Left','MoveLeft')
+    Add-Row Input Bindings @('Mini','Right','MoveRight')
+    Add-Row Input Bindings @('Mini','Up','Launch')
+    Add-Row Input Bindings @('Mini','Down','Pause')
+)
+if ((Get-Launchers) -notlike '*,Launch_Mini=ミニ@B13,Demo_Mini=ミニ    /    デモ@D13') { throw (Get-Launchers) }
+$homeTab.Activate()
+Invoke-Scene PlayScene Mini
+Assert-Equal $wb.ActiveSheet.Name 'Game' 'second realtime scene'
+Assert-Equal $game.Range('U10').Value2 1 'scene objects only'
+Assert-Equal $game.Range('S7').Value2 '01    /    MINI' 'scene caption'
+Assert-Equal $game.Range('S21').Value2 'MINI' 'scene label'
+$logged = $arcadeLog.ListRows.Count
+Invoke-Moves StopGame
+Assert-Equal $profile.Range('B6').Value2 'Mini' 'profiled scene'
+Assert-Equal $arcadeLog.ListRows.Item($logged + 1).Range.Cells.Item(1,2).Value2 'Mini' 'logged scene'
+Invoke-Moves CheckProject
+if ($debug.Range('B4').Text -notlike '*検証 OK*Breakout 20 個*Mini 1 個*') { throw $debug.Range('B4').Text }
+# Shape names ignore case, so a SceneID differing only in case is rejected.
+$twin = Add-Row Settings SceneSettings @('mini','Realtime',20,5,'Hybrid',$false,$false)
+Invoke-Moves CheckProject
+if ($debug.Range('B4').Text -notlike '*大文字・小文字*') { throw "Case twin accepted: $($debug.Range('B4').Text)" }
+$twin.Delete()
+# Library always takes the maze path, so a wrong Mode is reported there instead of running Realtime.
+$libraryMode = $wb.Sheets.Item('Settings').Range('C6')
+$libraryMode.Value2 = 'Realtime'
+Invoke-Moves Play
+Assert-Equal $wb.ActiveSheet.Name 'Scene' 'library mode rejected'
+if ($debug.Range('B4').Text -notlike '*Library は Turn*') { throw $debug.Range('B4').Text }
+$libraryMode.Value2 = 'Turn'
+$homeTab.Activate()
+# Remove the scene but leave its Labels row behind: validation must flag the orphan.
+$label = $added[1]
+[array]::Reverse($added)
+foreach ($row in $added) { if ($row.Parent.Name -ne 'Labels') { $row.Delete() } }
+Invoke-Moves CheckProject
+if ($debug.Range('B4').Text -notlike '*UI!B*未登録の SceneID*') { throw "Orphan label accepted: $($debug.Range('B4').Text)" }
+$label.Delete()
+Invoke-Scene PlayScene Mini
+Assert-Equal $homeTab.Range('D7').Text '未対応のシーン    /    Mini' 'removed scene'
 Write-Output 'Excel integration tests passed'

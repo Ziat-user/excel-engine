@@ -2,7 +2,7 @@ Option Explicit
 
 Private groups As Object, defaults As Object, inputs As Object
 Public variablesNow As Object, resultRequested As Boolean, timerSteps As Long
-Private executed As Long
+Private executed As Long, ruleScene As String
 Public scriptMessage As String
 
 Private Function IsOneOf(ByVal word As String, ByVal choices As String) As Boolean
@@ -13,10 +13,11 @@ Public Sub LoadRules(ByVal sceneID As String)
     Dim row As Object, name As String, group As Object, index As Long, i As Long
     Dim used As Object, key As Variant, tag As String, first As Object
 
+    ruleScene = sceneID
     Set inputs = Dict()
     Set used = Dict()
     For Each row In RowsOf("Input", "Bindings", "SceneID Key Action")
-        Require IsOneOf(row("SceneID"), "Library|Breakout"), row("Source") & " SceneID"
+        Require SceneModes.Exists(row("SceneID")), row("Source") & " Settings に未登録の SceneID です"
         If row("SceneID") = sceneID Then
             name = row("Key")
             Require IsOneOf(name, "Up|Down|Left|Right") And Not inputs.Exists(name), row("Source") & " キーが不正です"
@@ -38,7 +39,7 @@ Public Sub LoadRules(ByVal sceneID As String)
     Require defaults("StepLimit") >= 0 And Fix(defaults("StepLimit")) = defaults("StepLimit"), "StepLimit は 0 以上の整数です"
     Set groups = Dict()
     For Each row In RowsOf("Scripts", "Rules", "RuleID Order Event Condition Action Target Argument SceneID")
-        Require IsOneOf(row("SceneID"), "Library|Breakout"), row("Source") & " SceneID"
+        Require SceneModes.Exists(row("SceneID")), row("Source") & " Settings に未登録の SceneID です"
         If row("SceneID") = sceneID Then
             name = row("RuleID")
             Require Len(name) > 0, row("Source") & " RuleID が必要です"
@@ -89,7 +90,7 @@ Private Sub ValidateRule(ByVal row As Object)
             NumericField row, "Argument", -60, 60
         Case "Spawn"
             Require arcade And ObjectsByID.Exists(target), at & "生成対象が不明です"
-            Require ObjectsByID(target)("SceneID") = "Breakout" And ObjectsByID(target)("Tag") = "Brick" And Not ObjectsByID(target)("Enabled"), at & "非アクティブな Brick を指定してください"
+            Require ObjectsByID(target)("SceneID") = ruleScene And ObjectsByID(target)("Tag") = "Brick" And Not ObjectsByID(target)("Enabled"), at & "非アクティブな Brick を指定してください"
         Case "SetTimer"
             Require target = "Timer", at & "Timer を指定してください"
             NumericField row, "Argument", 1, 100000

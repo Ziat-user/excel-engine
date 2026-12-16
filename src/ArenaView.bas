@@ -42,7 +42,7 @@ Public Sub PrepareArena()
 
         .Range("S4").Value2 = ButtonFor("MoveLeft") & " " & ButtonFor("MoveRight") & " 移動   " & ButtonFor("Launch") & " 発射   " & ButtonFor("Pause") & " 停止"
         .Range("S6").Value2 = "ステージ"
-        .Range("S7").Value2 = "01    /    BREAKOUT"
+        .Range("S7").Value2 = "01    /    " & UCase$(arenaScene)
 
         .Range("S14").Value2 = ButtonFor("Launch") & " キーでスタート"
     End With

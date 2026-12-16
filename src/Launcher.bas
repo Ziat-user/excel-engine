@@ -20,8 +20,9 @@ Public Sub RefreshHome()
     For Each row In RowsOf("Settings", "SceneSettings", "SceneID Mode StepMs MaxSteps Renderer Sound Effects")
         If VarType(row("SceneID")) = vbString Then
             id = Trim$(row("SceneID"))
-            If Len(id) > 0 And Not seen.Exists(id) Then
-                seen.Add id, True
+            ' Shape names ignore case, so IDs that differ only in case share one launcher.
+            If Len(id) > 0 And Not seen.Exists(LCase$(id)) Then
+                seen.Add LCase$(id), True
                 caption = id
                 If titles.Exists(id) Then
                     If Len(titles(id)) > 0 Then caption = titles(id)

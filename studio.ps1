@@ -26,11 +26,11 @@ Add-StudioTable Profiler Measurements '直近の実行を計測。時間は累�
     'Breakout|0|0|0|0|0|0'
 )
 $wb.Sheets.Item('Profiler').Range('E6:H6').NumberFormat = '0.00'
-$debug.Range('L:P').ColumnWidth = 16
+$debug.Range('L:Q').ColumnWidth = 16
 $debug.Range('L:L').ColumnWidth = 24
-Set-Label $debug 'L2:P2' 'BREAKOUT    /    プレイ履歴' $navy $white 14
-$debug.Range('L6:P6').Value2 = @('開始日時','結果','得点','残り','更新回数')
-$history = $debug.ListObjects.Add(1,$debug.Range('L6:P6'),$null,1)
+Set-Label $debug 'L2:Q2' 'REALTIME    /    プレイ履歴' $navy $white 14
+$debug.Range('L6:Q6').Value2 = @('開始日時','シーン','結果','得点','残り','更新回数')
+$history = $debug.ListObjects.Add(1,$debug.Range('L6:Q6'),$null,1)
 $history.Name = 'ArcadeLog'
 $history.TableStyle = 'TableStyleMedium4'
 Add-StudioTable Scripts Rules 'RuleID ごとに条件を一度判定し、Order 順に実行します。Hit の加点は H7 で変更できます。' @(
@@ -108,7 +108,7 @@ foreach ($key in $palette.Keys) {
     $rule.Font.Color = if ($key -in 'W','@') { $white } else {$navy}
 }
 $tile.Range('B3:H3').UnMerge()
-Set-Label $tile 'B3:Q3' 'Library は Scene の地形を参照。右の表で Breakout の背景色を設定します。'
+Set-Label $tile 'B3:Q3' 'Library は Scene の地形を参照。右の表で Realtime シーンの背景色を設定します。'
 $tile.Range('B2:H2').UnMerge()
 Set-Label $tile 'B2:Q2' 'EXCEL ENGINE    /    Tilemap' $navy $white 14
 $tile.Range('S:V').ColumnWidth = 14

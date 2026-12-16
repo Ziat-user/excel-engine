@@ -3,6 +3,8 @@ Option Compare Binary
 
 ' Definitions are rebuilt on Play. Runtime never writes into these dictionaries.
 Public ObjectsByID As Object
+' SceneSettings is the scene registry: other tables may only name a SceneID listed there.
+Public SceneModes As Object
 Private propertySpecs As Object, templates As Object, individual As Object
 Private location As String
 
@@ -57,6 +59,25 @@ Private Sub CheckValue(ByVal key As String, ByVal v As Variant)
             Require VarType(v) = vbString And Len(v) = 1, "表示記号は 1 文字です"
             Require InStr("FW=+-'0123456789", v) = 0 And (AscW(v) And &HFFFF&) > 32, "予約済みの記号です"
     End Select
+End Sub
+
+Public Sub LoadSceneModes()
+    Dim row As Object, id As Variant, folded As Object
+    Set SceneModes = Dict()
+    Set folded = Dict()
+    For Each row In RowsOf("Settings", "SceneSettings", "SceneID Mode StepMs MaxSteps Renderer Sound Effects")
+        ' RowsOf leaves location at the table's last cell; the messages carry the row instead.
+        location = "Settings / SceneSettings"
+        id = row("SceneID")
+        Require VarType(id) = vbString, row("Source") & " SceneID は文字列です"
+        Require Len(Trim$(id)) > 0 And Trim$(id) = id And InStr("=+-@'", Left$(id, 1)) = 0, row("Source") & " SceneID が不正です"
+        Require Not SceneModes.Exists(id), row("Source") & " SceneID が重複しています"
+        ' Home launcher shapes are looked up by name, and Excel shape names ignore case.
+        Require Not folded.Exists(LCase$(id)), row("Source") & " 大文字・小文字だけが違う SceneID は使えません"
+        folded.Add LCase$(id), True
+        Require row("Mode") = "Turn" Or row("Mode") = "Realtime", row("Source") & " Mode は Turn または Realtime です"
+        SceneModes.Add id, row("Mode")
+    Next
 End Sub
 
 Private Sub ReadSchema()
@@ -120,7 +141,7 @@ Private Sub ResolveObject(ByVal obj As Object, ByVal anchors As Object)
         parent = ObjectsByID(parent)("ParentID")
     Loop
     For Each key In propertySpecs.Keys
-        If key <> "ShapeRenderer.Sprite" Or obj("SceneID") = "Breakout" Then
+        If key <> "ShapeRenderer.Sprite" Or SceneModes(obj("SceneID")) = "Realtime" Then
             obj(key) = propertySpecs(key)("Default")
             obj("From:" & key) = "Schema"
         End If
@@ -138,13 +159,14 @@ End Sub
 Public Function LoadObjects(ByVal anchors As Object) As Boolean
     Dim row As Object, id As Variant
     On Error GoTo invalid
+    LoadSceneModes
     ReadSchema
     Set ObjectsByID = Dict()
     For Each row In RowsOf("Hierarchy", "GameObjects", "ID SceneID Name ParentID PrefabID Active Tag")
         location = row("Source")
         CheckID row("ID")
         Require Not ObjectsByID.Exists(row("ID")), "ID が重複しています"
-        Require row("SceneID") = "Library" Or row("SceneID") = "Breakout", "未登録の SceneID です"
+        Require SceneModes.Exists(row("SceneID")), "Settings に未登録の SceneID です"
         Require VarType(row("Active")) = vbBoolean, "Active は TRUE または FALSE です"
         row.Add "Enabled", True
         ObjectsByID.Add row("ID"), row
