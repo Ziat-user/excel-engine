@@ -35,17 +35,17 @@ Copilot から直接編集できない場合は、対象の表を別の .xlsx �
 - **Prefabs** は同じ種類の全個体に反映されます。例として、Brick01 の ShapeRenderer.Sprite を Bonus にすると、そのブロックだけ色が変わります。Assets で Brick の RGB を変更すると、残りの 19 個が変わります。
 - **Debug** は図書館の歩数・基準歩数・壁への衝突と、ブロック崩しの結果・得点・残数を記録します。履歴を残すにはブックを保存します。**Profiler** は直近のブロック崩しの入力・物理・描画にかかった時間を表示します。自動デモは描画を間引くため、性能測定には手動プレイを使います。
 
-[表の仕様と制約](TABLES.md) に項目、型、対応する命令をまとめています。1.0 は 16×16 の固定カメラで 2 つのシーンを収録しています。シーンは VBA を変えずに追加できます（[Turn](TABLES.md#turn-シーンを追加する) ・ [Realtime](TABLES.md#realtime-シーンを追加する)）。未登録の命令・物理モデルの追加には VBA の変更が必要です。
+[表の仕様と制約](docs/TABLES.md) に項目、型、対応する命令をまとめています。1.0 は 16×16 の固定カメラで 2 つのシーンを収録しています。シーンは VBA を変えずに追加できます（[Turn](docs/TABLES.md#turn-シーンを追加する) ・ [Realtime](docs/TABLES.md#realtime-シーンを追加する)）。未登録の命令・物理モデルの追加には VBA の変更が必要です。
 
 ## 再生成と検証
 
 日本語 Windows（コードページ 932）、Windows PowerShell 5.1、Excel デスクトップ版、ビルド時の NuGet 接続を使います。ビルドは既存ファイルを上書きしません。
 
 ```powershell
-powershell.exe -NoProfile -File .\build.ps1 -Output LocalGame.xlsm -Test
-powershell.exe -NoProfile -File .\verify.ps1
+powershell.exe -NoProfile -File .\scripts\build.ps1 -Output LocalGame.xlsm -Test
+powershell.exe -NoProfile -File .\scripts\verify.ps1
 ```
 
 1 行目は [EPPlus 4.5.3.3](https://www.nuget.org/packages/EPPlus/4.5.3.3) のハッシュを照合し、src の UTF-8 ソースを組み込み、別の Excel でテストします。VBA プロジェクトへのプログラムによるアクセス許可は不要です。2 行目は既存の ExcelEngine.xlsm を読み取り専用で開き、内容を保存せずにテストします。信頼できる自作ブックを対象にしてください。
 
-[初版](DESIGN.md) ・ [汎用エンジン設計](汎用エンジン設計.md) ・ [将来の RPG 拡張案](拡張.md)
+[初版](docs/DESIGN.md) ・ [汎用エンジン設計](docs/汎用エンジン設計.md) ・ [将来の RPG 拡張案](docs/拡張.md)

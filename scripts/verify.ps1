@@ -1,4 +1,4 @@
-﻿param([string]$Path = "$PSScriptRoot/ExcelEngine.xlsm", [switch]$Worker)
+﻿param([string]$Path = "$PSScriptRoot/../ExcelEngine.xlsm", [switch]$Worker)
 $ErrorActionPreference = 'Stop'
 $target = (Resolve-Path -LiteralPath $Path).Path
 # Use a new Excel instance and open read-only so the tests cannot persist edits.

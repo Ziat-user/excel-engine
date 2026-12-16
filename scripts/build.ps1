@@ -1,5 +1,7 @@
 ﻿param([string]$Output = "ExcelEngine.xlsm", [switch]$Test)
 $ErrorActionPreference = "Stop"
+# Scripts live in scripts/; the VBA sources are in the sibling src folder.
+$sources = Join-Path (Split-Path $PSScriptRoot) "src"
 $target = [IO.Path]::GetFullPath((Join-Path (Get-Location) $Output))
 if (Test-Path -LiteralPath $target) { throw "Output already exists: $target" }
 if ($Test) {
@@ -23,8 +25,8 @@ try {
     $book.CreateVBAProject()
     $project = $book.VbaProject
     if ($project.CodePage -ne 932) { throw "Japanese Windows locale required" }
-    $project.Modules['ThisWorkbook'].Code = (Get-Content "$PSScriptRoot/src/ThisWorkbook.cls" -Encoding UTF8) -join "`r`n"
-    foreach ($file in Get-ChildItem "$PSScriptRoot/src/*.bas") {
+    $project.Modules['ThisWorkbook'].Code = (Get-Content "$sources/ThisWorkbook.cls" -Encoding UTF8) -join "`r`n"
+    foreach ($file in Get-ChildItem "$sources/*.bas") {
         $module = $project.Modules.AddModule($file.BaseName)
         $module.Code = (Get-Content $file.FullName -Encoding UTF8) -join "`r`n"
     }
