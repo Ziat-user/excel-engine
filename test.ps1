@@ -16,6 +16,8 @@ function Assert-Rejected($address) {
     Assert-Equal $excel.ActiveCell.Address(0,0) $address 'selected cell'
     if ($debug.Range('B4').Text -notlike "Scene!$address *") { throw $debug.Range('B4').Text }
 }
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'startup'
+$scene.Activate()
 Assert-Equal $log.ListRows.Count 0 'initial log'
 Assert-Equal $scene.Range('V7').Value2 1 'start count'
 Assert-Equal $scene.Range('B5').Validation.Type 3 'list'
@@ -79,4 +81,85 @@ $scene.Range('B4').Value2 = 'X01'
 $scene.ListObjects.Item('MapTiles').Name = 'Wrong'
 Assert-Rejected B4
 Assert-Equal $log.ListRows.Count 5 'no failed runs'
+$scene.ListObjects.Item("Wrong").Name = "MapTiles"
+$scene.Range("B5:Q20").Value2 = "F"
+$scene.Range("B5").Value2 = "S"
+$scene.Range("C5").Value2 = "W"
+$scene.Range("D5").Value2 = "G"
+$scene.Range("B6").Value2 = "K"
+$wb.Sheets.Item("Home").Activate()
+$homeTab = $wb.Sheets.Item('Home')
+$hier = $wb.Sheets.Item('Hierarchy')
+$pref = $wb.Sheets.Item('Prefabs')
+$comp = $wb.Sheets.Item('Components')
+$inspect = $wb.Sheets.Item('Inspector')
+
+$homeTab.Activate()
+Invoke-Moves Play,StopGame
+Assert-Equal $wb.ActiveSheet.Name 'Home' 'return to launch sheet'
+$hier.Range('G9:G10').Value2 = 'TRUE'
+Invoke-Moves InspectObjects
+Assert-Equal $wb.ActiveSheet.Name 'Inspector' 'inspection'
+Assert-Equal $inspect.Range('F6').Text 'Scene' 'anchor source'
+Assert-Equal $inspect.Range('F16').Text 'Prefab / Shelf' 'inherited Y'
+Assert-Equal $inspect.Range('F20').Text 'Override' 'individual glyph'
+$pref.Range('E9').Value2 = 'Z'
+$pref.Range('E6').Value2 = 'P'
+$scene.Activate()
+Invoke-Moves Play
+Assert-Equal $game.Range('B5').Value2 'P' 'custom player'
+Assert-Equal $game.Range('F8').Value2 'Z' 'shared appearance'
+Assert-Equal $game.Range('H8').Value2 '%' 'override precedence'
+$pref.Range('E9').Value2 = 'X'
+Invoke-Moves GoDown,Retry
+Assert-Equal $game.Range('F8').Value2 'Z' 'snapshot on retry'
+Invoke-Moves StopGame
+$comp.ListObjects.Item('Overrides').ListRows.Item(3).Delete()
+Invoke-Moves Play
+Assert-Equal $game.Range('H8').Value2 'X' 'inherit after deletion'
+Invoke-Moves StopGame
+function Assert-InvalidDefinition($expected) {
+    Invoke-Moves Play
+    Assert-Equal $wb.ActiveSheet.Name 'Scene' 'reject invalid definition'
+    if ($debug.Range('B4').Text -notlike "*$expected*") { throw $debug.Range('B4').Text }
+}
+$hier.Range('E9').Value2 = 'ShelfB'
+$hier.Range('E10').Value2 = 'ShelfA'
+Assert-InvalidDefinition '循環'
+$hier.Range('E9:E10').ClearContents()
+$hier.Range('F9').Value2 = 'Missing'
+Assert-InvalidDefinition 'Prefab'
+$hier.Range('F9').Value2 = 'Shelf'
+$comp.Range('E14').Value2 = '17'
+Assert-InvalidDefinition '座標'
+$comp.Range('E14').Value2 = '7'
+Assert-InvalidDefinition '重なっ'
+$comp.Range('E14').Formula = '=5'
+Assert-InvalidDefinition '数式'
+$comp.Range('E14').Value2 = '5'
+$comp.Range('B15').Value2 = 'ShelfA'
+Assert-InvalidDefinition '重複'
+$comp.Range('B15').Value2 = 'ShelfB'
+$hier.Range('E10').Value2 = 'ShelfA'
+$hier.Range('G9').Value2 = 'FALSE'
+Invoke-Moves Play
+Assert-Equal $game.Range('H8').Value2 'F' 'inactive ancestor'
+Invoke-Moves StopGame
+Invoke-Moves StopGame
+$hier.Range('F6').ClearContents()
+$inspect.Activate()
+Assert-Equal $inspect.Range('F8').Text 'Schema' 'glyph default source'
+Assert-Equal $inspect.Range('E8').Text '?' 'glyph default'
+$pref.Range('E9').Value2 = ' F '
+Assert-InvalidDefinition '表示記号'
+$pref.Range('E9').Value2 = 'Z'
+$hier.Range('G9').Value2 = 'TRUE'
+$comp.Range('E14').Value2 = '1'
+$pref.Range('E10').Value2 = '2'
+Assert-InvalidDefinition '重なっ'
+$pref.Range('E10').Value2 = '3'
+Invoke-Moves Play,GoDown,GoDown
+Assert-Equal $game.Range('S10').Value2 1 'barrier blocks movement'
+Assert-Equal $game.Range('B6').Value2 '?' 'default glyph during motion'
+Invoke-Moves StopGame
 Write-Output 'Excel integration tests passed'

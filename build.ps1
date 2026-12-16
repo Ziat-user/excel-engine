@@ -12,7 +12,7 @@ $null = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$temp/lib/net40/EPP
 $package = New-Object OfficeOpenXml.ExcelPackage
 try {
     $book = $package.Workbook
-    foreach ($name in 'Scene','Game','Debug') { $null = $book.Worksheets.Add($name) }
+    foreach ($name in 'Home','Scene','Game','Hierarchy','Prefabs','Components','Inspector','Debug') { $null = $book.Worksheets.Add($name) }
     $book.CreateVBAProject()
     $project = $book.VbaProject
     if ($project.CodePage -ne 932) { throw "Japanese Windows locale required" }
@@ -129,7 +129,7 @@ try {
     $log = $debug.ListObjects.Add(1,$debug.Range('B6:H6'),$null,1)
     $log.Name = 'PlayLog'
     $log.TableStyle = 'TableStyleMedium4'
-    $scene.Activate()
+    . "$PSScriptRoot/editor.ps1"
     $wb.SaveAs($target,52)
     $wb.Close($false)
     if ($Test) {
