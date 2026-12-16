@@ -72,6 +72,7 @@ Private Sub Launch(ByVal realtime As Boolean)
         If Not LoadMap() Then Exit Sub
         TrackVersion
     End If
+    LoadPresentation IIf(arcade, "Breakout", "Library")
     LoadRules IIf(arcade, "Breakout", "Library")
     Set screen = ThisWorkbook.Sheets("Game")
     ready = True
@@ -91,6 +92,7 @@ Private Sub BeginRun()
     bumps = 0
     card = False
     started = Now
+    DrawLabels
     If arcade Then
         ResetArena
     Else
@@ -172,7 +174,7 @@ Public Sub Walk(ByVal dx As Long, ByVal dy As Long)
     Else
         message = IIf(card, "出口 " & ExitGlyph & " へ進もう", "学生証 " & PickupGlyph & " を探そう")
     End If
-    Fire "OnAfterUpdate"
+    If playing Then Fire "OnAfterUpdate"
     If playing And variablesNow("StepLimit") > 0 And steps >= variablesNow("StepLimit") Then
         Finish "Limit"
         message = "歩数上限に到達しました"

@@ -66,4 +66,65 @@ Add-StudioTable Input Bindings '同一シーン内で Key と Action を 1 対 1
 Add-Action $homeTab 'B21:C22' '自動デモ    /    20 個' 'DemoArcade' $teal
 Add-Action $homeTab 'D21:E22' 'Scripts    /    得点設定' 'OpenRules' $navy
 Add-Action $homeTab 'F21:H22' 'Inspector    /    設定を確認' 'InspectObjects' $navy
+# Named formulas stay inside Excel. Only the documented gauge output is read at runtime.
+$fn = $wb.Sheets.Item('Functions')
+$null = $wb.Names.Add('CLAMP','=LAMBDA(val,low,high,MIN(high,MAX(low,val)))')
+$null = $wb.Names.Add('DISTANCE','=LAMBDA(ax,ay,bx,by,SQRT((ax-bx)^2+(ay-by)^2))')
+$null = $wb.Names.Add('LERP','=LAMBDA(startVal,endVal,amount,startVal+(endVal-startVal)*amount)')
+Set-Label $fn 'B3:H3' '水色の入力値で試算します。H12 はブロック崩しの残量ゲージに使います。'
+$fn.Range('B5:H5').Value2 = @('関数','入力 1','入力 2','入力 3','入力 4','単位','結果')
+$fn.Range('B5:H5').Interior.Color = $navy
+$fn.Range('B5:H5').Font.Color = $white
+$fn.Range('B6:G6').Value2 = @('DISTANCE',0,0,3,4,'マス')
+$fn.Range('B7:G7').Value2 = @('CLAMP',12,0,10,'','範囲内')
+$fn.Range('B8:G8').Value2 = @('LERP',2,10,0.25,'','補間値')
+$fn.Range('C6:F8').Interior.Color = 0xF8EBD9
+$fn.Range('H6').Formula2 = '=DISTANCE(C6,D6,E6,F6)'
+$fn.Range('H7').Formula2 = '=CLAMP(C7,D7,E7)'
+$fn.Range('H8').Formula2 = '=LERP(C8,D8,E8)'
+Set-Label $fn 'B10:H10' '実行時の入力と出力    /    ブロック数の変更時にだけ計算' $navy $white
+$fn.Range('B11:H11').Value2 = @('項目','残り','初期数','','','','残量')
+$fn.Range('B12:D12').Value2 = @('Brick',20,20)
+$fn.Range('H12').Formula2 = '=CLAMP(IFERROR(C12/D12,0),0,1)'
+$fn.Range('H12').NumberFormat = '0%'
+Add-StudioTable Animation Frames 'Ball の色をフレーム順に切り替えます。DurationMs はミリ秒です。' @(
+    'Tag|DurationMs|Red|Green|Blue'
+    'Ball|240|255|215|94'
+    'Ball|160|255|250|213'
+)
+Add-StudioTable UI Labels 'シーンごとのタイトルと目標、結果表示用の見出しです。' @(
+    'SceneID|Title|Goal|ScoreLabel|CounterLabel'
+    'Library|閉館後の図書館|学生証を拾って出口へ|歩数|最短'
+    'Breakout|ブロック崩し|全ブロックを消そう|得点|残り'
+)
+$wb.Sheets.Item('UI').Range('C:D').ColumnWidth = 32
+$tile = $wb.Sheets.Item('Tilemap')
+Set-Label $tile 'B3:H3' 'Library    /    Scene を参照しています。地形の編集は Scene、色の変更は下の表で行います。'
+$tile.Range('B5:Q20').ColumnWidth = 6
+$tile.Range('B5:Q20').FormulaR1C1 = '=Scene!RC'
+$tile.Range('B5:Q20').HorizontalAlignment = -4108
+$tile.Range('B5:Q20').Borders.Color = $white
+foreach ($key in $palette.Keys) {
+    $rule = $tile.Range('B5:Q20').FormatConditions.Add(1,3,('="' + $key + '"'))
+    $rule.Interior.Color = $palette[$key]
+    $rule.Font.Color = if ($key -in 'W','@') { $white } else {$navy}
+}
+$tile.Range('B3:H3').UnMerge()
+Set-Label $tile 'B3:Q3' 'Library は Scene の地形を参照。右の表で Breakout の背景色を設定します。'
+$tile.Range('B2:H2').UnMerge()
+Set-Label $tile 'B2:Q2' 'EXCEL ENGINE    /    Tilemap' $navy $white 14
+$tile.Range('S:V').ColumnWidth = 14
+$tile.Range('S5:V5').Value2 = @('Layer','Red','Green','Blue')
+$tile.Range('S6:V6').Value2 = @('Background',19,34,57)
+$tile.Range('S7:V7').Value2 = @('Grid',34,51,76)
+$back = $tile.ListObjects.Add(1,$tile.Range('S5:V7'),$null,1)
+$back.Name = 'Backdrop'
+$back.TableStyle = 'TableStyleMedium4'
+Add-Action $tile 'S9:V10' 'Scene    /    地形を編集' 'OpenScene' $teal
+Set-Label $game 'B22:Q22' 'SCORE' $navy $white
+Set-Label $game 'S21:V22' 'プレイ中の情報' $navy $white
+$wb.Sheets.Item('Settings').Range('F7').Validation.Add(3,1,1,'Hybrid,Shape,Cell,Off')
+$wb.Sheets.Item('Settings').Range('G7:H7').Validation.Add(3,1,1,'TRUE,FALSE')
+Set-Label $wb.Sheets.Item('Settings') 'B10:H11' 'Hybrid はセル背景と図形、Shape は図形背景、Cell は文字で表示します。Off でも得点と残数は表示します。'
+Set-Label $wb.Sheets.Item('Settings') 'B13:H14' 'Sound はブロックを消したときの通知音、Effects はボールの色アニメーションです。'
 $homeTab.Activate()

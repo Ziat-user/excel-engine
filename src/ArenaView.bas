@@ -2,6 +2,7 @@ Option Explicit
 
 Private leftPt As Double, topPt As Double, unitX As Double, unitY As Double
 Private visuals As Object, mode As String
+Private previousPixels(1 To 16, 1 To 16) As Variant
 
 Public Sub HideActors()
     Dim shp As Shape
@@ -18,19 +19,32 @@ Public Sub PrepareArena()
     mode = arenaConfig("Renderer")
     leftPt = area.Left: topPt = area.Top
     unitX = area.Width / Size: unitY = area.Height / Size
-    screen.Range("B22").ClearContents
+    screen.Range("B22:Q22").ClearContents
+    Erase previousPixels
     area.ClearContents
-    area.Interior.Color = RGB(19, 34, 57)
+    area.Interior.Color = layers("Background")
+    area.Borders.Color = layers("Grid")
+    If mode = "Shape" Then
+        On Error Resume Next
+        Set shp = screen.Shapes("Actor_Backdrop")
+        On Error GoTo 0
+        If shp Is Nothing Then
+            Set shp = screen.Shapes.AddShape(1, leftPt, topPt, area.Width, area.Height)
+            shp.Name = "Actor_Backdrop"
+        End If
+        shp.Fill.ForeColor.RGB = layers("Background")
+        shp.Line.Visible = 0
+        shp.Visible = -1
+        shp.ZOrder 1
+    End If
     area.Font.Color = RGB(240, 245, 255)
     With screen
-        .Range("B2").Value2 = "BREAKOUT    /    ブロック崩し"
-        .Range("S2").Value2 = "GAME    /    全ブロックを消そう"
-        .Range("S4").Value2 = "← →  移動      ↑  発射      ↓  停止"
+
+        .Range("S4").Value2 = ButtonFor("MoveLeft") & " " & ButtonFor("MoveRight") & " 移動   " & ButtonFor("Launch") & " 発射   " & ButtonFor("Pause") & " 停止"
         .Range("S6").Value2 = "ステージ"
         .Range("S7").Value2 = "01    /    BREAKOUT"
-        .Range("S9").Value2 = "得点"
-        .Range("U9").Value2 = "残り"
-        .Range("S14").Value2 = "↑ キーでスタート"
+
+        .Range("S14").Value2 = ButtonFor("Launch") & " キーでスタート"
     End With
     If mode = "Cell" Or mode = "Off" Then Exit Sub
     For Each id In actors.Keys
@@ -50,8 +64,9 @@ Public Sub PrepareArena()
             .Height = 2 * a("H") * unitY
             .Fill.ForeColor.RGB = palette(a("Tag"))
             .Line.Visible = 0
-            .Visible = -1
+            .Visible = a("Active")
         End With
+        a("Shown") = a("Active")
         visuals.Add id, shp
         PlaceSprite shp, a
     Next
@@ -77,17 +92,31 @@ Public Sub PaintArena()
                     Next
                 End If
             ElseIf a("Tag") = "Brick" Then
-                visuals(id).Visible = a("Active")
+                If a("Shown") <> a("Active") Then
+                    visuals(id).Visible = a("Active")
+                    a("Shown") = a("Active")
+                End If
             Else
                 PlaceSprite visuals(id), a
+                If a("Tag") = "Ball" Then visuals(id).Fill.ForeColor.RGB = AnimationColor()
             End If
         Next
-        If mode = "Cell" Then screen.Range(Board).Value2 = pixels
+        If mode = "Cell" Then
+            For y = 1 To Size
+                For x = 1 To Size
+                    If pixels(y, x) <> previousPixels(y, x) Then
+                        screen.Cells(y + 4, x + 1).Value2 = pixels(y, x)
+                        previousPixels(y, x) = pixels(y, x)
+                    End If
+                Next
+            Next
+        End If
     End If
     If Len(scriptMessage) > 0 Then
         screen.Range("S14").Value2 = scriptMessage
         scriptMessage = ""
     End If
+    DrawGauge
     screen.Range("S10").Value2 = points
     screen.Range("U10").Value2 = remaining
     frameCount = frameCount + 1

@@ -162,6 +162,14 @@ Assert-Equal $game.Range('S10').Value2 1 'barrier blocks movement'
 Assert-Equal $game.Range('B6').Value2 '?' 'default glyph during motion'
 Invoke-Moves StopGame
 $homeTab.Activate()
+Assert-Equal $wb.Sheets.Count 19 'complete editor'
+$fn = $wb.Sheets.Item('Functions')
+Assert-Equal $fn.Range('H6').Value2 5 'DISTANCE'
+Assert-Equal $fn.Range('H7').Value2 10 'CLAMP'
+Assert-Equal $fn.Range('H8').Value2 4 'LERP'
+$velocity = $wb.Sheets.Item('Physics').Range('F6')
+$originalSpeed = $velocity.Value2
+$velocity.Value2 = '-2'
 Invoke-Moves PlayArcade
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'arcade launch'
 Assert-Equal $game.Range('U10').Value2 20 'brick count'
@@ -183,17 +191,15 @@ Invoke-Moves Retry
 Assert-Equal $ball.Left $initial 'retry restores positions'
 Invoke-Moves GoUp
 Start-Sleep -Milliseconds 1100
-Invoke-Moves GoDown
 $other = $excel.Workbooks.Add()
 $paused = $ball.Left
 Start-Sleep -Milliseconds 160
 Assert-Equal $ball.Left $paused 'inactive workbook freezes clock'
 $other.Close($false)
 $wb.Activate()
-Invoke-Moves GoUp
-Start-Sleep -Milliseconds 1150
+Start-Sleep -Milliseconds 1200
 Invoke-Moves GoDown
-Write-Output "paused=$paused now=$($ball.Left) $($game.Range('S14').Text) $($debug.Range('B4').Text)"
+$velocity.Value2 = [string]$originalSpeed
 if ([Math]::Abs($ball.Left - $paused) -lt 1) { throw 'Clock did not resume' }
 Invoke-Moves StopGame
 
@@ -210,10 +216,18 @@ Invoke-Moves DemoArcade
 Assert-Equal $game.Range('S7').Value2 'RESULT' 'result screen'
 Assert-Equal $game.Range('S10').Value2 2000 '20 unique collisions'
 Assert-Equal $game.Range('U10').Value2 0 'all bricks removed'
+Assert-Equal $fn.Range('H12').Value2 0 'formula gauge at completion'
 $ticks = $profile.Range('D6').Value2
 $logged = $arcadeLog.ListRows.Count
 Invoke-Moves StopGame
 Assert-Equal $arcadeLog.ListRows.Count $logged 'no duplicate record'
+foreach ($renderMode in 'Cell','Shape','Off') {
+    $settings.Range('F7').Value2 = $renderMode
+    Invoke-Moves DemoArcade
+    Assert-Equal $game.Range('S10').Value2 2000 "$renderMode score"
+    Assert-Equal $profile.Range('D6').Value2 $ticks "$renderMode deterministic"
+    Invoke-Moves StopGame
+}
 $rules.Range('H7').Value2 = '150'
 $settings.Range('F7').Value2 = 'Off'
 $settings.Range('H7').Value2 = 'FALSE'

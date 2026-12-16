@@ -135,11 +135,11 @@ Public Sub ArenaInput(ByVal dx As Long, ByVal dy As Long)
     If dy <> 0 Then
         running = (dy < 0)
         If running Then
-            screen.Range("S14").Value2 = "← → で移動    /    ↓ で一時停止"
+            screen.Range("S14").Value2 = ButtonFor("MoveLeft") & " " & ButtonFor("MoveRight") & " で移動    /    " & ButtonFor("Pause") & " で一時停止"
             StartClock
         Else
             CancelClock
-            screen.Range("S14").Value2 = "一時停止    /    ↑ で再開"
+            screen.Range("S14").Value2 = "一時停止    /    " & ButtonFor("Launch") & " で再開"
         End If
     Else
         bat("X") = ClampValue(bat("X") + dx, 0.5 + bat("W"), 16.5 - bat("W"))

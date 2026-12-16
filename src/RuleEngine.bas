@@ -2,7 +2,7 @@ Option Explicit
 
 Private groups As Object, defaults As Object, inputs As Object
 Public variablesNow As Object, resultRequested As Boolean, timerSteps As Long
-Private currentScene As String, executed As Long
+Private executed As Long
 Public scriptMessage As String
 
 Private Function IsOneOf(ByVal word As String, ByVal choices As String) As Boolean
@@ -12,7 +12,7 @@ End Function
 Public Sub LoadRules(ByVal sceneID As String)
     Dim row As Object, name As String, group As Object, index As Long, i As Long
     Dim used As Object, key As Variant, tag As String, first As Object
-    currentScene = sceneID
+
     Set inputs = Dict()
     Set used = Dict()
     For Each row In RowsOf("Input", "Bindings", "SceneID Key Action")
@@ -157,6 +157,21 @@ Public Sub Fire(ByVal eventName As String, Optional ByVal otherTag As String = "
     Next
     points = variablesNow("Score")
 End Sub
+
+Public Function ButtonFor(ByVal actionName As String) As String
+    Dim k As Variant
+    For Each k In inputs.Keys
+        If inputs(k) = actionName Then
+            Select Case k
+                Case "Up": ButtonFor = "↑"
+                Case "Down": ButtonFor = "↓"
+                Case "Left": ButtonFor = "←"
+                Case "Right": ButtonFor = "→"
+            End Select
+            Exit Function
+        End If
+    Next
+End Function
 
 Public Sub HandleKey(ByVal key As String)
     Dim dx As Long, dy As Long
