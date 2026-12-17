@@ -373,12 +373,13 @@ Private Sub Carry(ByVal mover As Long, ByVal horizontal As Boolean, ByVal direct
         If j <> mover And Actors(j).Alive And Actors(j).HasBody Then
             If Actors(j).BodyKind = BodyDynamic Then
                 If Overlaps(mover, j) Then
-                    RecordContact mover, j, ContactCollision
                     If horizontal Then
                         Actors(j).X = Actors(mover).X + direction * (Actors(mover).BW + Actors(j).BW) / 2
                     Else
                         Actors(j).Y = Actors(mover).Y + direction * (Actors(mover).BH + Actors(j).BH) / 2
                     End If
+                    ' Recorded with the faces meeting, so the side is the one pushed.
+                    RecordContact mover, j, ContactCollision
                     ' A pushed body stops at a solid tile rather than entering it.
                     If HasTiles Then
                         hit = False

@@ -9,6 +9,7 @@ Private byEvent As Object          ' event -> Collection of RuleIDs of this scen
 Private values As Object           ' variable -> value
 Private flags As Object            ' flag -> True while set
 Private timers As Object           ' timer -> milliseconds left
+Private expiring As Object         ' timers run out this step whose OnTimer has not fired yet
 Private serials As Object          ' PrefabID -> last number given to a spawned actor
 Private actionCount As Long
 Private actionNow As String, timerNow As String, choiceNow As String
@@ -110,18 +111,25 @@ Public Sub StepTimers(ByVal amount As Double)
     Dim names As Variant, i As Long, expired As Collection, name As Variant
     If timers.Count = 0 Then Exit Sub
     Set expired = New Collection
+    Set expiring = Dict()
     names = timers.Keys
     For i = 0 To UBound(names)
         timers(names(i)) = timers(names(i)) - amount
         If timers(names(i)) <= 0.000001 Then
             timers.Remove names(i)
             expired.Add names(i)
+            expiring.Add names(i), True
         End If
     Next
+    ' One that an earlier OnTimer of this step cancelled does not fire.
     For Each name In expired
-        timerNow = name
-        FireAll "OnTimer"
+        If expiring.Exists(name) Then
+            expiring.Remove name
+            timerNow = name
+            FireAll "OnTimer"
+        End If
     Next
+    Set expiring = Nothing
     timerNow = ""
 End Sub
 
@@ -312,13 +320,15 @@ End Sub
 
 ' Rules of the event whose Source is the Tag of self. OnDestroy also runs those without
 ' Source, with no Self. In a contact event a pair stops as soon as either side is reserved
-' for removal or switched off.
+' for removal or switched off; in a tile event, as soon as Self is.
 Private Sub FireFor(ByVal ev As String, ByVal self As Long, ByVal other As Long)
     Dim id As Variant, source As String
     If Not byEvent.Exists(ev) Then Exit Sub
     For Each id In byEvent(ev)
         If other > 0 Then
             If Not (Live(self) And Live(other)) Then Exit Sub
+        ElseIf ev <> "OnDestroy" Then
+            If Not Live(self) Then Exit Sub
         End If
         source = CStr(Rules(id)(1)("Source"))
         If Len(source) = 0 Then
@@ -456,7 +466,11 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
                 If sceneMode = "Turn" Then v = -Int(-v)
                 timers(row("Target")) = CDbl(v)
             End If
-        Case "CancelTimer": If timers.Exists(row("Target")) Then timers.Remove row("Target")
+        Case "CancelTimer"
+            If timers.Exists(row("Target")) Then timers.Remove row("Target")
+            If Not expiring Is Nothing Then
+                If expiring.Exists(row("Target")) Then expiring.Remove row("Target")
+            End If
         Case "SetVelocity", "AddVelocity"
             t = Subject(row, self, other)
             If t = 0 Then Exit Sub

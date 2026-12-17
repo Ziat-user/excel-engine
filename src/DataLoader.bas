@@ -797,6 +797,7 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             End If
         Case "SetFlag", "ClearFlag", "SetTimer", "CancelTimer"
             IdField row, "Target"
+            If act = "CancelTimer" Then RequireAt IsEmpty(v), row, "Value", "CancelTimer の Value は空欄です"
             If act = "SetTimer" And Not IsVarRef(v) Then
                 RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
                 RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"

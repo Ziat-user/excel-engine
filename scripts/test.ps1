@@ -1908,7 +1908,16 @@ $right.Value2 = 'Var.B'
 $left = $condTable.DataBodyRange.Cells.Item(4, 2)
 $left.Value2 = 'Side'
 Assert-Rejected Scripts $left.Address(0,0) 'Side outside a contact event'
+$left.Value2 = 'TileTag'
+Assert-Rejected Scripts $left.Address(0,0) 'TileTag outside a tile event'
 $left.Value2 = 'Action'
+$row = $rulesTable.DataBodyRange.Rows.Item(8)
+$row.Value2 = @('Big','Lab',1,'OnTileEnter','','SetFlag','Bigger','','','')
+Assert-Rejected Scripts (Get-RuleCell 8 5).Address(0,0) 'a tile event without Source'
+$row.Value2 = @('Big','Grid',1,'OnActionDown','Hero','Launch','Self','',5,0)
+Assert-Rejected Scripts (Get-RuleCell 8 6).Address(0,0) 'Launch in a Turn scene'
+$row.Value2 = @('Big','Lab',1,'OnStart','','CancelTimer','Tick',100,'','')
+Assert-Rejected Scripts (Get-RuleCell 8 8).Address(0,0) 'a Value for CancelTimer'
 # Spawned needs a Spawn earlier in the same rule; Launch needs its angle.
 $row = $rulesTable.DataBodyRange.Rows.Item(8)
 $row.Value2 = @('Big','Lab',1,'OnStart','','Launch','Spawned','',5,0)
@@ -1926,10 +1935,13 @@ $healOverrides = @(
     @('Hero','Body','Type','Dynamic'), @('Hero','Health','HP',5), @('Hero','Health','MaxHP',4)
     @('Slime','Body','Type','Static'), @('Slime','Health','HP',3)
 )
-$healVars = @(@('Two','Number',2,'Scene'), @('Neg','Number',-1,'Scene'), @('Ups','Number',0,'Scene'), @('Rang','Number',0,'Scene'), @('Rang2','Number',0,'Scene'), @('Full','Number',0,'Scene'))
+$healVars = @(@('Two','Number',2,'Scene'), @('Neg','Number',-1,'Scene'), @('Ups','Number',0,'Scene'), @('Rang','Number',0,'Scene'), @('Rang2','Number',0,'Scene'), @('Full','Number',0,'Scene'), @('Rang3','Number',0,'Scene'))
 $healRules = @(
     @('Heal','Lab',1,'OnActionDown','Player','Heal','Self',2,'',''), @('Hurt','Lab',1,'OnActionDown','Player','Damage','Self','Var.Two','','')
-    @('Nop','Lab',1,'OnActionDown','Player','Heal','Self','Var.Neg','',''), @('Full','Lab',1,'OnActionDown','Player','SetVariable','Full',1,'','')
+    @('Nop','Lab',1,'OnActionDown','Player','Heal','Self','Var.Neg','',''), @('Nop','Lab',2,'OnActionDown','Player','Damage','Self','Var.Neg','','')
+    ,@('Full','Lab',1,'OnActionDown','Player','SetVariable','Full',1,'','')
+    @('Two','Lab',1,'OnStart','','SetTimer','Tock2',100,'',''), @('Two','Lab',2,'OnStart','','SetTimer','Tick2',100,'','')
+    @('Cut','Lab',1,'OnTimer','','CancelTimer','Tick2','','',''), @('Rang3','Lab',1,'OnTimer','','AddVariable','Rang3',1,'','')
     @('Up','Lab',1,'OnActionUp','','AddVariable','Ups',1,'',''), @('Tick','Lab',1,'OnStart','','SetTimer','Tick',100,'','')
     @('Tick','Lab',2,'OnStart','','SetTimer','Tock',100,'',''), @('Stop','Lab',1,'OnActionDown','','CancelTimer','Tick','','','')
     @('Rang','Lab',1,'OnTimer','','AddVariable','Rang',1,'',''), @('Rang2','Lab',1,'OnTimer','','AddVariable','Rang2',1,'','')
@@ -1937,11 +1949,12 @@ $healRules = @(
 $healConds = @(
     @('Heal','Action','EQ','Fire'), @('Hurt','Action','EQ','Jump'), @('Nop','Action','EQ','MoveLeft'), @('Full','Action','EQ','MoveRight')
     @('Full','Self.MaxHP','EQ',8), @('Up','Action','EQ','Fire'), @('Stop','Action','EQ','Jump'), @('Rang','Timer','EQ','Tick'), @('Rang2','Timer','EQ','Tock')
+    @('Cut','Timer','EQ','Tock2'), @('Rang3','Timer','EQ','Tick2')
 )
 Set-Lab $healObjects $healOverrides $healVars $healRules $healConds
 Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(1, 1).Address(0,0) 'MaxHP below HP'
 $overrideTable.DataBodyRange.Cells.Item(3, 4).Value2 = 8
-Assert-Valid 'シーン 2 ・オブジェクト 2 ・ルール 9' 'health rules validate'
+Assert-Valid 'シーン 2 ・オブジェクト 2 ・ルール 12' 'health rules validate'
 $null = Invoke-With PlayScene 'Lab'
 Press Jump
 Assert-Equal "$(Get-Actor Hero HP)|$(Get-Actor Hero MaxHP)|$(Get-Actor Slime MaxHP)" '3|8|3' 'Damage by Var.Two; MaxHP 0 is the starting HP'
@@ -1958,8 +1971,8 @@ Press Fire
 Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Ups)" '8|3' 'Heal stops at MaxHP'
 Press MoveLeft
 Press MoveRight
-Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Full)" '8|1' 'a negative heal does nothing; Self.MaxHP'
-Assert-Equal "$(Get-Var Rang)|$(Get-Var Rang2)" '0|1' 'the cancelled timer never rings'
+Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Full)" '8|1' 'a negative heal or damage does nothing; Self.MaxHP'
+Assert-Equal "$(Get-Var Rang)|$(Get-Var Rang2)|$(Get-Var Rang3)" '0|1|0' 'cancelled timers never ring, even one run out in the same step'
 $null = Invoke-Macro StopGame
 
 # Side and the Exit events: a body landing on a block, one running into a post, one jumping
@@ -1983,6 +1996,7 @@ $sideRules = @(
     @('BL','Lab',1,'OnCollisionEnter','Block','AddVariable','BLeft',1,'',''), @('Gone','Lab',1,'OnCollisionExit','Player','AddVariable','Exits',1,'','')
     @('ZIn','Lab',1,'OnTriggerEnter','Zone','AddVariable','ZIn',1,'',''), @('ZOut','Lab',1,'OnTriggerExit','Zone','AddVariable','ZOut',1,'','')
     @('ZB','Lab',1,'OnTriggerEnter','Zone','AddVariable','ZB',1,'',''), @('Rm','Lab',1,'OnActionDown','','Destroy','Rock','','','')
+    ,@('Rm','Lab',2,'OnActionDown','','Destroy','Pad','','','')
 )
 $sideConds = @(
     @('Bot','Other.Tag','EQ','Block'), @('Bot','Side','EQ','Bottom'), @('Rgt','Other.Tag','EQ','Block'), @('Rgt','Side','EQ','Right')
@@ -1997,7 +2011,7 @@ Assert-Equal "$(Get-Var Bottom)|$(Get-Var Right)|$(Get-Var TopHits)|$(Get-Var BT
 Assert-Equal "$(Get-Var Exits)|$(Get-Var ZIn)|$(Get-Var ZOut)|$(Get-Var ZB)" '1|3|2|1' 'exits once apart; the zone entered from below once'
 Press Fire
 $null = Invoke-With StepScene 3
-Assert-Equal "$(Get-Actor Rock Alive)|$(Get-Var ZOut)" 'False|2' 'a removal fires no exit'
+Assert-Equal "$(Get-Actor Rock Alive)|$(Get-Var ZOut)|$(Get-Actor Pad Alive)|$(Get-Var Exits)" 'False|2|False|1' 'a removal fires no trigger or collision exit'
 $null = Invoke-Macro StopGame
 
 # Tiles with a Tag: entered once along two spikes and left; water by overlap; Turn by the
@@ -2066,24 +2080,34 @@ Assert-Equal "$(Get-Pos GHero)|$(Get-Var Bump)" '4|2|1' 'the sage is bumped on i
 $null = Invoke-Macro StopGame
 
 # Launch and Aim on the actor just spawned.
-Set-TableRows $typesTable @(,@('Bullet','Shot',0,4))
+Set-TableRows $typesTable @(,@('Bullet','Shot',0,6))
 Set-TableRows $defaultsTable @(@('Bullet','Body','Type','Kinematic'), @('Bullet','Body','W',0.2), @('Bullet','Body','H',0.2))
-$aimObjects = @(@('Gun','Lab','','','',$true,'Gun',5,5,0), @('Mark','Lab','','','',$true,'Mark',9,8,0), @('Mark2','Lab','','','',$true,'Mark',15,5,0))
+$aimObjects = @(
+    @('Gun','Lab','','','',$true,'Gun',5,5,0), @('Mark','Lab','','','',$true,'Mark',9,8,0), @('Mark2','Lab','','','',$true,'Mark',15,5,0)
+    @('GunL','Lab','','','',$true,'Gun2',12,8,0), @('GunU','Lab','','','',$true,'Gun2',9,11,0)
+)
 $aimRules = @(
     @('Shoot','Lab',1,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',2,'OnActionDown','Gun','Aim','Spawned','Mark',10,'')
     @('Shoot','Lab',3,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',4,'OnActionDown','Gun','Aim','Spawned','Mark',10,90)
     @('Shoot','Lab',5,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',6,'OnActionDown','Gun','Launch','Spawned','',5,180)
     @('Shoot','Lab',7,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',8,'OnActionDown','Gun','Aim','Spawned','Ghost',10,'')
+    @('Shoot2','Lab',1,'OnActionDown','Gun2','Spawn','Bullet','','',''), @('Shoot2','Lab',2,'OnActionDown','Gun2','Aim','Spawned','Mark',10,'')
 )
-Set-Lab $aimObjects @() @() $aimRules @(,@('Shoot','Action','EQ','Fire'))
-Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 1' 'aimed spawns validate'
+Set-Lab $aimObjects @() @() $aimRules @(@('Shoot','Action','EQ','Fire'), @('Shoot2','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 5 ・ルール 2' 'aimed spawns validate'
 $null = Invoke-With PlayScene 'Lab'
 Press Fire
-foreach ($check in @(@('Bullet#1',8,6), @('Bullet#2',-6,8), @('Bullet#3',-5,0), @('Bullet#4',0,0))) {
+# Right and down, turned 90 degrees, launched at 180, no target; then left and straight up.
+$aimed = @(@('Bullet#1',8,6), @('Bullet#2',-6,8), @('Bullet#3',-5,0), @('Bullet#4',0,0), @('Bullet#5',-10,0), @('Bullet#6',0,-10))
+foreach ($check in $aimed) {
     Assert-Near (Get-Actor $check[0] VX) $check[1] "$($check[0]) VX"
     Assert-Near (Get-Actor $check[0] VY) $check[2] "$($check[0]) VY"
 }
+# With every slot taken the Spawn fails, and the Aim after it has nothing to turn.
+Press Fire
+foreach ($check in $aimed) { Assert-Near (Get-Actor $check[0] VX) $check[1] "$($check[0]) VX unchanged" }
 $null = Invoke-Macro StopGame
+Assert-Equal (Get-LastLog) 'Lab|Stop' 'a failed Spawn leaves Spawned empty, with no error'
 
 # The patterns of the plan's section 7, from tables alone.
 Set-TableRows $typesTable @(@('Coin','Coin',0,1), @('Gem','Gem',0,1))
@@ -2093,12 +2117,14 @@ $gameObjects = @(
     @('Runner','Lab','','','',$true,'Player',16,11,0), @('Foe2','Lab','','','',$true,'Enemy',18,11,0)
     @('Healer','Lab','','','',$true,'Player',2,11,0), @('Heart','Lab','','','',$true,'Heart',2,11,0)
     @('Spiker','Lab','','','',$true,'Player',14,11,0), @('Jp','Lab','','','',$true,'Jumper',6,11,0)
+    ,@('Dummy','Lab','','','',$true,'Dummy',11,3,0)
 )
 $gameOverrides = @(
     @('P','Body','Type','Dynamic'), @('Foe','Body','Type','Dynamic'), @('Runner','Body','Type','Dynamic'), @('Runner','Body','VX',3)
     @('Foe2','Body','Type','Static'), @('Healer','Body','Type','Dynamic'), @('Healer','Health','HP',1), @('Healer','Health','MaxHP',3)
     @('Heart','Body','Type','Trigger'), @('Spiker','Body','Type','Dynamic'), @('Spiker','Health','HP',3)
     @('Jp','Body','Type','Dynamic'), @('Jp','Controller','Type','Platformer'), @('Jp','Controller','JumpSpeed',15)
+    ,@('Dummy','Health','HP',10)
 )
 $gameRules = @(
     @('Stomp','Lab',1,'OnCollisionEnter','Enemy','Destroy','Self','','',''), @('Stomp','Lab',2,'OnCollisionEnter','Enemy','SetVelocity','Other','','',-10)
@@ -2106,14 +2132,15 @@ $gameRules = @(
     @('Eat','Lab',2,'OnTriggerEnter','Player','Destroy','Other','','',''), @('Burn','Lab',1,'OnTileEnter','Player','Damage','Self',1,'','')
     @('Drop','Lab',1,'OnDestroy','Enemy','Spawn','Coin','','',''), @('Rare','Lab',1,'OnDestroy','Enemy','Spawn','Gem','','','')
     @('Seen','Lab',1,'OnAfterUpdate','','SetFlag','GemSeen','','',''), @('Short','Lab',1,'OnActionUp','Jumper','SetVelocity','Self','','',-4)
+    @('Crit','Lab',1,'OnActionDown','Dummy','RandomInt','Dmg','',1,3), @('Crit','Lab',2,'OnActionDown','Dummy','Damage','Self','Var.Dmg','','')
 )
 $gameConds = @(
     @('Stomp','Other.Tag','EQ','Player'), @('Stomp','Side','EQ','Top'), @('Hurt','Other.Tag','EQ','Player'), @('Hurt','Side','NE','Top')
     @('Eat','Other.Tag','EQ','Heart'), @('Burn','TileTag','EQ','Spike'), @('Drop','Random','LE',100), @('Rare','Random','LT',1)
-    @('Seen','Count.Gem','GT',0), @('Short','Action','EQ','Jump'), @('Short','Self.VY','LT',-4)
+    @('Seen','Count.Gem','GT',0), @('Short','Action','EQ','Jump'), @('Short','Self.VY','LT',-4), @('Crit','Action','EQ','Fire')
 )
-Set-Lab $gameObjects $gameOverrides @(,@('Life','Number',3,'Scene')) $gameRules $gameConds
-Assert-Valid 'シーン 2 ・オブジェクト 8 ・ルール 8' 'the patterns validate'
+Set-Lab $gameObjects $gameOverrides @(@('Life','Number',3,'Scene'), @('Dmg','Number',0,'Scene')) $gameRules $gameConds
+Assert-Valid 'シーン 2 ・オブジェクト 9 ・ルール 9' 'the patterns validate'
 $null = Invoke-With PlayScene 'Lab'
 $null = Invoke-With StepScene 60
 Assert-Equal "$(Get-Actor Foe Alive)|$(Get-Actor Foe2 Alive)|$(Get-Var Life)" 'False|True|2' 'stomped from above; hurt from the side'
@@ -2126,6 +2153,11 @@ Assert-Near (Get-Actor Jp VY) -14.4 'the jump starts at 15'
 $null = Invoke-Macro ClearInjectedActions
 $null = Invoke-With StepScene 1
 Assert-Near (Get-Actor Jp VY) -3.4 'released, it is cut to 4'
+# Critical: a random damage of 1 to 3, rolled and dealt in one rule.
+Press Fire
+$dmg = Get-Var Dmg
+if ("$dmg" -notmatch '^[1-3]$') { throw "critical rolled $dmg" }
+Assert-Equal (Get-Actor Dummy HP) (10 - [int]$dmg) 'the rolled damage is dealt'
 $null = Invoke-Macro StopGame
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
