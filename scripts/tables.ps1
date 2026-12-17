@@ -63,6 +63,8 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Sprite','W','Number','1','0.1','64','','表示の幅（マス）')
     ,@('Sprite','H','Number','1','0.1','64','','表示の高さ（マス）')
     ,@('Sprite','FlipX','Bool','FALSE','','','','左右反転')
+    ,@('Sprite','OffsetX','Number','0','-32','32','','絵を当たりの中心から右へずらす量（マス）。FlipX のときは左へ')
+    ,@('Sprite','OffsetY','Number','0','-32','32','','絵を当たりの中心から下へずらす量（マス）')
     ,@('Body','Type','Enum','Static','','','Static|Dynamic|Kinematic|Trigger','Static は動かない、Dynamic は重力と速度、Kinematic は速度だけ、Trigger は接触の通知だけ')
     ,@('Body','W','Number','1','0.1','64','','衝突矩形の幅（マス）')
     ,@('Body','H','Number','1','0.1','64','','衝突矩形の高さ（マス）')
@@ -72,14 +74,19 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Body','Drag','Number','0','0','100','','1 秒あたりの減速の割合')
     ,@('Body','Bounce','Number','0','0','1','','反発係数。1 で速さを保って跳ね返る')
     ,@('Body','Bounds','Enum','None','','','None|Clamp|Bounce|Destroy','ワールドの端に着いたときの動作')
-    ,@('Controller','Type','Enum','None','','','None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile','入力や AI による標準の動き')
+    ,@('Body','Ignore','Tags','','','','','当たらない相手の Tag を空白で区切って並べる。どちらか一方が書けば、その組は止め合わず接触も数えない')
+    ,@('Body','OneWay','Bool','FALSE','','','','一方通行の床。上から下りてくる個体だけを止める。Static か Kinematic だけ')
+    ,@('Controller','Type','Enum','None','','','None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile|Wander|Seek','入力や AI による標準の動き')
     ,@('Controller','Speed','Number','5','0','100','','移動の速さ（マス毎秒）')
     ,@('Controller','JumpSpeed','Number','10','0','100','','ジャンプの初速（マス毎秒）')
-    ,@('Controller','Range','Number','3','0','256','','Patrol が往復する幅と、Chase が標的を探す距離（マス）。Patrol は 0 で幅の制限なし')
-    ,@('Controller','TargetTag','Tag','','','','','Chase が追う Tag')
+    ,@('Controller','Range','Number','3','0','256','','Patrol が往復する幅と、Chase が標的を探す距離（マス）、Seek が標的を探す歩数。Patrol は 0 で幅の制限なし')
+    ,@('Controller','TargetTag','Tag','','','','','Chase と Seek が追う Tag')
     ,@('Controller','LifetimeMs','Integer','0','0','600000','','Projectile が消えるまでのミリ秒。0 は無期限')
+    ,@('Controller','CoyoteMs','Integer','0','0','1000','','Platformer：床から落ちてこのミリ秒までは、まだジャンプできる')
+    ,@('Controller','BufferMs','Integer','0','0','1000','','Platformer：着地のこのミリ秒前までに押した Jump で、着地と同時に跳ぶ')
     ,@('Health','HP','Integer','1','0','999999','','体力。Damage で 0 以下になると削除')
     ,@('Health','MaxHP','Integer','0','0','999999','','Heal で回復できる上限。0 なら HP の初期値')
+    ,@('Health','InvincibleMs','Integer','0','0','60000','','Damage を受けて生き残った後、このミリ秒は Damage を受けない（絵が点滅する）')
     ,@('Animator','AnimID','AnimID','','','','','再生するアニメーション。Animation の Clips の AnimID')
 )
 $componentSheet.Range('I:I').ColumnWidth = 60
@@ -149,7 +156,7 @@ $variables = Add-DefinitionTable $wb.Sheets.Item('Variables') GameVariables 2 'G
     'Name|Type|Initial|Scope'
 )
 Set-Choices $variables Type 'Number,Text,Bool'
-Set-Choices $variables Scope 'Game,Scene'
+Set-Choices $variables Scope 'Game,Scene,Actor'
 
 # Written by the engine when a run ends: the newest run only. Times are milliseconds.
 $measurements = Add-DefinitionTable $wb.Sheets.Item('Profiler') Measurements 2 '直近のプレイの計測値。時間は 1 回あたりのミリ秒' @(

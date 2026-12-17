@@ -29,12 +29,23 @@ Public Type ActorState
     Bounce As Double
     Bounds As Long
     Grounded As Boolean
+    Ignore As String        ' Body.Ignore as " Tag Tag ", "" for none
+    OneWay As Boolean       ' stops only bodies coming down onto its top
+    Dropping As Boolean     ' passing down through one-way floors after MoveDown and Jump
+    ' Followers: a child that does not move itself keeps its start offset from its parent.
+    Follows As Boolean
+    FollowDX As Double
+    FollowDY As Double
+    FollowFacing As Long    ' the parent's facing the offset was taken at
+    OwnFacing As Long       ' this child's facing at that time
     HasSprite As Boolean
     SpriteID As String
     SW As Double
     SH As Double
     FlipX As Boolean
     SortOrder As Long
+    OffsetX As Double       ' the picture's shift from the body's center
+    OffsetY As Double
     ' Controller
     Control As Long
     Speed As Double
@@ -47,10 +58,20 @@ Public Type ActorState
     Facing As Long          ' +1 right, -1 left
     HomeX As Double         ' where Patrol was placed
     BlockedX As Boolean     ' the last step ran into something across
+    CoyoteMs As Double      ' Platformer: a jump still counts this long after walking off
+    BufferMs As Double      ' Platformer: a jump pressed this long before landing counts
+    AirMs As Double         ' time since last on the ground
+    NoCoyote As Boolean     ' not walked off the ground: jumped, or never stood yet
+    Buffered As Boolean     ' a Jump pressed in the air waits for the ground
+    BufferLeft As Double    ' and has this long left
     ' Rules
     HasHealth As Boolean
     HP As Double
     MaxHP As Double         ' Heal stops here; Health.MaxHP, or the starting HP when that is 0
+    InvincibleMs As Double  ' Damage is ignored this long after it lands
+    InvincibleLeft As Double
+    Locals As Object        ' Actor-scope variables: name -> value
+    Timers As Object        ' this actor's timers: name -> time left
     Pending As Boolean      ' Destroy reserved; gone at the next commit
     Destroyed As Boolean
     DestroyedAt As Long     ' the step it was removed in, for tests
@@ -73,6 +94,8 @@ Private randomState As Double
 ' The seed of this run: the scene's Seed, or one taken from the clock when it is blank.
 ' Session sets it before ResetWorld; a Retry keeps it.
 Public RunSeed As Double
+' Followers in order of depth (see PrepareFollowers).
+Private followOrder() As Long, followCount As Long
 ' Tiles of Map_<SceneID>: solid cells block bodies like Static boxes of one unit.
 Public HasTiles As Boolean, TileSolid() As Boolean
 ' The Tag of each tile ("" for none); HasTileTags when any tile of this map has one.
@@ -110,6 +133,7 @@ Public Sub ResetWorld(ByVal sceneID As String)
     For i = 1 To ActorCount
         Actors(i).Alive = ChainActive(i)
     Next
+    PrepareFollowers
     LoadTileGrid sceneID
     ' Spawn slots: PoolSize hidden actors for every prefab this scene's rules spawn.
     If ScenePools.Exists(sceneID) Then
@@ -123,6 +147,81 @@ Public Sub ResetWorld(ByVal sceneID As String)
         Next
     End If
     PreparePhysics
+End Sub
+
+' Children that do not move themselves follow their parent: no Body, or a Static or Trigger
+' one. They are kept in order of depth, so a grandchild moves after its parent.
+Private Sub PrepareFollowers()
+    Dim i As Long, j As Long, depth() As Long, walk As Long, n As Long, k As Long
+    followCount = 0
+    ReDim followOrder(1 To ActorCount + 1)
+    ReDim depth(1 To ActorCount + 1)
+    For i = 1 To ActorCount
+        With Actors(i)
+            If .ParentIndex > 0 And (Not .HasBody Or .BodyKind = BodyStatic Or .BodyKind = BodyTrigger) Then
+                .Follows = True
+                .FollowDX = .X - Actors(.ParentIndex).X
+                .FollowDY = .Y - Actors(.ParentIndex).Y
+                .FollowFacing = Actors(.ParentIndex).Facing
+                .OwnFacing = .Facing
+                walk = i
+                n = 0
+                Do While Actors(walk).ParentIndex > 0 And n <= ActorCount
+                    walk = Actors(walk).ParentIndex
+                    n = n + 1
+                Loop
+                ' Insertion by depth keeps table order among equals.
+                k = followCount + 1
+                Do While k > 1
+                    If depth(k - 1) <= n Then Exit Do
+                    followOrder(k) = followOrder(k - 1)
+                    depth(k) = depth(k - 1)
+                    k = k - 1
+                Loop
+                followOrder(k) = i
+                depth(k) = n
+                followCount = followCount + 1
+            End If
+        End With
+    Next
+End Sub
+
+' Each follower to its parent's position plus its offset, mirrored when the parent faces the
+' other way from when the offset was taken.
+Public Sub FollowParents()
+    Dim k As Long, i As Long, p As Long, sign As Long
+    For k = 1 To followCount
+        i = followOrder(k)
+        If Actors(i).Alive Then
+            p = Actors(i).ParentIndex
+            sign = IIf(Actors(p).Facing = Actors(i).FollowFacing, 1, -1)
+            Actors(i).X = Actors(p).X + sign * Actors(i).FollowDX
+            Actors(i).Y = Actors(p).Y + Actors(i).FollowDY
+            Actors(i).Facing = sign * Actors(i).OwnFacing
+            Actors(i).FlipX = (Actors(i).Facing < 0)
+        End If
+    Next
+End Sub
+
+' A follower moved by a rule keeps its new offset from then on.
+Public Sub Refollow(ByVal i As Long)
+    Dim p As Long, sign As Long
+    If Not Actors(i).Follows Then Exit Sub
+    p = Actors(i).ParentIndex
+    sign = IIf(Actors(p).Facing = Actors(i).FollowFacing, 1, -1)
+    Actors(i).FollowDX = sign * (Actors(i).X - Actors(p).X)
+    Actors(i).FollowDY = Actors(i).Y - Actors(p).Y
+End Sub
+
+' Per-actor clocks that run in every mode, in real step time.
+Public Sub StepActorClocks(ByVal dt As Double)
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Actors(i).InvincibleLeft > 0 Then
+            Actors(i).InvincibleLeft = Actors(i).InvincibleLeft - dt * 1000
+            If Actors(i).InvincibleLeft < 0.000001 Then Actors(i).InvincibleLeft = 0
+        End If
+    Next
 End Sub
 
 Private Function NewActor() As Long
@@ -179,6 +278,9 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .Drag = ComponentValue(id, prefab, "Body.Drag")
             .Bounce = ComponentValue(id, prefab, "Body.Bounce")
             .Bounds = IndexOf(ComponentValue(id, prefab, "Body.Bounds"), "None|Clamp|Bounce|Destroy")
+            .Ignore = Trim$(CStr(ComponentValue(id, prefab, "Body.Ignore")))
+            If Len(.Ignore) > 0 Then .Ignore = " " & .Ignore & " "
+            .OneWay = ComponentValue(id, prefab, "Body.OneWay")
         End If
         .HasSprite = HasComponent(id, prefab, "Sprite")
         If .HasSprite Then
@@ -186,6 +288,8 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .SW = ComponentValue(id, prefab, "Sprite.W")
             .SH = ComponentValue(id, prefab, "Sprite.H")
             .FlipX = ComponentValue(id, prefab, "Sprite.FlipX")
+            .OffsetX = ComponentValue(id, prefab, "Sprite.OffsetX")
+            .OffsetY = ComponentValue(id, prefab, "Sprite.OffsetY")
             If HasComponent(id, prefab, "Animator") Then
                 .AnimID = CStr(ComponentValue(id, prefab, "Animator.AnimID"))
                 If Len(.AnimID) > 0 Then
@@ -203,6 +307,9 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .Range = ComponentValue(id, prefab, "Controller.Range")
             .TargetTag = CStr(ComponentValue(id, prefab, "Controller.TargetTag"))
             .LifetimeMs = ComponentValue(id, prefab, "Controller.LifetimeMs")
+            .CoyoteMs = ComponentValue(id, prefab, "Controller.CoyoteMs")
+            .NoCoyote = True
+            .BufferMs = ComponentValue(id, prefab, "Controller.BufferMs")
             .NoGravity = (.Control = ControlTopDown Or .Control = ControlPaddle Or .Control = ControlProjectile)
         End If
         .HasHealth = HasComponent(id, prefab, "Health")
@@ -210,7 +317,10 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .HP = ComponentValue(id, prefab, "Health.HP")
             .MaxHP = ComponentValue(id, prefab, "Health.MaxHP")
             If .MaxHP <= 0 Then .MaxHP = .HP
+            .InvincibleMs = ComponentValue(id, prefab, "Health.InvincibleMs")
         End If
+        Set .Locals = NewLocals()
+        Set .Timers = Dict()
     End With
 End Sub
 
@@ -255,6 +365,9 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "FlipX": ActorValue = Actors(i).FlipX
         Case "HP": ActorValue = Actors(i).HP
         Case "MaxHP": ActorValue = Actors(i).MaxHP
+        Case "Invincible": ActorValue = (Actors(i).InvincibleLeft > 0)
+        Case "Dropping": ActorValue = Actors(i).Dropping
+        Case "Facing": ActorValue = Actors(i).Facing
         Case "DestroyedAt": ActorValue = Actors(i).DestroyedAt
         Case "Tag": ActorValue = Actors(i).Tag
         Case "SpriteID": ActorValue = Actors(i).SpriteID

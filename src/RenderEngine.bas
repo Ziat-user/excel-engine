@@ -357,7 +357,7 @@ End Function
 ' Move each shape to its actor. The fixed camera shows world X 0.5 to ViewW + 0.5 and
 ' Y 0.5 to ViewH + 0.5; actors wholly outside are hidden.
 Public Sub RenderFrame()
-    Dim i As Long, l As Double, t As Double, seen As Boolean, edgeL As Double, edgeT As Double
+    Dim i As Long, l As Double, t As Double, seen As Boolean, cx As Double, cy As Double, edgeL As Double, edgeT As Double
     UpdateHud
     If DialogueDirty Then DrawDialogue
     edgeL = DrawLeft()
@@ -368,12 +368,17 @@ Public Sub RenderFrame()
     If ActorCount = 0 Then Exit Sub
     For i = 1 To ActorCount
         If Not actorShapes(i) Is Nothing Then
-            seen = Actors(i).Alive And Actors(i).X + Actors(i).SW / 2 > edgeL And Actors(i).X - Actors(i).SW / 2 < edgeL + viewW _
-                And Actors(i).Y + Actors(i).SH / 2 > edgeT And Actors(i).Y - Actors(i).SH / 2 < edgeT + viewH
+            ' The picture's center: the body's, shifted by the Sprite offset (mirrored with FlipX).
+            cx = Actors(i).X + IIf(Actors(i).FlipX, -Actors(i).OffsetX, Actors(i).OffsetX)
+            cy = Actors(i).Y + Actors(i).OffsetY
+            seen = Actors(i).Alive And cx + Actors(i).SW / 2 > edgeL And cx - Actors(i).SW / 2 < edgeL + viewW _
+                And cy + Actors(i).SH / 2 > edgeT And cy - Actors(i).SH / 2 < edgeT + viewH
+            ' Invincible after a hit: hidden every other 100 ms.
+            If seen And Actors(i).InvincibleLeft > 0 Then seen = (Int(Actors(i).InvincibleLeft / 100) Mod 2 = 0)
             If seen Then
                 If Actors(i).SpriteID <> drawnSprite(i) Then ApplySprite i
-                l = originX + (Actors(i).X - Actors(i).SW / 2 - edgeL) * unitX
-                t = originY + (Actors(i).Y - Actors(i).SH / 2 - edgeT) * unitY
+                l = originX + (cx - Actors(i).SW / 2 - edgeL) * unitX
+                t = originY + (cy - Actors(i).SH / 2 - edgeT) * unitY
                 If Abs(l - drawnLeft(i)) > 0.05 Then
                     actorShapes(i).Left = l
                     drawnLeft(i) = l

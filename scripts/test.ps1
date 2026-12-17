@@ -235,8 +235,8 @@ $digit.Range.Value2 = @('Main','Fire',1)
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'digit key'
 $digit.Delete()
 Test-Cell Components D6 'Text' 'schema type is fixed'
-Test-Cell Components F11 0.01 'body size keeps a floor'
-Test-Cell Components G17 1.5 'bounce above 1'
+Test-Cell Components F13 0.01 'body size keeps a floor'
+Test-Cell Components G19 1.5 'bounce above 1'
 $settings.Range('J6').Formula = '=10+10'
 Assert-Rejected Settings J6 'formula in a value column'
 $settings.Range('J6').Value2 = 20
@@ -2162,3 +2162,424 @@ $null = Invoke-Macro StopGame
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
 Write-Output 'Stage 7 tests passed'
+
+# --- Stage 8: collision filters, parent following, one-way and moving floors, AI ----------------
+# docs/段階8計画.md. The Lab and Grid scenes of stage 7; Grid gets a wall in column 5.
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+Set-TableRows $bindTable @(
+    @('Lab','MoveLeft','Left'), @('Lab','MoveRight','Right'), @('Lab','MoveDown','Down'), @('Lab','Jump','Space'), @('Lab','Fire','Z')
+    @('Grid','MoveLeft','Left'), @('Grid','MoveRight','Right'), @('Grid','MoveUp','Up'), @('Grid','MoveDown','Down'), @('Grid','Wait','Space')
+)
+foreach ($r in 3..5) { $gridMap.Cells.Item($r, 5).Value2 = '#' }
+# A fixed seed, so a new Play wanders as the last one did.
+$sceneTable.DataBodyRange.Cells.Item(2, 12).Value2 = 7
+Clear-TableRows $typesTable
+Clear-TableRows $defaultsTable
+function Get-Shape([string]$name) { $game.Shapes.Item($name) }
+function Assert-Close($actual,$expected,$case) {
+    if ([Math]::Abs([double]$actual - [double]$expected) -gt 0.01) { throw "$case expected [$expected] got [$actual]" }
+}
+function Get-Own([string]$id,[string]$name) { Invoke-With2 ActorVariable $id $name }
+function Body([string]$id,[string]$type) { ,@($id,'Body','Type',$type) }
+function Get-Walk([int]$n) { (1..$n | ForEach-Object { Press Wait; Get-Pos Hunter }) -join ' ' }
+# A row kept in a variable is written cell by cell as text, which Excel reads back to numbers
+# and TRUE / FALSE: the COM binder keeps the type of the first value a call site passed.
+function Set-Row($range,$values) { for ($c = 0; $c -lt $values.Count; $c++) { $range.Cells.Item(1, $c + 1).Formula = "$($values[$c])" } }
+
+# Body.Ignore: a shot passes what it ignores, and what ignores it; an ignored Trigger reports
+# nothing. Only the shot into the wall stops and fires an event.
+$ignoreObjects = @(
+    @('Shot','Lab','','','',$true,'Shot',3,3,0), @('Me','Lab','','','',$true,'Player',6,3,0)
+    @('Shot2','Lab','','','',$true,'Shot',3,5,0), @('Ghost','Lab','','','',$true,'Ghost',6,5,0)
+    @('Shot3','Lab','','','',$true,'Shot',3,7,0), @('Zone','Lab','','','',$true,'Zone',6,7,0)
+    @('Shot4','Lab','','','',$true,'Shot',3,9,0), @('Wall4','Lab','','','',$true,'Block',6,9,0)
+)
+$ignoreOverrides = @(
+    (Body Shot Kinematic), @('Shot','Body','VX',10), @('Shot','Body','Ignore','Player'), (Body Me Static)
+    (Body Shot2 Kinematic), @('Shot2','Body','VX',10), (Body Ghost Static), @('Ghost','Body','Ignore','Foo  Shot')
+    (Body Shot3 Kinematic), @('Shot3','Body','VX',10), @('Shot3','Body','Ignore','Zone'), (Body Zone Trigger)
+    (Body Shot4 Kinematic), @('Shot4','Body','VX',10), (Body Wall4 Static)
+)
+$ignoreRules = @(
+    @('Hit','Lab',1,'OnCollisionEnter','Shot','AddVariable','Hits',1,'',''), @('Zap','Lab',1,'OnTriggerEnter','Zone','AddVariable','Zaps',1,'','')
+    ,@('Zap2','Lab',1,'OnTriggerEnter','Shot','AddVariable','Zaps',1,'','')
+)
+Set-Lab $ignoreObjects $ignoreOverrides @(@('Hits','Number',0,'Scene'), @('Zaps','Number',0,'Scene')) $ignoreRules @()
+Assert-Valid 'シーン 2 ・オブジェクト 8 ・ルール 3' 'Ignore validates'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 30
+Assert-Equal "$([Math]::Round((Get-Actor Shot X), 3))|$([Math]::Round((Get-Actor Shot2 X), 3))|$([Math]::Round((Get-Actor Shot3 X), 3))|$([Math]::Round((Get-Actor Shot4 X), 3))" '9|9|9|5' 'ignored pairs pass, both ways; the wall stops'
+Assert-Equal "$(Get-Var Hits)|$(Get-Var Zaps)" '1|0' 'and only the wall reports'
+$null = Invoke-Macro StopGame
+$cell = $overrideTable.DataBodyRange.Cells.Item(3, 4)
+$cell.Value2 = 'Player 1up'
+Assert-Rejected Components $cell.Address(0,0) 'an Ignore Tag that is no identifier'
+$cell.Value2 = 'Player'
+
+# Parent following: a sword and the gem on it follow the hero, mirrored when it turns; a Dynamic
+# child does not follow; MoveTo on the sword changes its offset.
+$familyObjects = @(
+    @('Hero','Lab','','','',$true,'Player',5,11,0), @('Sword','Lab','','Hero','',$true,'Blade',6,11,0)
+    @('Gem','Lab','','Sword','',$true,'Gem',6.5,10,0), @('Pet','Lab','','Hero','',$true,'Pet',3,11,0)
+)
+$familyOverrides = @(
+    (Body Hero Dynamic), @('Hero','Controller','Type','Platformer'), (Body Sword Trigger), (Body Pet Dynamic)
+)
+$familyRules = @(,@('Move','Lab',1,'OnActionDown','Blade','MoveTo','Self','',9,9))
+Set-Lab $familyObjects $familyOverrides @() $familyRules @(,@('Move','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 4 ・ルール 1' 'a family validates'
+$null = Invoke-With PlayScene 'Lab'
+Set-Held @('MoveRight')
+$null = Invoke-With StepScene 10
+Assert-Close (Get-Actor Hero X) 6 'the hero walked'
+Assert-Close (Get-Actor Sword X) 7 'the sword followed'
+Assert-Close (Get-Actor Gem X) 7.5 'the gem followed the sword'
+Assert-Equal "$(Get-Actor Sword Y)|$(Get-Actor Gem Y)|$(Get-Actor Pet X)" '11|10|3' 'at their heights; the Dynamic pet stayed'
+Set-Held @('MoveLeft')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Close (Get-Actor Sword X) 4.9 'turned: the sword on the other side'
+Assert-Close (Get-Actor Gem X) 4.4 'and the gem mirrored with it'
+Assert-Equal "$(Get-Actor Sword Facing)|$(Get-Actor Sword FlipX)|$(Get-Actor Gem Facing)" '-1|True|-1' 'facing the way the hero faces'
+Press Fire
+Assert-Equal "$([Math]::Round((Get-Actor Sword X), 3))|$(Get-Actor Sword Y)|$([Math]::Round((Get-Actor Gem X), 3))|$(Get-Actor Gem Y)" '9|9|8.5|8' 'MoveTo puts the sword; the gem follows'
+Set-Held @('MoveRight')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Close (Get-Actor Sword X) 2.9 'the new offset mirrors when the hero turns back'
+Assert-Close (Get-Actor Gem X) 3.4 'the gem too'
+$null = Invoke-Macro StopGame
+
+# One-way floors: jump up through, land on top, drop down with MoveDown and Jump. A moving floor
+# carries its rider across and down; one that meets a post turns back with the rider on it.
+$floorObjects = @(
+    @('Plat','Lab','','','',$true,'Ledge',8,8,0), @('Jumper','Lab','','','',$true,'Player',8,11,0)
+    @('Lift','Lab','','','',$true,'Lift',3,9,0), @('Rider','Lab','','','',$true,'Rider',3,8.25,0)
+    @('Lift2','Lab','','','',$true,'Lift',13,5,0), @('Rider2','Lab','','','',$true,'Rider',13,4.25,0)
+    ,@('Post','Lab','','','',$true,'Block',17,5,0)
+    @('Elev','Lab','','','',$true,'Lift',17,2,0), @('Rider3','Lab','','','',$true,'Rider',17,1.25,0)
+    @('Up','Lab','','','',$true,'Lift',19,10,0), @('Faller','Lab','','','',$true,'Rider',19,8.6,0)
+)
+$floorOverrides = @(
+    (Body Plat Static), @('Plat','Body','OneWay',$true), @('Plat','Body','W',4), @('Plat','Body','H',0.5)
+    (Body Jumper Dynamic), @('Jumper','Controller','Type','Platformer'), @('Jumper','Controller','JumpSpeed',17)
+    (Body Lift Kinematic), @('Lift','Body','W',3), @('Lift','Body','H',0.5), @('Lift','Controller','Type','Patrol'), @('Lift','Controller','Speed',2)
+    ,(Body Rider Dynamic)
+    (Body Lift2 Kinematic), @('Lift2','Body','W',2), @('Lift2','Body','H',0.5), @('Lift2','Controller','Type','Patrol'), @('Lift2','Controller','Speed',4), @('Lift2','Controller','Range',0)
+    (Body Rider2 Dynamic), (Body Post Static)
+    (Body Elev Kinematic), @('Elev','Body','W',2), @('Elev','Body','H',0.5), @('Elev','Body','VY',3), (Body Rider3 Dynamic)
+    (Body Up Kinematic), @('Up','Body','OneWay',$true), @('Up','Body','W',2), @('Up','Body','H',0.5), @('Up','Body','VY',-2), (Body Faller Dynamic)
+)
+$floorRules = @(,@('Land','Lab',1,'OnCollisionEnter','Ledge','AddVariable','Lands',1,'',''))
+Set-Lab $floorObjects $floorOverrides @(,@('Lands','Number',0,'Scene')) $floorRules @()
+Assert-Valid 'シーン 2 ・オブジェクト 11 ・ルール 1' 'floors validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 5
+Assert-Close (Get-Actor Elev Y) 2.3 'the elevator went down'
+Assert-Close (Get-Actor Rider3 Y) 1.55 'its rider with it, not falling behind'
+Assert-Equal (Get-Actor Rider3 Grounded) 'True' 'and standing'
+Set-Held @('Jump')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 60
+Assert-Close (Get-Actor Jumper Y) 7.25 'jumped up through the floor and landed on it'
+Assert-Equal "$(Get-Actor Jumper Grounded)|$(Get-Var Lands)" 'True|1' 'standing; one landing, no hit from below'
+Assert-Close (Get-Actor Lift X) 5.64 'the lift moved'
+Assert-Close (Get-Actor Rider X) (Get-Actor Lift X) 'its rider with it'
+Assert-Close (Get-Actor Rider Y) 8.25 'on top'
+Assert-Close (Get-Actor Lift2 X) 12.78 'the other lift turned at the post'
+Assert-Equal "$(Get-Actor Lift2 Facing)|$([Math]::Round((Get-Actor Rider2 X) - (Get-Actor Lift2 X), 3))" '-1|0' 'with its rider still on it'
+# The rising floor passed the faller's feet in the step they met, before the faller moved.
+Assert-Close (Get-Actor Faller Y) ((Get-Actor Up Y) - 0.75) 'a body falling onto a rising one-way floor lands and rides up'
+Assert-Equal (Get-Actor Faller Grounded) 'True' 'standing on it'
+Set-Held @('MoveDown','Jump')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Equal "$(Get-Actor Jumper Dropping)|$(Get-Actor Jumper Grounded)" 'True|False' 'MoveDown and Jump drop'
+$null = Invoke-With StepScene 40
+Assert-Equal "$(Get-Actor Jumper Y)|$(Get-Actor Jumper Dropping)|$(Get-Actor Jumper Grounded)|$(Get-Var Lands)" '11|False|True|1' 'down through to the ground'
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(1, 4).Value2 = 'Dynamic'
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(1, 1).Address(0,0) 'a Dynamic one-way floor'
+$overrideTable.DataBodyRange.Cells.Item(1, 4).Value2 = 'Static'
+$objectTable.DataBodyRange.Rows.Item(1).Value2 = @('Plat','Grid','','','',$true,'Ledge',4,3,0)
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(1, 1).Address(0,0) 'a one-way floor in a Turn scene'
+Set-Row $objectTable.DataBodyRange.Rows.Item(1) $floorObjects[0]
+
+# Sprite offsets move the picture, mirrored with FlipX; invincibility after a hit blinks it.
+$picObjects = @(
+    @('Pa','Lab','','','',$true,'Pic',3,3,0), @('Pb','Lab','','','',$true,'Pic',3,3,0), @('Pc','Lab','','','',$true,'Pic',3,3,0)
+    ,@('Tank','Lab','','','',$true,'Player',8,3,0)
+)
+$picOverrides = @(
+    @('Pa','Sprite','SpriteID','Box'), @('Pb','Sprite','OffsetX',1), @('Pb','Sprite','OffsetY',0.5)
+    @('Pc','Sprite','OffsetX',1), @('Pc','Sprite','FlipX',$true)
+    @('Tank','Sprite','SpriteID','Box'), @('Tank','Health','HP',5), @('Tank','Health','InvincibleMs',1000)
+)
+$picRules = @(
+    @('Hurt','Lab',1,'OnActionDown','Player','Damage','Self',1,'',''), @('On','Lab',1,'OnAfterUpdate','Player','SetVariable','Inv',1,'','')
+    ,@('Off','Lab',1,'OnAfterUpdate','Player','SetVariable','Inv',0,'','')
+)
+$picConds = @(@('Hurt','Action','EQ','Fire'), @('On','Self.Invincible','EQ',$true), @('Off','Self.Invincible','EQ',$false))
+Set-Lab $picObjects $picOverrides @(,@('Inv','Number',-1,'Scene')) $picRules $picConds
+Assert-Valid 'シーン 2 ・オブジェクト 4 ・ルール 3' 'offsets and invincibility validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 1
+$pa = Get-Shape 'Actor_Pa'
+Assert-Close ((Get-Shape 'Actor_Pb').Left - $pa.Left) $pa.Width 'OffsetX moves the picture right'
+Assert-Close ((Get-Shape 'Actor_Pb').Top - $pa.Top) ($pa.Height / 2) 'OffsetY down'
+Assert-Close ((Get-Shape 'Actor_Pc').Left - $pa.Left) (-$pa.Width) 'and left when flipped'
+Assert-Equal "$(Get-Var Inv)|$((Get-Shape 'Actor_Tank').Visible)" '0|-1' 'not invincible before a hit'
+Press Fire
+Assert-Equal "$(Get-Actor Tank HP)|$(Get-Actor Tank Invincible)|$(Get-Var Inv)|$((Get-Shape 'Actor_Tank').Visible)" '4|True|1|0' 'hit: invincible and blinking'
+Press Fire
+Assert-Equal (Get-Actor Tank HP) 4 'a hit while invincible does nothing'
+$null = Invoke-With StepScene 3
+Assert-Equal (Get-Shape 'Actor_Tank').Visible -1 'the blink shows it again'
+$null = Invoke-With StepScene 45
+Assert-Equal "$(Get-Actor Tank Invincible)|$(Get-Var Inv)|$((Get-Shape 'Actor_Tank').Visible)" 'False|0|-1' 'the time ran out'
+Press Fire
+Assert-Equal (Get-Actor Tank HP) 3 'and the next hit counts'
+$null = Invoke-Macro StopGame
+
+# Coyote time and the jump buffer. Two heroes walk off two ledges; only the one with CoyoteMs
+# jumps 60 ms later, and neither 200 ms later. Two fall to the ground with Jump pressed before.
+$coyoteObjects = @(
+    @('Cy1','Lab','','','',$true,'Player',10.05,8,0), @('Ledge1','Lab','','','',$true,'Block',10,9,0)
+    @('Cy0','Lab','','','',$true,'Player',4.05,8,0), @('Ledge0','Lab','','','',$true,'Block',4,9,0)
+)
+$coyoteOverrides = @(
+    (Body Cy1 Dynamic), @('Cy1','Controller','Type','Platformer'), @('Cy1','Controller','CoyoteMs',100)
+    (Body Cy0 Dynamic), @('Cy0','Controller','Type','Platformer'), (Body Ledge1 Static), @('Ledge1','Body','W',2), (Body Ledge0 Static), @('Ledge0','Body','W',2)
+)
+Set-Lab $coyoteObjects $coyoteOverrides @() @() @()
+Assert-Valid 'シーン 2 ・オブジェクト 4 ・ルール 0' 'coyote validates'
+function Step-OffLedge([int]$wait) {
+    $null = Invoke-With PlayScene 'Lab'
+    Set-Held @('MoveRight')
+    $null = Invoke-With StepScene 15
+    $null = Invoke-Macro ClearInjectedActions
+    Assert-Equal "$(Get-Actor Cy1 Grounded)|$(Get-Actor Cy0 Grounded)" 'False|False' 'both walked off'
+    if ($wait -gt 0) { $null = Invoke-With StepScene $wait }
+    Set-Held @('Jump')
+    $null = Invoke-With StepScene 1
+    $null = Invoke-Macro ClearInjectedActions
+}
+Step-OffLedge 2
+if ((Get-Actor Cy1 VY) -ge 0) { throw "no coyote jump: VY $(Get-Actor Cy1 VY)" }
+if ((Get-Actor Cy0 VY) -le 0) { throw "a jump in the air without CoyoteMs: VY $(Get-Actor Cy0 VY)" }
+$null = Invoke-Macro StopGame
+Step-OffLedge 9
+if ((Get-Actor Cy1 VY) -le 0) { throw "a coyote jump after 200 ms: VY $(Get-Actor Cy1 VY)" }
+$null = Invoke-Macro StopGame
+$bufferObjects = @(@('Bf1','Lab','','','',$true,'Player',5,9,0), @('Bf0','Lab','','','',$true,'Player',8,9,0), @('Bf2','Lab','','','',$true,'Player',12,9,0))
+$bufferOverrides = @(
+    (Body Bf1 Dynamic), @('Bf1','Controller','Type','Platformer'), @('Bf1','Controller','BufferMs',200)
+    (Body Bf0 Dynamic), @('Bf0','Controller','Type','Platformer')
+    (Body Bf2 Dynamic), @('Bf2','Controller','Type','Platformer'), @('Bf2','Controller','CoyoteMs',100)
+)
+Set-Lab $bufferObjects $bufferOverrides @() @() @()
+function Step-Buffered([int]$before) {
+    $null = Invoke-With PlayScene 'Lab'
+    $null = Invoke-With StepScene $before
+    Set-Held @('Jump')
+    $null = Invoke-With StepScene 1
+    $null = Invoke-Macro ClearInjectedActions
+    $null = Invoke-With StepScene (24 - $before)
+}
+# The fall takes about 18 steps; pressed at step 13, about 100 ms before landing.
+Step-Buffered 12
+if ((Get-Actor Bf1 Y) -ge 10.9) { throw "the buffered jump did not happen: Y $(Get-Actor Bf1 Y)" }
+Assert-Equal "$(Get-Actor Bf0 Y)|$(Get-Actor Bf0 Grounded)" '11|True' 'no buffer, no jump'
+$null = Invoke-Macro StopGame
+Step-Buffered 2
+Assert-Equal "$(Get-Actor Bf1 Y)|$(Get-Actor Bf1 Grounded)" '11|True' 'a press too early is forgotten'
+Assert-Equal "$(Get-Actor Bf2 Y)|$(Get-Actor Bf2 Grounded)" '11|True' 'no coyote jump for one that never stood'
+$null = Invoke-Macro StopGame
+
+# Actor variables: each enemy has its own Ammo and Mood, a spawned one starts from Initial,
+# and the hero reads the enemy it walks into through Other.Var.
+Set-TableRows $typesTable @(,@('Minion','Enemy',0,2))
+$ownObjects = @(
+    @('E1','Lab','','','',$true,'Enemy',3,3,0), @('E2','Lab','','','',$true,'Enemy',8,8,0), @('Pl','Lab','','','',$true,'Player',2,8,0)
+)
+$ownOverrides = @((Body E2 Trigger), (Body Pl Kinematic), @('Pl','Body','VX',5))
+$ownVars = @(@('Mood','Text','calm','Actor'), @('Ammo','Number',3,'Actor'), @('Seen','Number',0,'Scene'))
+$ownRules = @(
+    @('Shoot','Lab',1,'OnActionDown','Enemy','AddVariable','Ammo',-1,'',''), @('Anger','Lab',1,'OnActionDown','Enemy','SetVariable','Mood','angry','','')
+    @('Call','Lab',1,'OnActionDown','','Spawn','Minion','',10,3), @('Peek','Lab',1,'OnTriggerEnter','Player','AddVariable','Seen',1,'','')
+    ,@('Peek2','Lab',1,'OnTriggerEnter','Player','AddVariable','Seen',10,'','')
+)
+$ownConds = @(
+    @('Shoot','Action','EQ','Fire'), @('Anger','Action','EQ','Jump'), @('Anger','Self.X','GT',5), @('Call','Action','EQ','MoveLeft')
+    @('Peek','Other.Var.Mood','EQ','angry'), @('Peek2','Var.Ammo','GT','Other.Var.Ammo')
+)
+Set-Lab $ownObjects $ownOverrides $ownVars $ownRules $ownConds
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 5' 'actor variables validate'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+Press Jump
+Press MoveLeft
+Assert-Equal "$(Get-Own E1 Ammo)|$(Get-Own E2 Ammo)|$(Get-Own Pl Ammo)|$(Get-Own E1 Mood)|$(Get-Own E2 Mood)" '2|2|3|calm|angry' 'each actor its own values'
+Assert-Equal "$(Get-Own 'Minion#1' Ammo)|$(Get-Own 'Minion#1' Mood)" '3|calm' 'a spawned one starts from Initial'
+$null = Invoke-With StepScene 50
+Assert-Equal (Get-Var Seen) 11 'Other.Var. on the left and on the right'
+$null = Invoke-Macro Retry
+Assert-Equal "$(Get-Own E2 Ammo)|$(Get-Own E2 Mood)|$(Get-Var Seen)" '3|calm|0' 'Retry starts them over'
+$null = Invoke-Macro StopGame
+$ruleRow = $rulesTable.DataBodyRange.Rows.Item(3)
+$ruleRow.Value2 = @('Call','Lab',1,'OnActionDown','','AddVariable','Ammo',1,'','')
+Assert-Rejected Scripts (Get-RuleCell 3 7).Address(0,0) 'an actor variable in a rule without Source'
+$ruleRow.Value2 = @('Call','Lab',1,'OnActionDown','','SetVariable','Seen','Var.Ammo','','')
+Assert-Rejected Scripts (Get-RuleCell 3 8).Address(0,0) 'an actor variable read without Source'
+Set-Row $ruleRow $ownRules[2]
+$left = $condTable.DataBodyRange.Cells.Item(5, 2)
+$left.Value2 = 'Other.Var.Seen'
+Assert-Rejected Scripts $left.Address(0,0) 'Other.Var. of a scene variable'
+$left.Value2 = 'Other.Var.Mood'
+$left = $condTable.DataBodyRange.Cells.Item(4, 2)
+$left.Value2 = 'Var.Mood'
+Assert-Rejected Scripts $left.Address(0,0) 'an actor variable in a condition without Source'
+$left.Value2 = 'Action'
+Set-TableRows $hudTable @(,@('Lab',1,'弾','Ammo',''))
+Assert-Rejected UI $hudTable.DataBodyRange.Cells.Item(1, 4).Address(0,0) 'an actor variable in the HUD'
+Clear-TableRows $hudTable
+Clear-TableRows $typesTable
+
+# Timers of an actor: two clocks set Ring, the second for longer; each rings for itself. One
+# destroyed before it rings never rings. Timer.<name> reads a scene timer.
+$clockObjects = @(@('T1','Lab','','','',$true,'Clock',3,3,0), @('T2','Lab','','','',$true,'Clock',6,3,0))
+$clockVars = @(@('Rings','Number',0,'Actor'), @('Long','Number',0,'Actor'), @('Total','Number',0,'Scene'), @('GOn','Number',0,'Scene'))
+$clockRules = @(
+    @('Arm','Lab',1,'OnActionDown','Clock','SetTimer','Self.Ring',100,'',''), @('Arm2','Lab',1,'OnActionDown','Clock','SetTimer','Self.Ring',300,'','')
+    @('Ring','Lab',1,'OnTimer','Clock','AddVariable','Rings',1,'',''), @('Ring','Lab',2,'OnTimer','Clock','AddVariable','Total',1,'','')
+    @('Long','Lab',1,'OnAfterUpdate','Clock','SetVariable','Long',1,'',''), @('Kill','Lab',1,'OnActionDown','','Destroy','T1','','','')
+    @('G','Lab',1,'OnActionDown','','SetTimer','Global',500,'',''), @('GOn','Lab',1,'OnAfterUpdate','','SetVariable','GOn',1,'','')
+    ,@('GOff','Lab',1,'OnAfterUpdate','','SetVariable','GOn',0,'','')
+)
+$clockConds = @(
+    @('Arm','Action','EQ','Fire'), @('Arm2','Action','EQ','Jump'), @('Arm2','Self.X','GT',5), @('Ring','Timer','EQ','Self.Ring')
+    @('Long','Self.Timer.Ring','GT',150), @('Kill','Action','EQ','MoveLeft'), @('G','Action','EQ','Fire'), @('GOn','Timer.Global','GT',0)
+    ,@('GOff','Timer.Global','EQ',0)
+)
+Set-Lab $clockObjects @() $clockVars $clockRules $clockConds
+Assert-Valid 'シーン 2 ・オブジェクト 2 ・ルール 8' 'actor timers validate'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+Press Jump
+Assert-Equal "$(Invoke-With2 ActorTimer T1 Ring)|$(Invoke-With2 ActorTimer T2 Ring)|$(Get-Own T1 Long)|$(Get-Own T2 Long)|$(Get-Var GOn)" '40|280|0|1|1' 'each its own time left'
+$null = Invoke-With StepScene 2
+Assert-Equal "$(Get-Own T1 Rings)|$(Get-Own T2 Rings)|$(Get-Var Total)" '1|0|1' 'the first rings for itself'
+$null = Invoke-With StepScene 20
+Assert-Equal "$(Get-Own T1 Rings)|$(Get-Own T2 Rings)|$(Get-Var Total)|$(Invoke-With2 ActorTimer T2 Ring)|$(Get-Var GOn)" '1|1|2|0|0' 'then the second; all run out'
+Press Fire
+Press MoveLeft
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Get-Actor T1 Alive)|$(Get-Own T1 Rings)|$(Get-Own T2 Rings)|$(Get-Var Total)" 'False|1|2|3' 'a destroyed clock never rings'
+$null = Invoke-Macro StopGame
+$ruleRow = $rulesTable.DataBodyRange.Rows.Item(6)
+$ruleRow.Value2 = @('Kill','Lab',1,'OnActionDown','','SetTimer','Self.Ring',100,'','')
+Assert-Rejected Scripts (Get-RuleCell 6 7).Address(0,0) 'an actor timer without Source'
+$ruleRow.Value2 = @('Kill','Lab',1,'OnActionDown','Clock','SetTimer','Self.',100,'','')
+Assert-Rejected Scripts (Get-RuleCell 6 7).Address(0,0) 'an actor timer without a name'
+Set-Row $ruleRow $clockRules[5]
+$left = $condTable.DataBodyRange.Cells.Item(8, 2)
+$left.Value2 = 'Timer.'
+Assert-Rejected Scripts $left.Address(0,0) 'Timer. without a name'
+$left.Value2 = 'Timer.Global'
+
+# Shooting at intervals: a turret fires whenever its own Cool timer has run out.
+Set-TableRows $typesTable @(,@('Bullet','Shot',0,8))
+Set-TableRows $defaultsTable @(@('Bullet','Body','Type','Kinematic'), @('Bullet','Body','VX',2), @('Bullet','Body','Ignore','Turret'))
+$turretRules = @(
+    @('Fire','Lab',1,'OnAfterUpdate','Turret','Spawn','Bullet','','',''), @('Fire','Lab',2,'OnAfterUpdate','Turret','SetTimer','Self.Cool',200,'','')
+    ,@('Fire','Lab',3,'OnAfterUpdate','Turret','AddVariable','Shots',1,'','')
+)
+Set-Lab @(,@('Gun','Lab','','','',$true,'Turret',3,5,0)) @(,(Body Gun Static)) @(,@('Shots','Number',0,'Scene')) $turretRules @(,@('Fire','Self.Timer.Cool','EQ',0))
+Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 1' 'a turret validates'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 50
+Assert-Equal "$(Get-Var Shots)|$(Get-Actor 'Bullet#5' Alive)" '5|True' 'one shot every 200 ms, through its own turret'
+$null = Invoke-Macro StopGame
+Clear-TableRows $typesTable
+Clear-TableRows $defaultsTable
+
+# Turn AI. The hunter goes round the wall of column 5 and the rock, 9 steps, then bumps the
+# hero. Wander walks the same way again on Retry; Seek with no target in reach walks as it does.
+$huntObjects = @(
+    @('Me','Grid','','','',$true,'Player',4,2,0), @('Hunter','Grid','','','',$true,'Enemy',6,2,0), @('Rock','Grid','','','',$true,'Block',6,4,0)
+)
+$huntOverrides = @(
+    (Body Me Kinematic), @('Me','Controller','Type','GridTurn'), (Body Hunter Kinematic), @('Hunter','Controller','Type','Seek')
+    @('Hunter','Controller','TargetTag','Player'), @('Hunter','Controller','Range',10), (Body Rock Static)
+)
+$huntRules = @(,@('Hit','Grid',1,'OnInteract','Player','AddVariable','Hits',1,'',''))
+Set-Lab $huntObjects $huntOverrides @(,@('Hits','Number',0,'Scene')) $huntRules @(,@('Hit','Other.Tag','EQ','Enemy'))
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 1' 'a hunter validates'
+$null = Invoke-With PlayScene 'Grid'
+$was = '6|2'
+for ($k = 1; $k -le 9; $k++) {
+    Press Wait
+    $now = Get-Pos Hunter
+    $a = $was -split '\|'
+    $b = $now -split '\|'
+    if ([Math]::Abs($a[0] - $b[0]) + [Math]::Abs($a[1] - $b[1]) -ne 1) { throw "turn ${k}: the hunter went from $was to $now" }
+    if ($now -in @('5|2','5|3','5|4','6|4')) { throw "turn ${k}: the hunter is in a wall at $now" }
+    $was = $now
+}
+Assert-Equal "$was|$(Get-Var Hits)" '4|3|0' 'the shortest way round, next to the hero'
+Press Wait
+Assert-Equal "$(Get-Pos Hunter)|$(Get-Var Hits)|$(Get-Pos Me)" '4|3|1|4|2' 'it bumps the hero instead of moving'
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(4, 4).Value2 = 'Wander'
+$null = Invoke-With PlayScene 'Grid'
+$walk = Get-Walk 12
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Walk 12) $walk 'the same seed wanders the same way'
+if (($walk -split ' ' | Select-Object -Unique).Count -lt 2) { throw "the wanderer never moved: $walk" }
+if (($walk -split ' ') | Where-Object { $_ -in @('5|2','5|3','5|4','6|4','4|2') }) { throw "the wanderer entered a wall or a body: $walk" }
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(4, 4).Value2 = 'Seek'
+$overrideTable.DataBodyRange.Cells.Item(5, 4).Value2 = 'Nobody'
+$null = Invoke-With PlayScene 'Grid'
+Assert-Equal (Get-Walk 12) $walk 'Seek with no target wanders'
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(5, 4).Value2 = 'Player'
+$overrideTable.DataBodyRange.Cells.Item(6, 4).Value2 = 3
+$null = Invoke-With PlayScene 'Grid'
+Assert-Equal (Get-Walk 1) ($walk -split ' ')[0] 'and so with the target beyond Range'
+$null = Invoke-Macro StopGame
+# Ignore in Turn: the hero walks into the rock's cell.
+Set-TableRows $overrideTable ($huntOverrides + @(,@('Me','Body','Ignore','Block')))
+$objectTable.DataBodyRange.Rows.Item(3).Value2 = @('Rock','Grid','','','',$true,'Block',3,2,0)
+$null = Invoke-With PlayScene 'Grid'
+Press MoveLeft
+Assert-Equal "$(Get-Pos Me)|$(Get-Var Hits)" '3|2|0' 'into the cell of an ignored body'
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(8, 4).Value2 = 'Block Enemy'
+$null = Invoke-With PlayScene 'Grid'
+$null = Get-Walk 14
+Assert-Equal (Get-Var Hits) 0 'Seek does not hunt one that ignores it'
+$null = Invoke-Macro StopGame
+$overrideTable.DataBodyRange.Cells.Item(3, 4).Value2 = 'Dynamic'
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(2, 1).Address(0,0) 'Seek on a Dynamic body'
+$overrideTable.DataBodyRange.Cells.Item(3, 4).Value2 = 'Kinematic'
+$overrideTable.DataBodyRange.Rows.Item(5).Value2 = @('Hunter','Controller','Speed',5)
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(2, 1).Address(0,0) 'Seek without TargetTag'
+Set-Row $overrideTable.DataBodyRange.Rows.Item(5) $huntOverrides[4]
+$objectTable.DataBodyRange.Cells.Item(2, 2).Value2 = 'Lab'
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(2, 1).Address(0,0) 'Seek in a Realtime scene'
+$objectTable.DataBodyRange.Cells.Item(2, 2).Value2 = 'Grid'
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 1' 'the hunter restored'
+# A child follows a turn of facing that moved no one: the hero bumps the rock on its left.
+Set-Lab @(@('Me','Grid','','','',$true,'Player',4,2,0), @('Badge','Grid','','Me','',$true,'Badge',5,2,0), @('Rock','Grid','','','',$true,'Block',3,2,0)) @(
+    (Body Me Kinematic), @('Me','Controller','Type','GridTurn'), (Body Rock Static)) @() @() @()
+$null = Invoke-With PlayScene 'Grid'
+Press MoveLeft
+Assert-Equal "$(Get-Pos Me)|$(Get-Pos Badge)|$(Get-Actor Me Facing)" '4|2|3|2|-1' 'Turn: the badge turned with the hero'
+$null = Invoke-Macro StopGame
+Set-Lab @() @() @() @() @()
+$null = Invoke-With SetManualClock $false
+$homeTab.Activate()
+Write-Output 'Stage 8 tests passed'

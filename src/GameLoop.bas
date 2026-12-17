@@ -128,6 +128,7 @@ Public Sub StepWorld()
         ' shows its first frame in full.
         AdvanceAnimations stepSeconds
         StepShake stepSeconds
+        StepActorClocks stepSeconds
         If sceneMode = "Turn" Then
             TurnStep
         Else
@@ -141,6 +142,9 @@ Public Sub StepWorld()
             CommitChanges
             FireAfterUpdate
         End If
+        ' Children also go where rules after the physics, a turn of facing or a bump moved
+        ' their parents, so they are drawn there; overlaps from it count from the next step.
+        FollowParents
         StepCamera
     End If
     ' What rules moved this step (MoveTo, Spawn, Destroy, also from OnChoice) is the overlap
@@ -163,6 +167,9 @@ Private Sub TurnStep()
     FireInputEvents
     If StepGridTurn() Then
         CommitChanges
+        ' Then the AI, then the children of whatever moved, before overlaps count.
+        StepGridAI
+        FollowParents
         StepTimers 1
         SenseTurnContacts
         FireContacts

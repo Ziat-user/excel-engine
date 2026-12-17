@@ -131,7 +131,7 @@ Private Function TableText(ByVal entry As String) As String
         Case "UI Choices": TableText = "台詞の選択肢。Order は並び順。選ぶと NextID の台詞へ進み、OnChoice が発火する（条件 Choice で ChoiceID を見る）"
         Case "Scripts Rules": TableText = "ルール。同じ RuleID の行が 1 つのルールで、Order（1 からの連番）の順に実行。同じ RuleID の行は SceneID・Event・Source をそろえる。Source は Self になる個体の Tag（空欄ならシーン全体のルール）"
         Case "Scripts Conditions": TableText = "ルールの条件。同じ RuleID の行がすべて成り立つときだけ実行（AND）。行がなければ常に実行。OR は RuleID を分ける"
-        Case "Variables GameVariables": TableText = "変数。Type は Number / Text / Bool。Scope が Game の変数は LoadScene で持ち越し、Scene の変数はシーンに入るたびに Initial に戻る"
+        Case "Variables GameVariables": TableText = "変数。Type は Number / Text / Bool。Scope が Game の変数は LoadScene で持ち越し、Scene の変数はシーンに入るたびに Initial に戻る。Actor の変数は個体ごとに 1 つずつ値を持ち、Source のあるルールの Var.<名前> は Self の値を指す（HUD には出せない）"
         Case "Input Bindings": TableText = "キー割り当て。1 行に 1 キー。操作名（Action）は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait など。キーは Left・Right・Up・Down・Space・Enter・A〜Z・0〜9 など"
     End Select
 End Function
@@ -143,7 +143,7 @@ Private Sub AddComponents()
     For Each row In RowsOf("Components", "Schema", "Component Property Type Default Min Max Options Description")
         AddLine "body", row("Component"), row("Property"), row("Type"), row("Default"), row("Min"), row("Max"), row("Options"), row("Description")
     Next
-    AddLine "body", "Controller の Type", "", "", "", "", "", "", "Platformer（左右と Jump）、TopDown（8 方向）、GridTurn（Turn のシーンで 1 マスずつ）、Paddle（左右だけ）、Patrol（往復）、Chase（TargetTag を追う）、Projectile（向きへ飛ぶ）。GridTurn は Turn のシーンだけ、ほかは Realtime のシーンだけ"
+    AddLine "body", "Controller の Type", "", "", "", "", "", "", "Platformer（左右と Jump）、TopDown（8 方向）、GridTurn（Turn のシーンで 1 マスずつ）、Paddle（左右だけ）、Patrol（往復）、Chase（TargetTag を追う）、Projectile（向きへ飛ぶ）、Wander（Turn で乱数で 1 マス歩く）、Seek（Turn で TargetTag へ Range 歩以内の最短の道で近づき、隣ならぶつかって OnInteract）。GridTurn・Wander・Seek は Turn のシーンだけ、ほかは Realtime のシーンだけ。Patrol は Kinematic でも使え、移動床になる"
     Gap
 End Sub
 
@@ -173,7 +173,7 @@ Private Function EventText(ByVal name As String) As String
         Case "OnTileExit": EventText = "Source の個体が、その Tag のタイルに 1 枚も触れなくなったとき。条件の TileTag で見る"
         Case "OnInteract": EventText = "Turn のシーンで、GridTurn の個体が Source の個体にぶつかったとき。条件の Side が使える"
         Case "OnChoice": EventText = "会話の選択肢を選んだとき。条件の Choice で ChoiceID を見る。Source は空欄"
-        Case "OnTimer": EventText = "SetTimer のタイマーが満了したとき。条件の Timer でタイマー名を見る"
+        Case "OnTimer": EventText = "SetTimer のタイマーが満了したとき。条件の Timer でタイマー名を見る。個体のタイマー（Self.<名前>）は、その個体を Self として起きる"
         Case "OnDestroy": EventText = "Source の個体が消える直前（Destroy、Damage で HP 0、世界の端、寿命）"
     End Select
 End Function
@@ -228,8 +228,8 @@ Private Function ActionText(ByVal name As String) As Variant
         Case "CameraShake": ActionText = Array("", "継続ミリ秒", "揺れ幅 X, Y（マス）", "画面を揺らす")
         Case "ShowText": ActionText = Array("", "表示する文", "", "画面の右に文を出す")
         Case "ShowDialogue": ActionText = Array("", "LineID", "", "会話を開く。会話の間は世界が止まる")
-        Case "SetTimer": ActionText = Array("タイマー名", "Realtime はミリ秒、Turn はターン数", "", "タイマーを始める。満了で OnTimer")
-        Case "CancelTimer": ActionText = Array("タイマー名", "", "", "タイマーを止める。動いていなければ何もしない")
+        Case "SetTimer": ActionText = Array("タイマー名（Self.<名前> で Self のタイマー）", "Realtime はミリ秒、Turn はターン数", "", "タイマーを始める。満了で OnTimer")
+        Case "CancelTimer": ActionText = Array("タイマー名（Self.<名前> で Self のタイマー）", "", "", "タイマーを止める。動いていなければ何もしない")
         Case "LoadScene": ActionText = Array("SceneID", "", "", "ステップの終わりに別のシーンへ移る（会話が閉じてから）")
         Case "Win": ActionText = Array("", "", "", "クリアで終わる")
         Case "GameOver": ActionText = Array("", "", "", "ゲームオーバーで終わる")
@@ -245,7 +245,10 @@ Private Sub AddConditions()
     AddLine "body", "Self.X / Self.Y / Other.X / Other.Y", "Self・Other の位置（マス）"
     AddLine "body", "Self.VX / Self.VY / Other.VX / Other.VY", "Self・Other の速度（マス毎秒、VY は下が正）"
     AddLine "body", "Self.Grounded", "Self が床に立っているか（TRUE / FALSE）"
-    AddLine "body", "Var.<変数名>", "変数の値"
+    AddLine "body", "Self.Invincible / Other.Invincible", "Damage の後の無敵の間か（TRUE / FALSE）"
+    AddLine "body", "Var.<変数名>", "変数の値。Scope が Actor の変数は Self の値"
+    AddLine "body", "Other.Var.<変数名>", "Other の Actor の変数の値（Right にも書ける）"
+    AddLine "body", "Timer.<名前> / Self.Timer.<名前>", "シーンのタイマー・Self のタイマーの残り（ミリ秒、Turn はターン）。動いていなければ 0"
     AddLine "body", "Flag.<名前>", "フラグが立っているか（TRUE / FALSE）"
     AddLine "body", "Count.<Tag>", "その Tag の生きている個体の数"
     AddLine "body", "Action", "OnActionDown・OnActionHeld・OnActionUp の操作名"
@@ -276,4 +279,14 @@ Private Sub AddExamples()
     AddLine "body", "クリティカル", "同じルールで RandomInt Dmg（X 1、Y 3）の後に、Damage Other の Value に Var.Dmg"
     AddLine "body", "狙い撃ち", "Spawn Bullet の後に Aim（Target Spawned、Value Player、X 8）。Y に 15 や -15 を書いた行を足すと拡散弾"
     AddLine "body", "可変ジャンプ", "OnActionUp（Source Player）、条件 Action EQ Jump と Self.VY LT -4 → SetVelocity Self（Y -4）"
+    AddLine "body", "自弾が自機に当たらない", "弾のひな型の Defaults に Body.Ignore（Player Shot）"
+    AddLine "body", "敵どうしがすり抜ける", "敵の Body.Ignore に Enemy"
+    AddLine "body", "武器の追従", "剣を ParentID 主人公、Body Trigger で置く。自分で動かない子（Body なし・Static・Trigger）は親に付いて動き、親の向きで左右が入れ替わる"
+    AddLine "body", "多関節のボス", "胴体を親、腕や頭を子（Trigger と Health）にして、部位ごとに Damage を受ける"
+    AddLine "body", "すり抜け床", "Static の Body に OneWay TRUE。MoveDown を押しながら Jump で降りる"
+    AddLine "body", "移動床", "Kinematic の Body と Controller Patrol（Range で往復の幅）。上に立った個体は一緒に動く"
+    AddLine "body", "撃つ間隔", "OnAfterUpdate（Source Enemy）、条件 Self.Timer.Cool EQ 0 → Spawn Bullet、SetTimer Self.Cool 1000"
+    AddLine "body", "怒り状態", "Scope Actor の Text 変数 Mood。OnCollisionEnter で SetVariable Mood angry、条件 Var.Mood EQ angry のルールで速く動く"
+    AddLine "body", "追ってくる敵", "Turn のシーンで Controller Seek、TargetTag Player、Range 8。OnInteract（Source Player）、条件 Other.Tag EQ Enemy → Damage Self 1"
+    AddLine "body", "手触り", "Platformer の Controller.CoyoteMs 80 と BufferMs 100。被弾の無敵は Health.InvincibleMs"
 End Sub

@@ -55,7 +55,8 @@ Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
         ' Qualified: the Variables sheet's code name would hide the dictionary.
         For Each key In DataLoader.Variables.Keys
             Set row = DataLoader.Variables(key)
-            If row("Scope") = "Scene" Or Not values.Exists(key) Then values(key) = InitialValue(row)
+            ' Actor-scope variables live on each actor (NewLocals).
+            If row("Scope") = "Scene" Or (row("Scope") = "Game" And Not values.Exists(key)) Then values(key) = InitialValue(row)
         Next
         Set entryValues = Copied(values)
         Set entryFlags = Copied(flags)
@@ -71,6 +72,20 @@ Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
     HudDirty = True
     actionCount = 0
 End Sub
+
+' A new actor's own copies of the Actor-scope variables, at their Initial values.
+Public Function NewLocals() As Object
+    Dim key As Variant
+    Set NewLocals = Dict()
+    For Each key In DataLoader.Variables.Keys
+        If DataLoader.Variables(key)("Scope") = "Actor" Then NewLocals.Add key, InitialValue(DataLoader.Variables(key))
+    Next
+End Function
+
+' Where a variable lives: Self's copy for an Actor-scope one, otherwise the scene's.
+Private Function VarStore(ByVal name As String, ByVal self As Long) As Object
+    If DataLoader.Variables(name)("Scope") = "Actor" Then Set VarStore = Actors(self).Locals Else Set VarStore = values
+End Function
 
 Private Function InitialValue(ByVal row As Object) As Variant
     If Not IsEmpty(row("Initial")) Then
@@ -107,26 +122,48 @@ End Sub
 ' Every timer counts down first; those that ran out then fire OnTimer in the order they
 ' were first set. A timer set by OnTimer starts counting in the next step. Realtime counts
 ' milliseconds, Turn counts turns.
+' A live actor's own timers count down too; they ring after the scene's, in actor order, with
+' that actor as Self. Their keys in expiring are "index|name".
 Public Sub StepTimers(ByVal amount As Double)
-    Dim names As Variant, i As Long, expired As Collection, name As Variant
-    If timers.Count = 0 Then Exit Sub
+    Dim names As Variant, i As Long, k As Long, expired As Collection, name As Variant, parts As Variant
     Set expired = New Collection
     Set expiring = Dict()
-    names = timers.Keys
-    For i = 0 To UBound(names)
-        timers(names(i)) = timers(names(i)) - amount
-        If timers(names(i)) <= 0.000001 Then
-            timers.Remove names(i)
-            expired.Add names(i)
-            expiring.Add names(i), True
+    If timers.Count > 0 Then
+        names = timers.Keys
+        For k = 0 To UBound(names)
+            timers(names(k)) = timers(names(k)) - amount
+            If timers(names(k)) <= 0.000001 Then
+                timers.Remove names(k)
+                expired.Add names(k)
+                expiring.Add names(k), True
+            End If
+        Next
+    End If
+    For i = 1 To ActorCount
+        If Actors(i).Timers.Count > 0 And Live(i) Then
+            names = Actors(i).Timers.Keys
+            For k = 0 To UBound(names)
+                Actors(i).Timers(names(k)) = Actors(i).Timers(names(k)) - amount
+                If Actors(i).Timers(names(k)) <= 0.000001 Then
+                    Actors(i).Timers.Remove names(k)
+                    expired.Add i & "|" & names(k)
+                    expiring.Add i & "|" & names(k), True
+                End If
+            Next
         End If
     Next
     ' One that an earlier OnTimer of this step cancelled does not fire.
     For Each name In expired
         If expiring.Exists(name) Then
             expiring.Remove name
-            timerNow = name
-            FireAll "OnTimer"
+            If InStr(name, "|") > 0 Then
+                parts = Split(name, "|")
+                timerNow = "Self." & parts(1)
+                If Live(CLng(parts(0))) Then FireFor "OnTimer", CLng(parts(0)), 0
+            Else
+                timerNow = name
+                FireAll "OnTimer"
+            End If
         End If
     Next
     Set expiring = Nothing
@@ -357,7 +394,11 @@ End Sub
 Private Function Holds(ByVal cond As Object, ByVal self As Long, ByVal other As Long) As Boolean
     Dim v As Variant, r As Variant
     v = Reference(CStr(cond("Left")), self, other)
-    r = Resolved(cond("Right"))
+    ' Right may also read Other's own variable.
+    r = cond("Right")
+    If VarType(r) = vbString Then
+        If Left$(r, 10) = "Other.Var." Then r = Actors(other).Locals(Mid$(r, 11)) Else r = Resolved(r, self, other)
+    End If
     If VarType(v) = vbDouble Or VarType(v) = vbLong Then
         Select Case cond("Op")
             Case "EQ": Holds = (CDbl(v) = r)
@@ -395,18 +436,30 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
         Case "Timer": Reference = timerNow
         Case "Choice": Reference = choiceNow
         Case "Side": Reference = sideNow
+        Case "Self.Invincible": Reference = (Actors(self).InvincibleLeft > 0)
+        Case "Other.Invincible": Reference = (Actors(other).InvincibleLeft > 0)
         Case "TileTag": Reference = tileTagNow
         ' A fresh draw at every evaluation, 1 to 100.
         Case "Random": Reference = CDbl(1 + Int(NextRandom() * 100))
         Case Else
             If Left$(ref, 4) = "Var." Then
-                Reference = values(Mid$(ref, 5))
+                Reference = VarStore(Mid$(ref, 5), self)(Mid$(ref, 5))
+            ElseIf Left$(ref, 10) = "Other.Var." Then
+                Reference = Actors(other).Locals(Mid$(ref, 11))
+            ElseIf Left$(ref, 6) = "Timer." Then
+                Reference = TimeLeft(timers, Mid$(ref, 7))
+            ElseIf Left$(ref, 11) = "Self.Timer." Then
+                Reference = TimeLeft(Actors(self).Timers, Mid$(ref, 12))
             ElseIf Left$(ref, 5) = "Flag." Then
                 Reference = flags.Exists(Mid$(ref, 6))
             ElseIf Left$(ref, 6) = "Count." Then
                 Reference = CDbl(CountTag(Mid$(ref, 7)))
             End If
     End Select
+End Function
+
+Private Function TimeLeft(ByVal store As Object, ByVal name As String) As Double
+    If store.Exists(name) Then TimeLeft = store(name)
 End Function
 
 Private Function CountTag(ByVal tag As String) As Long
@@ -420,10 +473,10 @@ End Function
 
 ' A value written as Var.<name> is the variable's value now; any other value is itself. The
 ' loader allows Var. only where a variable's value may stand.
-Private Function Resolved(ByVal v As Variant) As Variant
+Private Function Resolved(ByVal v As Variant, ByVal self As Long, ByVal other As Long) As Variant
     If VarType(v) = vbString Then
         If Left$(v, 4) = "Var." Then
-            Resolved = values(Mid$(v, 5))
+            Resolved = VarStore(Mid$(v, 5), self)(Mid$(v, 5))
             Exit Function
         End If
     End If
@@ -433,43 +486,52 @@ End Function
 ' --- Actions ----------------------------------------------------------------------------------
 
 Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long)
-    Dim t As Long, v As Variant, low As Double, high As Double
-    v = Resolved(row("Value"))
+    Dim t As Long, v As Variant, low As Double, high As Double, store As Object, name As String
+    v = Resolved(row("Value"), self, other)
     Select Case row("Action")
-        Case "SetVariable"
-            values(row("Target")) = v
-            HudDirty = True
-        Case "AddVariable"
-            values(row("Target")) = values(row("Target")) + v
-            HudDirty = True
-        Case "MulVariable"
-            values(row("Target")) = values(row("Target")) * v
-            HudDirty = True
-        Case "DivVariable"
-            RequireAt v <> 0, row, "Value", "0 で割ろうとしました（" & CStr(row("Value")) & "）"
-            values(row("Target")) = values(row("Target")) / v
-            HudDirty = True
-        Case "ClampVariable"
-            If Not IsEmpty(row("X")) Then If values(row("Target")) < row("X") Then values(row("Target")) = CDbl(row("X"))
-            If Not IsEmpty(row("Y")) Then If values(row("Target")) > row("Y") Then values(row("Target")) = CDbl(row("Y"))
-            HudDirty = True
-        Case "RandomInt"
-            low = row("X")
-            high = row("Y")
-            values(row("Target")) = low + Int(NextRandom() * (high - low + 1))
+        Case "SetVariable", "AddVariable", "MulVariable", "DivVariable", "ClampVariable", "RandomInt"
+            name = row("Target")
+            Set store = VarStore(name, self)
+            Select Case row("Action")
+                Case "SetVariable": store(name) = v
+                Case "AddVariable": store(name) = store(name) + v
+                Case "MulVariable": store(name) = store(name) * v
+                Case "DivVariable"
+                    RequireAt v <> 0, row, "Value", "0 で割ろうとしました（" & CStr(row("Value")) & "）"
+                    store(name) = store(name) / v
+                Case "ClampVariable"
+                    If Not IsEmpty(row("X")) Then If store(name) < row("X") Then store(name) = CDbl(row("X"))
+                    If Not IsEmpty(row("Y")) Then If store(name) > row("Y") Then store(name) = CDbl(row("Y"))
+                Case "RandomInt"
+                    low = row("X")
+                    high = row("Y")
+                    store(name) = low + Int(NextRandom() * (high - low + 1))
+            End Select
             HudDirty = True
         Case "SetFlag": flags(row("Target")) = True
         Case "ClearFlag": If flags.Exists(row("Target")) Then flags.Remove row("Target")
         Case "SetTimer"
             ' Turn scenes count whole turns.
+            ' Self.<name> is Self's own timer.
             If v > 0 Then
                 If sceneMode = "Turn" Then v = -Int(-v)
-                timers(row("Target")) = CDbl(v)
+                name = row("Target")
+                If Left$(name, 5) = "Self." Then
+                    Actors(self).Timers(Mid$(name, 6)) = CDbl(v)
+                Else
+                    timers(name) = CDbl(v)
+                End If
             End If
         Case "CancelTimer"
-            If timers.Exists(row("Target")) Then timers.Remove row("Target")
+            name = row("Target")
+            If Left$(name, 5) = "Self." Then
+                If Actors(self).Timers.Exists(Mid$(name, 6)) Then Actors(self).Timers.Remove Mid$(name, 6)
+                name = self & "|" & Mid$(name, 6)
+            ElseIf timers.Exists(name) Then
+                timers.Remove name
+            End If
             If Not expiring Is Nothing Then
-                If expiring.Exists(row("Target")) Then expiring.Remove row("Target")
+                If expiring.Exists(name) Then expiring.Remove name
             End If
         Case "SetVelocity", "AddVelocity"
             t = Subject(row, self, other)
@@ -485,16 +547,24 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
             t = Subject(row, self, other)
             Actors(t).X = row("X")
             Actors(t).Y = row("Y")
+            Refollow t
         Case "Jump"
             If v > 0 Then
                 Actors(self).VY = -v
                 Actors(self).Grounded = False
+                ' Left the ground by jumping: no coyote jump after it.
+                Actors(self).NoCoyote = True
             End If
         Case "Damage"
             t = Subject(row, self, other)
-            If Actors(t).HasHealth And v > 0 Then
+            ' After a hit it survives, InvincibleMs passes before the next one counts.
+            If Actors(t).HasHealth And v > 0 And Actors(t).InvincibleLeft <= 0 Then
                 Actors(t).HP = Actors(t).HP - v
-                If Actors(t).HP <= 0 Then Actors(t).Pending = True
+                If Actors(t).HP <= 0 Then
+                    Actors(t).Pending = True
+                Else
+                    Actors(t).InvincibleLeft = Actors(t).InvincibleMs
+                End If
             End If
         Case "Heal"
             t = Subject(row, self, other)
@@ -670,6 +740,17 @@ Private Function Nz(ByVal v As Variant) As Double
 End Function
 
 ' --- For the HUD and tests ----------------------------------------------------------------------
+
+' For tests: an actor's own variable and the time left on its own timer.
+Public Function ActorVariable(ByVal id As String, ByVal name As String) As Variant
+    Require ActorIndex.Exists(id), id & " はこのシーンにいません"
+    ActorVariable = Actors(ActorIndex(id)).Locals(name)
+End Function
+
+Public Function ActorTimer(ByVal id As String, ByVal name As String) As Double
+    Require ActorIndex.Exists(id), id & " はこのシーンにいません"
+    ActorTimer = TimeLeft(Actors(ActorIndex(id)).Timers, name)
+End Function
 
 Public Function VariableValue(ByVal name As String) As Variant
     Require Not values Is Nothing, "プレイしたシーンがありません"

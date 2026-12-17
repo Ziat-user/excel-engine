@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。2.0 はタグ `v2.0` で完成しました。2.0 の計画は [v2 実装計画](docs/v2実装計画.md)、その後の拡張は [拡張計画](docs/拡張計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 7）
+## 現在の状態（段階 8）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には次のものがあります。
 
@@ -43,6 +43,16 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **イベント** — 離したときの OnActionUp、離れたときの OnCollisionExit・OnTriggerExit、Tag を付けたタイルに触れたときの OnTileEnter・OnTileExit。条件の `Side` で、どの面で触れたかを見られます（踏みつけ）。
 - **弾の向き** — Spawn した個体を `Spawned` で指し、Launch（角度）や Aim（最も近い Tag の個体へ）で飛ばせます。
 - Platformer のテンプレートに、踏みつけと可変ジャンプが入りました。
+
+段階 8（[計画](docs/段階8計画.md)）で、アクションと AI の表現を増やしました。
+
+- **当たりの選別** — Body.Ignore に書いた Tag の相手とは当たりません（自分の弾、敵どうしのすり抜け）。
+- **親子** — 自分で動かない子（Body なし・Static・Trigger）は親に付いて動き、親の向きで左右が入れ替わります（武器、多関節のボス）。
+- **床** — 一方通行の床（Body.OneWay。MoveDown と Jump で降りる）と、乗ると一緒に動く移動床（Kinematic と Patrol）。Sprite.OffsetX・OffsetY で絵だけをずらせます。
+- **手触り** — Platformer のコヨーテタイム（CoyoteMs）と先行入力（BufferMs）、被弾後の無敵（Health.InvincibleMs、点滅）。
+- **個体ごとの状態** — Variables の Scope Actor の変数と、`Self.<名前>` のタイマー（撃つ間隔など）。`Other.Var.` で相手の値を読めます。
+- **Turn の AI** — Wander（ランダムに歩く）と Seek（最短の道で追い、隣ならぶつかる）。
+- **物理の高速化** — 2 マスの格子で近くの個体だけを調べるので、128 個の Dynamic でも 1 ステップの物理が約 3 ミリ秒です。
 
 1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の書き方は [表の仕様](docs/TABLES.md) にまとめています。1.0 の表とは互換がありません。
 

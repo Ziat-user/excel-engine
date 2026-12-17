@@ -18,7 +18,7 @@
 | シート・表 | 列 | 規則 |
 |---|---|---|
 | Settings・SceneSettings | SceneID, Mode, WorldW, WorldH, ViewW, ViewH, CameraMode, CameraTarget, Gravity, StepMs, MaxSteps, Seed, BGM, AudioEnabled, BGRed, BGGreen, BGBlue | 1 行が 1 シーンです。最初の行が、Game タブを開いたときのシーンです。<br>Mode は Turn / Realtime、CameraMode は Fixed / Follow。CameraTarget は追う個体の ID、BGM は Audio の AudioID です。<br>ViewW・ViewH は 64・48 まで、StepMs は 10〜50 です。<br>Seed は乱数の種です。空欄なら遊ぶたびに変わり（Retry は同じ種）、数値なら毎回同じ乱数になります。 |
-| Hierarchy・GameObjects | ID, SceneID, Name, ParentID, PrefabID, Active, Tag, X, Y, SortOrder | 配置座標を持つ唯一の表です。ID は全体で一意にします。<br>Tag と SortOrder が空欄なら、ひな型の値を使います。親が無効なら子も無効です。 |
+| Hierarchy・GameObjects | ID, SceneID, Name, ParentID, PrefabID, Active, Tag, X, Y, SortOrder | 配置座標を持つ唯一の表です。ID は全体で一意にします。<br>Tag と SortOrder が空欄なら、ひな型の値を使います。親が無効なら子も無効です。<br>自分で動かない子（Body なし・Static・Trigger）は、開始時の位置の差を保って親に付いて動きます（第 3 節）。 |
 | Prefabs・Types | PrefabID, Tag, SortOrder, PoolSize | ひな型の Tag と描画順（大きいほど手前）です。<br>PoolSize は Spawn 用の枠の数で、0 なら Spawn できません。 |
 | Prefabs・Defaults | PrefabID, Component, Property, Value | ひな型の部品の値を、1 行に 1 項目ずつ書きます。座標は書けません。 |
 | Components・Schema | Component, Property, Type, Default, Min, Max, Options, Description | エンジンが受け付ける項目の一覧です。<br>Type と Options は変えられません。Default・Min・Max・Description は編集できます。 |
@@ -33,7 +33,7 @@
 | UI・Choices | LineID, Order, ChoiceID, Label, NextID | 台詞の選択肢です。選ぶと NextID へ進み、OnChoice が発火します。<br>選択肢を付ける台詞は、Dialogues の NextID を空欄にします。 |
 | Scripts・Rules | RuleID, SceneID, Order, Event, Source, Action, Target, Value, X, Y | 第 4 節 |
 | Scripts・Conditions | RuleID, Left, Op, Right | 第 4 節 |
-| Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene です（第 5 節）。 |
+| Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene / Actor です（第 5 節）。 |
 | Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait などです。キーは Left・Right・Up・Down・Space・Enter・A〜Z・0〜9 などです。 |
 | Map_&lt;SceneID&gt;・Map_&lt;SceneID&gt; | X01〜X&lt;WorldW&gt; | 任意で、シーンごとのタイルマップです。シート名と表の名前を同じにします。<br>行数は WorldH、列数は WorldW にそろえ、セルに TileCode を書きます。 |
 | Debug・PlayLog、Profiler・Measurements | | エンジンが書きます。書き出し・読み込みの対象外です。 |
@@ -42,10 +42,10 @@
 
 | Component | Property |
 |---|---|
-| Sprite | SpriteID, W, H, FlipX |
-| Body | Type（Static / Dynamic / Kinematic / Trigger）, W, H, VX, VY, GravityScale, Drag, Bounce, Bounds（None / Clamp / Bounce / Destroy） |
-| Controller | Type（None / Platformer / TopDown / GridTurn / Paddle / Patrol / Chase / Projectile）, Speed, JumpSpeed, Range, TargetTag, LifetimeMs |
-| Health | HP, MaxHP（Heal で回復できる上限。0 なら HP の初期値） |
+| Sprite | SpriteID, W, H, FlipX, OffsetX, OffsetY（絵だけを当たりの中心からずらす。FlipX で左右が入れ替わる） |
+| Body | Type（Static / Dynamic / Kinematic / Trigger）, W, H, VX, VY, GravityScale, Drag, Bounce, Bounds（None / Clamp / Bounce / Destroy）, Ignore（当たらない相手の Tag を空白区切りで）, OneWay（一方通行の床） |
+| Controller | Type（None / Platformer / TopDown / GridTurn / Paddle / Patrol / Chase / Projectile / Wander / Seek）, Speed, JumpSpeed, Range, TargetTag, LifetimeMs, CoyoteMs, BufferMs |
+| Health | HP, MaxHP（Heal で回復できる上限。0 なら HP の初期値）, InvincibleMs（Damage の後の無敵の時間） |
 | Animator | AnimID |
 
 - **値の決まり方**：値は Schema の Default、Prefabs の Defaults、Components の Overrides の順に上書きされます。Inspector シートで、実効値と出所を確かめ、上書きを編集できます。
@@ -54,7 +54,13 @@
   - Dynamic はほかのすべての固い個体に止められます。
   - Kinematic は Static にだけ止められ、Dynamic を押します。
   - Trigger は何にも止められず、重なったことだけを知らせます。
-- **Controller の条件**：Controller には Dynamic か Kinematic の Body が必要です。Platformer と Patrol は Dynamic に限ります。GridTurn は Turn のシーンだけ、ほかは Realtime のシーンだけで使えます。GridTurn の個体は、X・Y を整数（マスの中心）にし、Body の W・H を 1 以下にします。
+- **Ignore**：どちらか一方が相手の Tag を Ignore に書いた組は、止め合わず、押さず、Trigger の重なりも数えません。接触・Exit・OnInteract のイベントも起きません。Turn では相手のマスに入れます。タイル、Aim、Chase、Count は今までどおりです。
+- **一方通行の床（OneWay）**：Static か Kinematic の Body だけに付けられ、Turn のシーンでは使えません。上から下りてきた個体だけを止めます。Platformer は、一方通行の床だけに立っているときに MoveDown を押しながら Jump を押すと、下へすり抜けます。
+- **移動床**：Kinematic の上に立った Dynamic の個体は、床の横と下への動きに付いていきます（上へは押し上げられます。一方通行の床は押さずに乗せて運びます）。Patrol は Kinematic にも付けられます。
+- **親子**：Hierarchy の ParentID の子のうち、Body がないか Static・Trigger の個体は、親が動いた後に、開始時の差を保って付いていきます。親が開始時と逆を向くと、差の X と子の向きが反転します。ルールの MoveTo で子を動かすと、その位置で差を取り直します。付いていく子はほかの個体を押しません。
+- **手触り**：Platformer の CoyoteMs は床から歩いて落ちてからまだ跳べる時間（跳んだ後と、まだ床に立っていない間は除く）、BufferMs は着地の前に押した Jump を覚えておく時間です（ミリ秒、0 で無効）。Health の InvincibleMs は、Damage を受けて生き残った後に Damage を受けない時間で、その間は絵が 100 ミリ秒ごとに点滅します。Turn のシーンでも実時間で数えます。
+- **Controller の条件**：Controller には Dynamic か Kinematic の Body が必要です。Platformer は Dynamic、Wander と Seek は Kinematic に限ります。GridTurn・Wander・Seek は Turn のシーンだけ、ほかは Realtime のシーンだけで使えます。これらの個体は、X・Y を整数（マスの中心）にし、Body の W・H を 1 以下にします。Chase と Seek には TargetTag が必要です。
+- **Turn の AI**：Wander と Seek の個体は、プレイヤーの 1 ターンの後に表の順に 1 マス動きます。Wander は、その場と空いた上下左右から乱数で選びます。Seek は、Range 歩以内で最も近い TargetTag の個体（Ignore の組は除く）への最短の道の 1 歩目へ進み、隣にいればぶつかって OnInteract（Self は相手、Other は AI）を起こします。見つからなければ Wander と同じに動きます。壁、固いタイル、Trigger 以外の個体のマスには入りません。
 
 ## 4. ルール
 
@@ -78,7 +84,7 @@
 | OnCollisionEnter / OnCollisionExit | Realtime で、Source の個体がぶつかり始めたとき / 離れたとき | Other は相手 |
 | OnTriggerEnter / OnTriggerExit | Source の個体と別の個体が重なり始めたとき / 離れたとき（どちらかが Trigger） | Other は相手 |
 | OnTileEnter / OnTileExit | Source の個体が Tag を持つタイルに触れ始めたとき / その Tag のタイルに 1 枚も触れなくなったとき | 条件 `TileTag` でタイルの Tag を見る |
-| OnInteract | Turn で、GridTurn の個体が Source の個体にぶつかったとき | Self はぶつかられた個体、Other は動いた個体 |
+| OnInteract | Turn で、GridTurn や Seek の個体が Source の個体にぶつかったとき | Self はぶつかられた個体、Other は動いた個体 |
 | OnChoice | 会話の選択肢を選んだとき（Source は空欄） | 条件 `Choice` で ChoiceID を見る |
 | OnTimer | SetTimer のタイマーが満了したとき | 条件 `Timer` でタイマー名を見る |
 | OnDestroy | Source の個体が消える直前 | |
@@ -111,23 +117,25 @@
 | CameraShake | | 継続ミリ秒 | 揺れ幅 |
 | ShowText | | 表示する文 | |
 | ShowDialogue | | LineID | |
-| SetTimer / CancelTimer | タイマー名 | Realtime はミリ秒、Turn はターン数 / 空欄 | |
+| SetTimer / CancelTimer | タイマー名、または `Self.<名前>`（Self のタイマー。Source が要る） | Realtime はミリ秒、Turn はターン数 / 空欄 | |
 | LoadScene | SceneID | | |
 | Win / GameOver | | | |
 
 - **Spawned**：同じルールの、それより前の行で Spawn した個体です。Spawn の行がないルールでは使えません。枠がなく Spawn できなかったときは、何もしません。
 - **Var.<変数名>**：SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText の Value と、条件の Right に書くと、その時点の変数の値を使います。数値が要る場所には Number の変数、SetVariable には Target と同じ型の変数を書きます。Damage・Heal・Jump・SetTimer は、値が 0 以下なら何もしません。
 - **Launch と Aim** は物理の命令なので、Turn のシーンでは使えません。
+- **個体のタイマー**：`Self.<名前>` のタイマーは個体ごとに数え、満了すると、その個体を Self として OnTimer を起こします（条件は `Timer EQ Self.<名前>`）。個体が消えると、そのタイマーも消えます。
 
 ### 4.3 条件
 
 - **Left**：
-  - 個体：`Self.Tag` `Self.HP` `Self.MaxHP` `Self.X` `Self.Y` `Self.VX` `Self.VY` `Self.Grounded`（Grounded 以外は `Other.` も）
-  - 状態：`Var.<変数名>` `Flag.<名前>` `Count.<Tag>`（生きている個体の数）
+  - 個体：`Self.Tag` `Self.HP` `Self.MaxHP` `Self.X` `Self.Y` `Self.VX` `Self.VY` `Self.Invincible` `Self.Grounded`（Grounded 以外は `Other.` も）
+  - 状態：`Var.<変数名>` `Other.Var.<変数名>`（Other の Actor の変数）`Flag.<名前>` `Count.<Tag>`（生きている個体の数）
+  - タイマーの残り：`Timer.<名前>` `Self.Timer.<名前>`（ミリ秒、Turn はターン。動いていなければ 0）
   - イベント：`Action` `Timer` `Choice` `TileTag`、`Side`（Self のどの面が Other に触れたか：Top / Bottom / Left / Right。OnCollisionEnter・OnTriggerEnter・OnInteract）
   - 乱数：`Random`（評価するたびに 1〜100 の整数。`Random LE 30` は 30%）
 - **Op**：`EQ` `NE` `LT` `LE` `GT` `GE`
-- **Right**：比べる値です。`Var.<変数名>` で、Left と同じ型の変数と比べられます。
+- **Right**：比べる値です。`Var.<変数名>` で、Left と同じ型の変数と比べられます。接触のイベントでは `Other.Var.<変数名>` も書けます。
 
 ## 5. シーン、変数、会話
 
@@ -137,6 +145,7 @@
 - **変数とフラグの持ち越し**：
   - Home からの Play はいつも新しいゲームです。
   - LoadScene では、Scope が Game の変数とフラグを持ち越し、Scene の変数を Initial に戻します。
+  - Scope が Actor の変数は、個体ごとに 1 つずつ値を持ち、シーンの開始と Spawn で Initial になります。Source のあるルールの `Var.<名前>` は Self の値です。Source のないルールと HUD では使えません。
   - Retry は、そのシーンに入ったときの状態に戻します。
 
 ## 6. 書き出しと読み込み

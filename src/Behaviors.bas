@@ -2,7 +2,7 @@ Option Explicit
 
 ' Controllers set velocities from input or simple AI; Physics then moves the bodies.
 ' Sprites are drawn facing right, so a body facing left shows FlipX.
-Public Const ControlTypes As String = "None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile"
+Public Const ControlTypes As String = "None|Platformer|TopDown|GridTurn|Paddle|Patrol|Chase|Projectile|Wander|Seek"
 Public Const ControlNone As Long = 0
 Public Const ControlPlatformer As Long = 1
 Public Const ControlTopDown As Long = 2
@@ -11,13 +11,15 @@ Public Const ControlPaddle As Long = 4
 Public Const ControlPatrol As Long = 5
 Public Const ControlChase As Long = 6
 Public Const ControlProjectile As Long = 7
+Public Const ControlWander As Long = 8
+Public Const ControlSeek As Long = 9
 
 Public Sub StepBehaviors(ByVal dt As Double)
     Dim i As Long
     For i = 1 To ActorCount
         If Actors(i).Alive Then
             Select Case Actors(i).Control
-                Case ControlPlatformer: Platformer i
+                Case ControlPlatformer: Platformer i, dt
                 Case ControlTopDown: TopDown i
                 Case ControlPaddle: Paddle i
                 Case ControlPatrol: Patrol i, dt
@@ -43,11 +45,47 @@ Private Sub Face(ByVal i As Long, ByVal vx As Double)
     Actors(i).FlipX = (Actors(i).Facing < 0)
 End Sub
 
-Private Sub Platformer(ByVal i As Long)
-    Actors(i).VX = Actors(i).Speed * Axis("MoveLeft", "MoveRight")
-    Face i, Actors(i).VX
-    ' Grounded comes from the previous step's physics.
-    If ActionDown("Jump") And Actors(i).Grounded Then Actors(i).VY = -Actors(i).JumpSpeed
+' Grounded comes from the previous step's physics. A jump also counts CoyoteMs after walking
+' off a ledge (falling, not after a jump), and a Jump pressed in the air at most BufferMs
+' before landing jumps on landing. Jump with MoveDown held on one-way floors alone drops
+' through them instead.
+Private Sub Platformer(ByVal i As Long, ByVal dt As Double)
+    Dim pressed As Boolean, canJump As Boolean
+    With Actors(i)
+        .VX = .Speed * Axis("MoveLeft", "MoveRight")
+        Face i, .VX
+        If .Grounded Then
+            .AirMs = 0
+            .NoCoyote = False
+        Else
+            .AirMs = .AirMs + dt * 1000
+        End If
+        pressed = ActionDown("Jump")
+        If pressed And .Grounded And ActionHeld("MoveDown") Then
+            If OnOneWayOnly(i) Then
+                .Dropping = True
+                .Grounded = False
+                .NoCoyote = True
+                .Buffered = False
+                Exit Sub
+            End If
+        End If
+        If pressed Then
+            .Buffered = (.BufferMs > 0)
+            .BufferLeft = .BufferMs
+        End If
+        canJump = .Grounded
+        If Not canJump And Not .NoCoyote And .CoyoteMs > 0 And .VY >= 0 Then canJump = (.AirMs <= .CoyoteMs + 0.000001)
+        If (pressed Or .Buffered) And canJump Then
+            .VY = -.JumpSpeed
+            .NoCoyote = True
+            .Buffered = False
+        ElseIf .Buffered And Not pressed Then
+            ' Counted from the step after the press, so a landing BufferMs later still jumps.
+            .BufferLeft = .BufferLeft - dt * 1000
+            If .BufferLeft < -0.000001 Then .Buffered = False
+        End If
+    End With
 End Sub
 
 ' Eight directions at one speed: diagonals are divided by the square root of 2.
@@ -185,6 +223,130 @@ Public Function StepGridTurn() As Boolean
     If ActionDown("Wait") Then StepGridTurn = True
 End Function
 
+' After the player's turn, every Wander and Seek body takes one step, in table order.
+Public Sub StepGridAI()
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Actors(i).Alive And Not Actors(i).Pending Then
+            Select Case Actors(i).Control
+                Case ControlWander: WanderStep i
+                Case ControlSeek: SeekStep i
+            End Select
+        End If
+    Next
+End Sub
+
+' Stay or step to a free neighbour, each as likely.
+Private Sub WanderStep(ByVal i As Long)
+    Dim dx As Variant, dy As Variant, k As Long, n As Long, pick As Long, openX(0 To 4) As Long, openY(0 To 4) As Long
+    dx = Array(-1, 1, 0, 0)
+    dy = Array(0, 0, -1, 1)
+    n = 1
+    For k = 0 To 3
+        If GridBlocker(i, Actors(i).X + dx(k), Actors(i).Y + dy(k)) = 0 Then
+            openX(n) = dx(k)
+            openY(n) = dy(k)
+            n = n + 1
+        End If
+    Next
+    pick = Int(NextRandom() * n)
+    If pick = 0 Then Exit Sub
+    StepTo i, openX(pick), openY(pick)
+End Sub
+
+' Breadth first over the cells Range steps around, toward the nearest live body tagged
+' TargetTag. The first step of the shortest way is taken; a target next to it is bumped.
+Private Sub SeekStep(ByVal i As Long)
+    Dim w As Long, h As Long, cameFrom() As Long, depth() As Long, queueX() As Long, queueY() As Long
+    Dim head As Long, tail As Long, x As Long, y As Long, nx As Long, ny As Long, k As Long, j As Long
+    Dim dx As Variant, dy As Variant, goal As Long, targets As Object, key As String, blocker As Long
+    w = WorldW
+    h = WorldH
+    Set targets = Dict()
+    For j = 1 To ActorCount
+        If j <> i And Actors(j).Alive And Not Actors(j).Pending Then
+            If Actors(j).Tag = Actors(i).TargetTag And Not Ignores(i, j) Then
+                key = CLng(Actors(j).X) & "|" & CLng(Actors(j).Y)
+                If Not targets.Exists(key) Then targets.Add key, j
+            End If
+        End If
+    Next
+    If targets.Count = 0 Then
+        WanderStep i
+        Exit Sub
+    End If
+    dx = Array(-1, 1, 0, 0)
+    dy = Array(0, 0, -1, 1)
+    ReDim cameFrom(1 To w, 1 To h)
+    ReDim depth(1 To w, 1 To h)
+    ReDim queueX(1 To w * h)
+    ReDim queueY(1 To w * h)
+    x = CLng(Actors(i).X)
+    y = CLng(Actors(i).Y)
+    If x < 1 Or y < 1 Or x > w Or y > h Then Exit Sub
+    ' cameFrom holds the direction taken into a cell, plus 1; -1 marks the start.
+    cameFrom(x, y) = -1
+    head = 1
+    tail = 1
+    queueX(1) = x
+    queueY(1) = y
+    Do While head <= tail And goal = 0
+        x = queueX(head)
+        y = queueY(head)
+        head = head + 1
+        ' A neighbour is one step further; it counts only within Range steps.
+        If depth(x, y) + 1 <= Actors(i).Range + 0.000001 Then
+            For k = 0 To 3
+                nx = x + dx(k)
+                ny = y + dy(k)
+                If nx >= 1 And ny >= 1 And nx <= w And ny <= h Then
+                    If cameFrom(nx, ny) = 0 Then
+                        key = nx & "|" & ny
+                        If targets.Exists(key) Then
+                            cameFrom(nx, ny) = k + 1
+                            goal = targets(key)
+                            Exit For
+                        End If
+                        blocker = GridBlocker(i, nx, ny)
+                        If blocker = 0 Then
+                            cameFrom(nx, ny) = k + 1
+                            depth(nx, ny) = depth(x, y) + 1
+                            tail = tail + 1
+                            queueX(tail) = nx
+                            queueY(tail) = ny
+                        End If
+                    End If
+                End If
+            Next
+        End If
+    Loop
+    If goal = 0 Then
+        WanderStep i
+        Exit Sub
+    End If
+    ' Walk back from the goal to the cell next to the start.
+    x = nx
+    y = ny
+    Do
+        k = cameFrom(x, y) - 1
+        If cameFrom(x - dx(k), y - dy(k)) = -1 Then Exit Do
+        x = x - dx(k)
+        y = y - dy(k)
+    Loop
+    If x = CLng(Actors(goal).X) And y = CLng(Actors(goal).Y) Then
+        Face i, dx(k)
+        FireInteract goal, i
+    Else
+        StepTo i, dx(k), dy(k)
+    End If
+End Sub
+
+Private Sub StepTo(ByVal i As Long, ByVal dx As Long, ByVal dy As Long)
+    If dx <> 0 Then Face i, dx
+    Actors(i).X = Actors(i).X + dx
+    Actors(i).Y = Actors(i).Y + dy
+End Sub
+
 ' 0 if body i can stand at (x, y); -1 for the world edge or a solid tile; otherwise the
 ' first live body, other than a Trigger, whose box it would overlap.
 Private Function GridBlocker(ByVal i As Long, ByVal x As Double, ByVal y As Double) As Long
@@ -199,7 +361,7 @@ Private Function GridBlocker(ByVal i As Long, ByVal x As Double, ByVal y As Doub
     End If
     For j = 1 To ActorCount
         If j <> i And Actors(j).Alive And Actors(j).HasBody Then
-            If Actors(j).BodyKind <> BodyTrigger And Not Actors(j).Pending Then
+            If Actors(j).BodyKind <> BodyTrigger And Not Actors(j).Pending And Not Ignores(i, j) Then
                 If Abs(x - Actors(j).X) < (Actors(i).BW + Actors(j).BW) / 2 - 0.000001 And Abs(y - Actors(j).Y) < (Actors(i).BH + Actors(j).BH) / 2 - 0.000001 Then
                     GridBlocker = j
                     Exit Function

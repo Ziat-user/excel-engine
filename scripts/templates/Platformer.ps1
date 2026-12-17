@@ -50,6 +50,8 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Hero','Controller','Type','Platformer')
             ,@('Hero','Controller','Speed',7)
             ,@('Hero','Controller','JumpSpeed',15)
+            ,@('Hero','Controller','CoyoteMs',80)
+            ,@('Hero','Controller','BufferMs',100)
             ,@('Hero','Sprite','SpriteID','Hero')
             ,@('Goal','Body','Type','Trigger')
             ,@('Goal','Body','W',1)
