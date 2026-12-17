@@ -58,4 +58,4 @@ powershell.exe -NoProfile -File .\scripts\verify.ps1
 
 描画性能は `powershell.exe -NoProfile -File .\scripts\measure.ps1` で測れます。Excel を表示して箱 1・32・64・128 個を動かし、1 フレームの時間と実際のループの FPS を表にします。`-Animate` を付けると、箱ごとにアニメーションを再生します。
 
-[汎用エンジン設計](docs/汎用エンジン設計.md) ・ [1.0 の設計](docs/DESIGN.md) ・ [RPG 拡張案](docs/拡張.md)
+[汎用エンジン設計](docs/v1/汎用エンジン設計.md) ・ [1.0 の設計](docs/v1/DESIGN.md) ・ [RPG 拡張案](docs/v1/拡張.md)
