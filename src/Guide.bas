@@ -53,12 +53,22 @@ End Sub
 
 ' For tests: the event or action names that have no line in the guide.
 Public Function GuideGaps() As String
-    Dim name As Variant
+    Dim name As Variant, i As Long, listed As String
     For Each name In Split(RuleEvents, "|")
         If Len(EventText(CStr(name))) = 0 Then GuideGaps = GuideGaps & name & " "
     Next
     For Each name In Split(RuleActions, "|")
         If IsEmpty(ActionText(CStr(name))) Then GuideGaps = GuideGaps & name & " "
+    Next
+    ' Every Left the check accepts is named in the first column of the conditions.
+    Set guideLines = New Collection
+    AddConditions
+    For i = 1 To guideLines.Count
+        listed = listed & " / " & guideLines(i)(1)(0)
+    Next
+    Set guideLines = Nothing
+    For Each name In Split(ConditionRefs, "|")
+        If InStr(listed & " / ", " / " & name) = 0 Then GuideGaps = GuideGaps & name & " "
     Next
     GuideGaps = Trim$(GuideGaps)
 End Function
@@ -105,7 +115,7 @@ End Sub
 
 Private Function TableText(ByVal entry As String) As String
     Select Case entry
-        Case "Settings SceneSettings": TableText = "シーンの登録簿。1 行が 1 シーンで、最初の行が Game タブを開いたときのシーン。Mode は Turn / Realtime、CameraMode は Fixed / Follow、CameraTarget は追う個体の ID、Gravity はマス毎秒毎秒、StepMs は 1 ステップのミリ秒（10〜50）、MaxSteps は 1 フレームで追いつくステップの上限、Seed は乱数の種、BGM は Assets の Audio の AudioID、AudioEnabled は音を鳴らすか、BGRed・BGGreen・BGBlue は背景色"
+        Case "Settings SceneSettings": TableText = "シーンの登録簿。1 行が 1 シーンで、最初の行が Game タブを開いたときのシーン。Mode は Turn / Realtime、CameraMode は Fixed / Follow、CameraTarget は追う個体の ID、Gravity はマス毎秒毎秒、StepMs は 1 ステップのミリ秒（10〜50）、MaxSteps は 1 フレームで追いつくステップの上限、Seed は乱数の種（空欄なら遊ぶたびに変わる。数値なら毎回同じ）、BGM は Assets の Audio の AudioID、AudioEnabled は音を鳴らすか、BGRed・BGGreen・BGBlue は背景色"
         Case "Hierarchy GameObjects": TableText = "シーンに置く個体。配置座標 X・Y を持つ唯一の表。ID は全体で一意。PrefabID はひな型（空欄可）。Tag と SortOrder が空欄ならひな型の値。ParentID の親が無効なら子も無効。Active が FALSE の個体は SetActive で有効にできる"
         Case "Prefabs Types": TableText = "ひな型の Tag・描画順（SortOrder、大きいほど手前）・Spawn 用の枠の数（PoolSize、0 なら Spawn できない）"
         Case "Prefabs Defaults": TableText = "ひな型の部品の値。1 行が 1 項目（Component, Property, Value）。座標は書けない"
@@ -113,7 +123,7 @@ Private Function TableText(ByVal entry As String) As String
         Case "Components Overrides": TableText = "個体ごとの部品の値の上書き。行を消すとひな型か Schema の値に戻る"
         Case "Assets Sprites": TableText = "見た目。ImagePath に PNG（ブックのフォルダからの相対パスか絶対パス）。空欄か読めないときは Shape（Rect / RoundedRect / Oval / Triangle）と Red・Green・Blue（0〜255）の図形。Glyph は図形に重ねる 1 文字"
         Case "Assets Audio": TableText = "音。Kind は BGM / SE、FilePath は WAV か MP3、Volume は 0〜100、Loop は BGM だけ TRUE にできる。ファイルがなくても止まらない"
-        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目"
+        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目。Tag を書くと、そのタイルに触れたときに OnTileEnter・OnTileExit が起きる（条件 TileTag で見る）"
         Case "Animation Clips": TableText = "アニメーション。AnimID ごとに FrameIndex 1 から順に、SpriteID の絵を DurationMs ずつ見せて繰り返す"
         Case "UI Labels": TableText = "シーンの題（Home のボタン名）と目標の文"
         Case "UI HUD": TableText = "プレイ中に右に出す変数。Slot は 1 からの表示順。MaxVariable を書くとゲージで表示"
@@ -154,9 +164,14 @@ Private Function EventText(ByVal name As String) As String
         Case "OnTurn": EventText = "Turn のシーンで 1 ターン進んだとき（GridTurn が動くか Wait）"
         Case "OnActionDown": EventText = "操作のキーを押したとき。条件の Action で操作名を見る"
         Case "OnActionHeld": EventText = "操作のキーを押している間、毎ステップ。条件の Action で操作名を見る"
-        Case "OnCollisionEnter": EventText = "Realtime のシーンで、Source の個体が別の個体にぶつかり始めたとき"
-        Case "OnTriggerEnter": EventText = "Source の個体と別の個体が重なり始めたとき（どちらかが Trigger）"
-        Case "OnInteract": EventText = "Turn のシーンで、GridTurn の個体が Source の個体にぶつかったとき"
+        Case "OnActionUp": EventText = "操作のキーを離したとき。条件の Action で操作名を見る"
+        Case "OnCollisionEnter": EventText = "Realtime のシーンで、Source の個体が別の個体にぶつかり始めたとき。条件の Side で Self のどの面が当たったかを見る"
+        Case "OnCollisionExit": EventText = "Realtime のシーンで、ぶつかっていた 2 つが離れたとき（消えて離れたときは起きない）"
+        Case "OnTriggerEnter": EventText = "Source の個体と別の個体が重なり始めたとき（どちらかが Trigger）。条件の Side が使える"
+        Case "OnTriggerExit": EventText = "重なっていた 2 つが離れたとき（消えて離れたときは起きない）"
+        Case "OnTileEnter": EventText = "Source の個体が、Tag を持つタイルに触れ始めたとき（固いタイルは面に接したとき、ほかは重なったとき。Turn は中心のマス）。条件の TileTag で見る"
+        Case "OnTileExit": EventText = "Source の個体が、その Tag のタイルに 1 枚も触れなくなったとき。条件の TileTag で見る"
+        Case "OnInteract": EventText = "Turn のシーンで、GridTurn の個体が Source の個体にぶつかったとき。条件の Side が使える"
         Case "OnChoice": EventText = "会話の選択肢を選んだとき。条件の Choice で ChoiceID を見る。Source は空欄"
         Case "OnTimer": EventText = "SetTimer のタイマーが満了したとき。条件の Timer でタイマー名を見る"
         Case "OnDestroy": EventText = "Source の個体が消える直前（Destroy、Damage で HP 0、世界の端、寿命）"
@@ -165,7 +180,7 @@ End Function
 
 Private Function EventSubjects(ByVal name As String) As String
     Select Case name
-        Case "OnCollisionEnter", "OnTriggerEnter": EventSubjects = "Self は Source の個体、Other は相手"
+        Case "OnCollisionEnter", "OnTriggerEnter", "OnCollisionExit", "OnTriggerExit": EventSubjects = "Self は Source の個体、Other は相手"
         Case "OnInteract": EventSubjects = "Self はぶつかられた個体、Other は動いた個体"
         Case "OnChoice": EventSubjects = "どちらも使えない"
         Case Else: EventSubjects = "Source があれば Self はその Tag の個体（1 体ずつ評価）。Other は使えない"
@@ -188,25 +203,33 @@ Private Function ActionText(ByVal name As String) As Variant
     Select Case name
         Case "SetVariable": ActionText = Array("変数名", "設定する値", "", "変数に値を入れる")
         Case "AddVariable": ActionText = Array("変数名", "足す数", "", "Number の変数に足す")
+        Case "MulVariable": ActionText = Array("変数名", "掛ける数", "", "Number の変数に掛ける")
+        Case "DivVariable": ActionText = Array("変数名", "割る数（0 以外）", "", "Number の変数を割る。実行中に 0 で割るとエラーで止まる")
+        Case "ClampVariable": ActionText = Array("変数名", "", "X が下限、Y が上限（片方でもよい）", "Number の変数を範囲に収める")
+        Case "RandomInt": ActionText = Array("変数名", "", "X が最小、Y が最大（整数）", "Number の変数に、X 以上 Y 以下の整数を乱数で入れる")
         Case "SetFlag": ActionText = Array("フラグ名", "", "", "フラグを立てる。条件の Flag.<名前> で見る")
         Case "ClearFlag": ActionText = Array("フラグ名", "", "", "フラグを下ろす")
-        Case "SetVelocity": ActionText = Array("Self / Other", "", "VX, VY", "速度を設定する（空欄の成分はそのまま）。Realtime だけ")
-        Case "AddVelocity": ActionText = Array("Self / Other", "", "VX, VY", "速度に足す。Realtime だけ")
+        Case "SetVelocity": ActionText = Array("Self / Other / Spawned", "", "VX, VY", "速度を設定する（空欄の成分はそのまま）。Realtime だけ")
+        Case "AddVelocity": ActionText = Array("Self / Other / Spawned", "", "VX, VY", "速度に足す。Realtime だけ")
+        Case "Launch": ActionText = Array("Self / Other / Spawned", "", "X が速さ、Y が角度（度。0 が右、90 が下、-90 が上）", "その向きと速さで飛ばす。Realtime だけ")
+        Case "Aim": ActionText = Array("Self / Other / Spawned", "狙う Tag", "X が速さ、Y がずらす角度（度）", "その Tag の最も近い個体に向けて飛ばす。いなければ何もしない。Realtime だけ")
         Case "MoveTo": ActionText = Array("Self / Other", "", "座標", "その座標へ移す。Turn のシーンでは整数")
         Case "Jump": ActionText = Array("Self", "初速", "", "上へ跳ばせる。Realtime だけ")
         Case "Spawn": ActionText = Array("PrefabID", "向きへの速さ（空欄ならひな型の VX, VY）", "Self からの相対位置（Source がなければ絶対座標）", "ひな型から個体を出す。ID は <PrefabID>#<番号>。枠がなければ警告だけ")
         Case "Destroy": ActionText = Array("Self / Other / ObjectID", "", "", "個体を消す（OnDestroy の後）")
         Case "SetActive": ActionText = Array("ObjectID", "TRUE / FALSE", "", "個体を有効・無効にする")
         Case "Damage": ActionText = Array("Self / Other", "減らす HP", "", "Health の HP を減らし、0 以下なら消す")
+        Case "Heal": ActionText = Array("Self / Other", "増やす HP", "", "Health の HP を増やす。MaxHP（0 なら HP の初期値）で止まる")
         Case "PlaySE": ActionText = Array("AudioID（SE）", "", "", "効果音を鳴らす")
         Case "PlayBGM": ActionText = Array("AudioID（BGM）", "", "", "BGM を替える。同じ BGM なら続ける")
         Case "StopBGM": ActionText = Array("", "", "", "BGM を止める")
-        Case "PlayAnim": ActionText = Array("Self / Other", "AnimID", "", "アニメーションを替える")
-        Case "SetSprite": ActionText = Array("Self / Other", "SpriteID", "", "絵を替える")
+        Case "PlayAnim": ActionText = Array("Self / Other / Spawned", "AnimID", "", "アニメーションを替える")
+        Case "SetSprite": ActionText = Array("Self / Other / Spawned", "SpriteID", "", "絵を替える")
         Case "CameraShake": ActionText = Array("", "継続ミリ秒", "揺れ幅 X, Y（マス）", "画面を揺らす")
         Case "ShowText": ActionText = Array("", "表示する文", "", "画面の右に文を出す")
         Case "ShowDialogue": ActionText = Array("", "LineID", "", "会話を開く。会話の間は世界が止まる")
         Case "SetTimer": ActionText = Array("タイマー名", "Realtime はミリ秒、Turn はターン数", "", "タイマーを始める。満了で OnTimer")
+        Case "CancelTimer": ActionText = Array("タイマー名", "", "", "タイマーを止める。動いていなければ何もしない")
         Case "LoadScene": ActionText = Array("SceneID", "", "", "ステップの終わりに別のシーンへ移る（会話が閉じてから）")
         Case "Win": ActionText = Array("", "", "", "クリアで終わる")
         Case "GameOver": ActionText = Array("", "", "", "ゲームオーバーで終わる")
@@ -218,15 +241,39 @@ Private Sub AddConditions()
     AddLine "head", "Left", "意味"
     AddLine "body", "Self.Tag / Other.Tag", "Self・Other の Tag"
     AddLine "body", "Self.HP / Other.HP", "Self・Other の HP"
+    AddLine "body", "Self.MaxHP / Other.MaxHP", "Self・Other の HP の上限"
+    AddLine "body", "Self.X / Self.Y / Other.X / Other.Y", "Self・Other の位置（マス）"
+    AddLine "body", "Self.VX / Self.VY / Other.VX / Other.VY", "Self・Other の速度（マス毎秒、VY は下が正）"
     AddLine "body", "Self.Grounded", "Self が床に立っているか（TRUE / FALSE）"
     AddLine "body", "Var.<変数名>", "変数の値"
     AddLine "body", "Flag.<名前>", "フラグが立っているか（TRUE / FALSE）"
     AddLine "body", "Count.<Tag>", "その Tag の生きている個体の数"
-    AddLine "body", "Action", "OnActionDown・OnActionHeld の操作名"
+    AddLine "body", "Action", "OnActionDown・OnActionHeld・OnActionUp の操作名"
     AddLine "body", "Timer", "OnTimer で満了したタイマー名"
     AddLine "body", "Choice", "OnChoice で選んだ ChoiceID"
+    AddLine "body", "Side", "OnCollisionEnter・OnTriggerEnter・OnInteract で、Self のどの面が Other に触れたか（Top / Bottom / Left / Right）"
+    AddLine "body", "TileTag", "OnTileEnter・OnTileExit のタイルの Tag"
+    AddLine "body", "Random", "評価するたびに引く 1〜100 の整数。Random LE 30 で 30%"
     AddLine "head", "Op", "意味"
     AddLine "body", "EQ / NE", "等しい / 等しくない"
     AddLine "body", "LT / LE / GT / GE", "より小さい / 以下 / より大きい / 以上"
-    AddLine "body", "Right", "比べる値（数値・文字列・TRUE / FALSE）。数式は書けない"
+    AddLine "body", "Right", "比べる値（数値・文字列・TRUE / FALSE）。Var.<変数名> と書くと、その変数の値と比べる。数式は書けない"
+    AddLine "head", "Var. の参照", "意味"
+    AddLine "body", "Value の Var.<変数名>", "SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText の Value に書くと、その時点の変数の値を使う。Var. で始まる値は常に変数の参照"
+    AddLine "body", "Spawned", "Target に書くと、同じルールのそれより前の行で Spawn した個体を指す"
+    Gap
+    AddExamples
+End Sub
+
+' Common patterns, written with the rules above (docs/段階7計画.md section 7).
+Private Sub AddExamples()
+    AddLine "title", "7. 書き方の例"
+    AddLine "head", "作りたいもの", "書き方"
+    AddLine "body", "踏みつけ", "OnCollisionEnter（Source Player）、条件 Other.Tag EQ Enemy と Side EQ Bottom → Destroy Other、Jump Self。横から当たったときは別のルールで Side NE Bottom → Damage Self"
+    AddLine "body", "回復アイテム", "OnTriggerEnter（Source Player）、条件 Other.Tag EQ Heart → Heal Self 1、Destroy Other"
+    AddLine "body", "ダメージ床", "Tiles の Tag に Spike を書き、OnTileEnter（Source Player）、条件 TileTag EQ Spike → Damage Self 1"
+    AddLine "body", "ランダムドロップ", "OnDestroy（Source Enemy）、条件 Random LE 30 → Spawn Coin"
+    AddLine "body", "クリティカル", "同じルールで RandomInt Dmg（X 1、Y 3）の後に、Damage Other の Value に Var.Dmg"
+    AddLine "body", "狙い撃ち", "Spawn Bullet の後に Aim（Target Spawned、Value Player、X 8）。Y に 15 や -15 を書いた行を足すと拡散弾"
+    AddLine "body", "可変ジャンプ", "OnActionUp（Source Player）、条件 Action EQ Jump と Self.VY LT -4 → SetVelocity Self（Y -4）"
 End Sub

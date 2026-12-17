@@ -50,6 +50,7 @@ Public Type ActorState
     ' Rules
     HasHealth As Boolean
     HP As Double
+    MaxHP As Double         ' Heal stops here; Health.MaxHP, or the starting HP when that is 0
     Pending As Boolean      ' Destroy reserved; gone at the next commit
     Destroyed As Boolean
     DestroyedAt As Long     ' the step it was removed in, for tests
@@ -69,8 +70,13 @@ Public ActorCount As Long
 Public ActorIndex As Object        ' ID -> index into Actors
 Public WorldW As Double, WorldH As Double, Gravity As Double
 Private randomState As Double
+' The seed of this run: the scene's Seed, or one taken from the clock when it is blank.
+' Session sets it before ResetWorld; a Retry keeps it.
+Public RunSeed As Double
 ' Tiles of Map_<SceneID>: solid cells block bodies like Static boxes of one unit.
 Public HasTiles As Boolean, TileSolid() As Boolean
+' The Tag of each tile ("" for none); HasTileTags when any tile of this map has one.
+Public HasTileTags As Boolean, TileTags() As String
 ' Camera: the world coordinates of the left and top edges of the view.
 Public CamLeft As Double, CamTop As Double
 Private follow As Boolean, camTarget As Long, viewCols As Long, viewRows As Long
@@ -84,7 +90,7 @@ Public Sub ResetWorld(ByVal sceneID As String)
     WorldW = s("WorldW")
     WorldH = s("WorldH")
     Gravity = s("Gravity")
-    randomState = s("Seed")
+    randomState = RunSeed
     ActorCount = 0
     ReDim Actors(1 To 16)
     Set ActorIndex = Dict()
@@ -200,7 +206,11 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .NoGravity = (.Control = ControlTopDown Or .Control = ControlPaddle Or .Control = ControlProjectile)
         End If
         .HasHealth = HasComponent(id, prefab, "Health")
-        If .HasHealth Then .HP = ComponentValue(id, prefab, "Health.HP")
+        If .HasHealth Then
+            .HP = ComponentValue(id, prefab, "Health.HP")
+            .MaxHP = ComponentValue(id, prefab, "Health.MaxHP")
+            If .MaxHP <= 0 Then .MaxHP = .HP
+        End If
     End With
 End Sub
 
@@ -244,6 +254,7 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "Alive": ActorValue = Actors(i).Alive
         Case "FlipX": ActorValue = Actors(i).FlipX
         Case "HP": ActorValue = Actors(i).HP
+        Case "MaxHP": ActorValue = Actors(i).MaxHP
         Case "DestroyedAt": ActorValue = Actors(i).DestroyedAt
         Case "Tag": ActorValue = Actors(i).Tag
         Case "SpriteID": ActorValue = Actors(i).SpriteID
@@ -255,15 +266,28 @@ End Function
 Private Sub LoadTileGrid(ByVal sceneID As String)
     Dim grid As Variant, c As Long, r As Long
     HasTiles = SceneMaps.Exists(sceneID)
+    HasTileTags = False
     If Not HasTiles Then Exit Sub
     grid = SceneMaps(sceneID)
     ReDim TileSolid(1 To WorldW, 1 To WorldH)
+    ReDim TileTags(1 To WorldW, 1 To WorldH)
     For r = 1 To WorldH
         For c = 1 To WorldW
-            If Len(grid(r, c)) > 0 Then TileSolid(c, r) = TileKinds(grid(r, c))("Solid")
+            If Len(grid(r, c)) > 0 Then
+                TileSolid(c, r) = TileKinds(grid(r, c))("Solid")
+                TileTags(c, r) = CStr(TileKinds(grid(r, c))("Tag"))
+                If Len(TileTags(c, r)) > 0 Then HasTileTags = True
+            End If
         Next
     Next
 End Sub
+
+' The Tag of the tile at (c, r), "" for none or outside the map.
+Public Function TileTagAt(ByVal c As Long, ByVal r As Long) As String
+    If Not HasTileTags Then Exit Function
+    If c < 1 Or r < 1 Or c > WorldW Or r > WorldH Then Exit Function
+    TileTagAt = TileTags(c, r)
+End Function
 
 ' True if the cell (c, r) holds a solid tile. Outside the map there are none.
 Public Function SolidAt(ByVal c As Long, ByVal r As Long) As Boolean

@@ -12,6 +12,10 @@ Private timers As Object           ' timer -> milliseconds left
 Private serials As Object          ' PrefabID -> last number given to a spawned actor
 Private actionCount As Long
 Private actionNow As String, timerNow As String, choiceNow As String
+' The side of Self that touched Other, and the Tag of the tile, for the event being fired.
+Private sideNow As String, tileTagNow As String
+' The actor the last Spawn of the running rule made, 0 if none or if it failed.
+Private spawnedNow As Long
 Private lastWarning As String
 ' Game-scope variables and flags as they were when this scene was entered, for Retry.
 Private entryValues As Object, entryFlags As Object
@@ -135,10 +139,18 @@ Public Sub FireInputEvents()
             FireAll "OnActionHeld"
         End If
     Next
+    For Each action In BoundActions()
+        If ActionUp(CStr(action)) Then
+            actionNow = action
+            FireAll "OnActionUp"
+        End If
+    Next
     actionNow = ""
 End Sub
 
-' Pairs that touch this step and did not last step. A reserved removal leaves the pair out.
+' Pairs that touch this step and did not last step, then pairs that touched and no longer
+' do, then the tiles. A reserved removal leaves the pair out; so does a removal that ended
+' the contact (OnDestroy covers that).
 Public Sub FireContacts()
     Dim key As Variant, parts As Variant, a As Long, b As Long, ev As String
     ' Keys is a copy; a key gone meanwhile is skipped rather than read, which would add it back.
@@ -149,10 +161,40 @@ Public Sub FireContacts()
             a = CLng(parts(0))
             b = CLng(parts(1))
             If ContactNow(key) = ContactTrigger Then ev = "OnTriggerEnter" Else ev = "OnCollisionEnter"
+            sideNow = ContactSide(a, b)
+            If Live(a) And Live(b) Then FireFor ev, a, b
+            sideNow = ContactSide(b, a)
+            If Live(a) And Live(b) Then FireFor ev, b, a
+        End If
+    Next
+    sideNow = ""
+    For Each key In ContactBefore.Keys
+        If Not ContactNow.Exists(key) Then
+            parts = Split(key, "|")
+            a = CLng(parts(0))
+            b = CLng(parts(1))
+            If ContactBefore(key) = ContactTrigger Then ev = "OnTriggerExit" Else ev = "OnCollisionExit"
             If Live(a) And Live(b) Then FireFor ev, a, b
             If Live(a) And Live(b) Then FireFor ev, b, a
         End If
     Next
+    FireTiles TileNow, TileBefore, "OnTileEnter"
+    FireTiles TileBefore, TileNow, "OnTileExit"
+End Sub
+
+' Actor and tile Tag pairs in one set and not the other.
+Private Sub FireTiles(ByVal found As Object, ByVal against As Object, ByVal ev As String)
+    Dim key As Variant, cut As Long, i As Long
+    If found.Count = 0 Or Not byEvent.Exists(ev) Then Exit Sub
+    For Each key In found.Keys
+        If Not against.Exists(key) Then
+            cut = InStr(key, "|")
+            i = CLng(Left$(key, cut - 1))
+            tileTagNow = Mid$(key, cut + 1)
+            If Live(i) Then FireFor ev, i, 0
+        End If
+    Next
+    tileTagNow = ""
 End Sub
 
 ' Spawns become live and reserved removals happen, each removal after its OnDestroy.
@@ -188,7 +230,9 @@ End Sub
 
 ' A GridTurn mover walked into another body: the bumped one is Self, the mover Other.
 Public Sub FireInteract(ByVal bumped As Long, ByVal mover As Long)
+    sideNow = SideOf(bumped, mover)
     FireFor "OnInteract", bumped, mover
+    sideNow = ""
 End Sub
 
 ' --- Dialogue ---------------------------------------------------------------------------------
@@ -292,6 +336,7 @@ Private Sub RunRule(ByVal id As String, ByVal self As Long, ByVal other As Long)
             If Not Holds(cond, self, other) Then Exit Sub
         Next
     End If
+    spawnedNow = 0
     For Each row In Rules(id)
         actionCount = actionCount + 1
         RequireAt actionCount <= MaxActionsPerStep, row, "RuleID", "1 ステップで実行した命令が " & MaxActionsPerStep & " 個を超えました。ルールが互いを呼び続けていないか確認してください"
@@ -302,7 +347,7 @@ End Sub
 Private Function Holds(ByVal cond As Object, ByVal self As Long, ByVal other As Long) As Boolean
     Dim v As Variant, r As Variant
     v = Reference(CStr(cond("Left")), self, other)
-    r = cond("Right")
+    r = Resolved(cond("Right"))
     If VarType(v) = vbDouble Or VarType(v) = vbLong Then
         Select Case cond("Op")
             Case "EQ": Holds = (CDbl(v) = r)
@@ -326,9 +371,23 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
         Case "Self.HP": Reference = Actors(self).HP
         Case "Other.HP": Reference = Actors(other).HP
         Case "Self.Grounded": Reference = Actors(self).Grounded
+        Case "Self.MaxHP": Reference = Actors(self).MaxHP
+        Case "Other.MaxHP": Reference = Actors(other).MaxHP
+        Case "Self.X": Reference = Actors(self).X
+        Case "Self.Y": Reference = Actors(self).Y
+        Case "Self.VX": Reference = Actors(self).VX
+        Case "Self.VY": Reference = Actors(self).VY
+        Case "Other.X": Reference = Actors(other).X
+        Case "Other.Y": Reference = Actors(other).Y
+        Case "Other.VX": Reference = Actors(other).VX
+        Case "Other.VY": Reference = Actors(other).VY
         Case "Action": Reference = actionNow
         Case "Timer": Reference = timerNow
         Case "Choice": Reference = choiceNow
+        Case "Side": Reference = sideNow
+        Case "TileTag": Reference = tileTagNow
+        ' A fresh draw at every evaluation, 1 to 100.
+        Case "Random": Reference = CDbl(1 + Int(NextRandom() * 100))
         Case Else
             If Left$(ref, 4) = "Var." Then
                 Reference = values(Mid$(ref, 5))
@@ -349,11 +408,23 @@ Private Function CountTag(ByVal tag As String) As Long
     Next
 End Function
 
+' A value written as Var.<name> is the variable's value now; any other value is itself. The
+' loader allows Var. only where a variable's value may stand.
+Private Function Resolved(ByVal v As Variant) As Variant
+    If VarType(v) = vbString Then
+        If Left$(v, 4) = "Var." Then
+            Resolved = values(Mid$(v, 5))
+            Exit Function
+        End If
+    End If
+    Resolved = v
+End Function
+
 ' --- Actions ----------------------------------------------------------------------------------
 
 Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long)
-    Dim t As Long, v As Variant
-    v = row("Value")
+    Dim t As Long, v As Variant, low As Double, high As Double
+    v = Resolved(row("Value"))
     Select Case row("Action")
         Case "SetVariable"
             values(row("Target")) = v
@@ -361,11 +432,34 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
         Case "AddVariable"
             values(row("Target")) = values(row("Target")) + v
             HudDirty = True
+        Case "MulVariable"
+            values(row("Target")) = values(row("Target")) * v
+            HudDirty = True
+        Case "DivVariable"
+            RequireAt v <> 0, row, "Value", "0 で割ろうとしました（" & CStr(row("Value")) & "）"
+            values(row("Target")) = values(row("Target")) / v
+            HudDirty = True
+        Case "ClampVariable"
+            If Not IsEmpty(row("X")) Then If values(row("Target")) < row("X") Then values(row("Target")) = CDbl(row("X"))
+            If Not IsEmpty(row("Y")) Then If values(row("Target")) > row("Y") Then values(row("Target")) = CDbl(row("Y"))
+            HudDirty = True
+        Case "RandomInt"
+            low = row("X")
+            high = row("Y")
+            values(row("Target")) = low + Int(NextRandom() * (high - low + 1))
+            HudDirty = True
         Case "SetFlag": flags(row("Target")) = True
         Case "ClearFlag": If flags.Exists(row("Target")) Then flags.Remove row("Target")
-        Case "SetTimer": timers(row("Target")) = CDbl(v)
+        Case "SetTimer"
+            ' Turn scenes count whole turns.
+            If v > 0 Then
+                If sceneMode = "Turn" Then v = -Int(-v)
+                timers(row("Target")) = CDbl(v)
+            End If
+        Case "CancelTimer": If timers.Exists(row("Target")) Then timers.Remove row("Target")
         Case "SetVelocity", "AddVelocity"
             t = Subject(row, self, other)
+            If t = 0 Then Exit Sub
             If row("Action") = "SetVelocity" Then
                 If Not IsEmpty(row("X")) Then Actors(t).VX = row("X")
                 If Not IsEmpty(row("Y")) Then Actors(t).VY = row("Y")
@@ -378,14 +472,28 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
             Actors(t).X = row("X")
             Actors(t).Y = row("Y")
         Case "Jump"
-            Actors(self).VY = -v
-            Actors(self).Grounded = False
+            If v > 0 Then
+                Actors(self).VY = -v
+                Actors(self).Grounded = False
+            End If
         Case "Damage"
             t = Subject(row, self, other)
-            If Actors(t).HasHealth Then
+            If Actors(t).HasHealth And v > 0 Then
                 Actors(t).HP = Actors(t).HP - v
                 If Actors(t).HP <= 0 Then Actors(t).Pending = True
             End If
+        Case "Heal"
+            t = Subject(row, self, other)
+            If Actors(t).HasHealth And v > 0 Then
+                Actors(t).HP = Actors(t).HP + v
+                If Actors(t).HP > Actors(t).MaxHP Then Actors(t).HP = Actors(t).MaxHP
+            End If
+        Case "Launch"
+            t = Subject(row, self, other)
+            If t > 0 Then Fling t, Nz(row("X")), Nz(row("Y"))
+        Case "Aim"
+            t = Subject(row, self, other)
+            If t > 0 Then AimAt t, CStr(v), Nz(row("X")), Nz(row("Y"))
         Case "Destroy"
             If row("Target") = "Self" Or row("Target") = "Other" Then
                 t = Subject(row, self, other)
@@ -394,8 +502,12 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
             End If
             If Live(t) Then Actors(t).Pending = True
         Case "SetActive": SetActive ActorIndex(row("Target")), CBool(v)
-        Case "PlayAnim": PlayAnimation Subject(row, self, other), CStr(v)
-        Case "SetSprite": ShowSprite Subject(row, self, other), CStr(v)
+        Case "PlayAnim"
+            t = Subject(row, self, other)
+            If t > 0 Then PlayAnimation t, CStr(v)
+        Case "SetSprite"
+            t = Subject(row, self, other)
+            If t > 0 Then ShowSprite t, CStr(v)
         Case "CameraShake": StartShake CDbl(v), Nz(row("X")), Nz(row("Y"))
         Case "Spawn": Spawn row, self
         Case "ShowText": ShowMessage CStr(v)
@@ -410,8 +522,48 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
 End Sub
 
 Private Function Subject(ByVal row As Object, ByVal self As Long, ByVal other As Long) As Long
-    If row("Target") = "Other" Then Subject = other Else Subject = self
+    Select Case row("Target")
+        Case "Other": Subject = other
+        Case "Spawned": Subject = spawnedNow
+        Case Else: Subject = self
+    End Select
 End Function
+
+' Speed along an angle in degrees: 0 right, 90 down, -90 up.
+Private Sub Fling(ByVal i As Long, ByVal speed As Double, ByVal degrees As Double)
+    Const DegreesToRadians As Double = 1.74532925199433E-02
+    Actors(i).VX = speed * Cos(degrees * DegreesToRadians)
+    Actors(i).VY = speed * Sin(degrees * DegreesToRadians)
+End Sub
+
+' Toward the nearest live actor with the Tag, turned by offset degrees. None: nothing.
+Private Sub AimAt(ByVal i As Long, ByVal tag As String, ByVal speed As Double, ByVal offset As Double)
+    Const RadiansToDegrees As Double = 57.2957795130823
+    Dim j As Long, best As Long, d As Double, bestD As Double, dx As Double, dy As Double, angle As Double
+    For j = 1 To ActorCount
+        If j <> i And Live(j) Then
+            If Actors(j).Tag = tag Then
+                d = (Actors(j).X - Actors(i).X) ^ 2 + (Actors(j).Y - Actors(i).Y) ^ 2
+                If best = 0 Or d < bestD Then
+                    best = j
+                    bestD = d
+                End If
+            End If
+        End If
+    Next
+    If best = 0 Then Exit Sub
+    dx = Actors(best).X - Actors(i).X
+    dy = Actors(best).Y - Actors(i).Y
+    If dx = 0 And dy = 0 Then
+        angle = 0
+    ElseIf dx = 0 Then
+        angle = IIf(dy > 0, 90, -90)
+    Else
+        angle = Atn(dy / dx) * RadiansToDegrees
+        If dx < 0 Then angle = angle + 180
+    End If
+    Fling i, speed, angle + offset
+End Sub
 
 ' Removed actors stay in their slot, hidden. A Spawn slot becomes free again.
 Private Sub Remove(ByVal i As Long)
@@ -453,6 +605,7 @@ Private Sub Spawn(ByVal row As Object, ByVal self As Long)
             End If
         End If
     Next
+    spawnedNow = slot
     If slot = 0 Then
         ' Written once, not on every step a held key asks again.
         If lastWarning <> prefab Then ShowStatus "警告：" & prefab & " の枠（PoolSize " & PrefabTypes(prefab)("PoolSize") & "）がすべて使用中です"

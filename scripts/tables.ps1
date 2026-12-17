@@ -79,6 +79,7 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Controller','TargetTag','Tag','','','','','Chase が追う Tag')
     ,@('Controller','LifetimeMs','Integer','0','0','600000','','Projectile が消えるまでのミリ秒。0 は無期限')
     ,@('Health','HP','Integer','1','0','999999','','体力。Damage で 0 以下になると削除')
+    ,@('Health','MaxHP','Integer','0','0','999999','','Heal で回復できる上限。0 なら HP の初期値')
     ,@('Animator','AnimID','AnimID','','','','','再生するアニメーション。Animation の Clips の AnimID')
 )
 $componentSheet.Range('I:I').ColumnWidth = 60
@@ -130,8 +131,15 @@ $scriptSheet = $wb.Sheets.Item('Scripts')
 $rules = Add-DefinitionTable $scriptSheet Rules 2 '同じ RuleID の行を Order 順に実行' @(
     'RuleID|SceneID|Order|Event|Source|Action|Target|Value|X|Y'
 )
-Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnCollisionEnter,OnTriggerEnter,OnInteract,OnChoice,OnTimer,OnDestroy'
-Set-Choices $rules Action 'SetVariable,AddVariable,SetFlag,ClearFlag,SetVelocity,AddVelocity,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,PlaySE,PlayBGM,StopBGM,PlayAnim,SetSprite,CameraShake,ShowText,ShowDialogue,SetTimer,LoadScene,Win,GameOver'
+Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy'
+# A list written into the rule is limited to 255 characters, so the actions sit in a hidden
+# column of the same sheet (a range on another sheet would become a link once exported).
+$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,PlayAnim,SetSprite,CameraShake,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver' -split ','
+$listColumn = 25
+for ($i = 0; $i -lt $actionNames.Count; $i++) { $scriptSheet.Cells.Item(5 + $i, $listColumn).Value2 = $actionNames[$i] }
+$scriptSheet.Columns.Item($listColumn).Hidden = $true
+$listAddress = $scriptSheet.Range($scriptSheet.Cells.Item(5, $listColumn), $scriptSheet.Cells.Item(4 + $actionNames.Count, $listColumn)).Address()
+Set-Choices $rules Action "=$listAddress"
 $conditions = Add-DefinitionTable $scriptSheet Conditions 13 '同じ RuleID の条件がすべて成立したら実行' @(
     'RuleID|Left|Op|Right'
 )

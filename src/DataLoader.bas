@@ -35,16 +35,26 @@ Public Const AudioKinds As String = "BGM|SE"
 Public Const VariableTypes As String = "Number|Text|Bool"
 Public Const Scopes As String = "Game|Scene"
 Public Const Operators As String = "EQ|NE|LT|LE|GT|GE"
-Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnCollisionEnter|OnTriggerEnter|OnInteract|OnChoice|OnTimer|OnDestroy"
-Public Const RuleActions As String = "SetVariable|AddVariable|SetFlag|ClearFlag|SetVelocity|AddVelocity|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|PlaySE|PlayBGM|StopBGM|PlayAnim|SetSprite|CameraShake|ShowText|ShowDialogue|SetTimer|LoadScene|Win|GameOver"
+Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy"
+Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|PlayAnim|SetSprite|CameraShake|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver"
 ' Stage 1 measured 50 FPS with 64 colliding bodies and 36 FPS with 128 (docs/v2実装計画.md 4.4).
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
 Private Const MaxViewH As Long = 48
 ' Events where Other is the second body: the contacts, and OnInteract's mover.
-Private Const PairEvents As String = "OnCollisionEnter|OnTriggerEnter|OnInteract"
+Private Const PairEvents As String = "OnCollisionEnter|OnTriggerEnter|OnInteract|OnCollisionExit|OnTriggerExit"
+' Events that need a Source and have no Other: the tiles an actor touches.
+Private Const TileEvents As String = "OnTileEnter|OnTileExit"
 ' Physics does not run in Turn scenes (docs/v2段階5計画.md section 5.4).
-Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump"
+Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump|Launch|Aim"
+' Actions whose Value may be Var.<name> (docs/段階7計画.md section 2.1).
+' Actions whose Target may be Spawned, the actor an earlier row of the rule made.
+Private Const SpawnedActions As String = "SetVelocity|AddVelocity|Launch|Aim|SetSprite|PlayAnim"
+Private Const VarValueActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|Damage|Heal|Jump|SetTimer|ShowText"
+' Condition references that are numbers.
+Private Const NumberRefs As String = "Self.HP|Other.HP|Self.MaxHP|Other.MaxHP|Self.X|Self.Y|Self.VX|Self.VY|Other.X|Other.Y|Other.VX|Other.VY|Random"
+' Every Left a condition may name; the last three take a name after the dot.
+Public Const ConditionRefs As String = "Self.Tag|Other.Tag|Self.Grounded|Action|Timer|Choice|Side|TileTag|" & NumberRefs & "|Var.|Flag.|Count."
 Private objectCounts As Object     ' SceneID -> objects placed in it
 
 Public Sub LoadProject()
@@ -62,6 +72,7 @@ Public Sub LoadProject()
     LoadObjects
     Set ObjectOverrides = LoadComponentValues("Components", "Overrides", "ObjectID")
     CheckControllers
+    CheckHealth
     LoadVariables
     LoadLabels
     LoadHud
@@ -138,6 +149,7 @@ Private Function KnownProperties() As Object
     d.Add "Controller.TargetTag", Array("Tag", "")
     d.Add "Controller.LifetimeMs", Array("Integer", "")
     d.Add "Health.HP", Array("Integer", "")
+    d.Add "Health.MaxHP", Array("Integer", "")
     d.Add "Animator.AnimID", Array("AnimID", "")
     Set KnownProperties = d
 End Function
@@ -164,7 +176,8 @@ Private Sub LoadScenes()
         NumberField row, "StepMs", 10, 50, True
         NumberField row, "MaxSteps", 1, 12, True
         ' The Park-Miller generator works modulo 2^31 - 1 and never leaves the zero state.
-        NumberField row, "Seed", 1, 2147483646, True
+        ' Blank: a seed from the clock at every Play and LoadScene.
+        NumberOr row, "Seed", 0, 1, 2147483646, True
         IdField row, "BGM", False
         BoolField row, "AudioEnabled"
         RgbOf row, "BG"
@@ -466,6 +479,26 @@ Private Sub CheckControllers()
     Next
 End Sub
 
+' MaxHP 0 means the starting HP; any other cap must not be below it.
+Private Sub CheckHealth()
+    Dim key As Variant
+    For Each key In Objects.Keys
+        CheckMaxHP CStr(key), CStr(Objects(key)("PrefabID")), Objects(key), "ID", CStr(key)
+    Next
+    ' A prefab is checked as it is spawned; one with no slots only lends its values.
+    For Each key In PrefabTypes.Keys
+        If PrefabTypes(key)("PoolSize") >= 1 Then CheckMaxHP "", CStr(key), PrefabTypes(key), "PrefabID", CStr(key)
+    Next
+End Sub
+
+Private Sub CheckMaxHP(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String)
+    Dim hp As Double, cap As Double
+    If Not HasComponent(objectID, prefab, "Health") Then Exit Sub
+    hp = ComponentValue(objectID, prefab, "Health.HP")
+    cap = ComponentValue(objectID, prefab, "Health.MaxHP")
+    RequireAt cap = 0 Or cap >= hp, row, column, name & " の Health.MaxHP（" & cap & "）が HP（" & hp & "）より小さいです。0（HP の初期値が上限）か HP 以上にしてください"
+End Sub
+
 Private Sub CheckController(ByVal objectID As String, ByVal prefab As String, ByVal row As Object, ByVal column As String, ByVal name As String, ByVal mode As String)
     Dim kind As String, body As String
     kind = ControllerKind(objectID, prefab)
@@ -622,6 +655,7 @@ End Sub
 
 Private Sub LoadRules()
     Dim row As Object, id As String, first As Object, groups As Object, key As Variant, i As Long, ordered As Collection, mode As String
+    Dim spawned As Boolean, item As Variant
     Set groups = Dict()
     For Each row In RowsOf("Scripts", "Rules", "RuleID SceneID Order Event Source Action Target Value X Y")
         id = IdField(row, "RuleID")
@@ -630,9 +664,10 @@ Private Sub LoadRules()
         ChoiceField row, "Event", RuleEvents
         mode = Scenes(row("SceneID"))("Mode")
         If IsOneOf(row("Event"), "OnTurn|OnInteract") Then RequireAt mode = "Turn", row, "Event", row("Event") & " は Turn のシーンのルールでだけ使えます"
-        If mode = "Turn" Then RequireAt row("Event") <> "OnCollisionEnter", row, "Event", "Turn のシーンでは物理が動かないので OnCollisionEnter は起きません。ぶつかったときは OnInteract を使ってください"
+        If mode = "Turn" Then RequireAt Not IsOneOf(row("Event"), "OnCollisionEnter|OnCollisionExit"), row, "Event", "Turn のシーンでは物理が動かないので " & row("Event") & " は起きません。ぶつかったときは OnInteract を使ってください"
         IdField row, "Source", False
         RequireAt Not IsOneOf(row("Event"), PairEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった・話しかけられた個体の Tag）が必要です"
+        RequireAt Not IsOneOf(row("Event"), TileEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（タイルに触れる個体の Tag）が必要です"
         RequireAt row("Event") <> "OnChoice" Or IsEmpty(row("Source")), row, "Source", "OnChoice はシーン全体のルールなので Source を空欄にしてください"
         ChoiceField row, "Action", RuleActions
         If mode = "Turn" Then RequireAt Not IsOneOf(row("Action"), PhysicsActions), row, "Action", "Turn のシーンでは物理が動かないので " & row("Action") & " は使えません"
@@ -658,6 +693,12 @@ Private Sub LoadRules()
             ordered.Add groups(key)(CDbl(i))
         Next
         Rules.Add key, ordered
+        ' Spawned is the actor an earlier row of the rule made.
+        spawned = False
+        For Each item In ordered
+            If CStr(item("Target")) = "Spawned" And IsOneOf(item("Action"), SpawnedActions) Then RequireAt spawned, item, "Target", "Spawned は、同じルールのそれより前の行（Order の小さい行）で Spawn したときだけ使えます"
+            If item("Action") = "Spawn" Then spawned = True
+        Next
     Next
     Set RuleConditions = Dict()
     For Each row In RowsOf("Scripts", "Conditions", "RuleID Left Op Right")
@@ -677,12 +718,21 @@ End Sub
 Private Sub CheckCondition(ByVal row As Object, ByVal eventName As String)
     Dim ref As String, kind As String, v As Variant
     ref = row("Left")
-    If Left$(ref, 6) = "Other." Then RequireAt IsOneOf(eventName, PairEvents), row, "Left", "Other は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
-    If ref = "Action" Then RequireAt IsOneOf(eventName, "OnActionDown|OnActionHeld"), row, "Left", "Action は OnActionDown と OnActionHeld のルールでだけ使えます"
+    If Left$(ref, 6) = "Other." Then RequireAt IsOneOf(eventName, PairEvents), row, "Left", "Other は OnCollisionEnter・OnCollisionExit・OnTriggerEnter・OnTriggerExit・OnInteract のルールでだけ使えます"
+    If ref = "Action" Then RequireAt IsOneOf(eventName, "OnActionDown|OnActionHeld|OnActionUp"), row, "Left", "Action は OnActionDown・OnActionHeld・OnActionUp のルールでだけ使えます"
     If ref = "Timer" Then RequireAt eventName = "OnTimer", row, "Left", "Timer は OnTimer のルールでだけ使えます"
     If ref = "Choice" Then RequireAt eventName = "OnChoice", row, "Left", "Choice は OnChoice のルールでだけ使えます"
+    If ref = "Side" Then RequireAt IsOneOf(eventName, "OnCollisionEnter|OnTriggerEnter|OnInteract"), row, "Left", "Side は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
+    If ref = "TileTag" Then RequireAt IsOneOf(eventName, TileEvents), row, "Left", "TileTag は OnTileEnter と OnTileExit のルールでだけ使えます"
     kind = LeftKind(ref)
     v = row("Right")
+    ' A variable on the right compares with its value now; it must have the type of Left.
+    If IsVarRef(v) Then
+        RequireAt RefType(row, "Right") = kind, row, "Right", ref & " と比べる変数は " & kind & " 型にしてください"
+        If kind <> "Number" Then RequireAt IsOneOf(row("Op"), "EQ|NE"), row, "Op", ref & " は数値ではないので EQ か NE で比べてください"
+        Exit Sub
+    End If
+    If ref = "Side" Then RequireAt IsOneOf(CStr(v), "Top|Bottom|Left|Right"), row, "Right", "Side と比べる値は Top / Bottom / Left / Right です"
     Select Case kind
         Case "Number"
             RequireAt VarType(v) = vbDouble, row, "Right", ref & " と比べる値は数値です"
@@ -698,7 +748,7 @@ Private Sub CheckCondition(ByVal row As Object, ByVal eventName As String)
 End Sub
 
 Private Function LeftKind(ByVal ref As String) As String
-    If IsOneOf(ref, "Self.HP|Other.HP") Or Left$(ref, 6) = "Count." Then
+    If IsOneOf(ref, NumberRefs) Or Left$(ref, 6) = "Count." Then
         LeftKind = "Number"
     ElseIf ref = "Self.Grounded" Or Left$(ref, 5) = "Flag." Then
         LeftKind = "Bool"
@@ -717,18 +767,26 @@ Private Sub CheckRuleArguments(ByVal row As Object)
     ' A number or TRUE in Target is no subject name; compare as text so it is reported.
     If VarType(row("Target")) = vbString Then target = row("Target")
     contact = IsOneOf(row("Event"), PairEvents)
+    ' Var.<name> stands for a variable's value, only where a value may come from one.
+    If IsVarRef(v) Then
+        RequireAt IsOneOf(act, VarValueActions), row, "Value", act & " の Value には Var. を書けません"
+        If act <> "SetVariable" And act <> "ShowText" Then RequireAt RefType(row, "Value") = "Number", row, "Value", act & " の Value に書く変数は Number 型にしてください"
+        If act = "ShowText" Then RefType row, "Value"
+    End If
     ' GridTurn bodies stand on cell centers.
     If Scenes(row("SceneID"))("Mode") = "Turn" And (act = "MoveTo" Or act = "Spawn") Then
         RequireAt IsEmpty(row("X")) Or row("X") = Int(Nz0(row("X"))), row, "X", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
         RequireAt IsEmpty(row("Y")) Or row("Y") = Int(Nz0(row("Y"))), row, "Y", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
     End If
     Select Case act
-        Case "SetVariable", "AddVariable"
+        Case "SetVariable", "AddVariable", "MulVariable", "DivVariable", "ClampVariable", "RandomInt"
             RequireAt Variables.Exists(IdField(row, "Target")), row, "Target", "Variables の GameVariables に宣言されていない変数です"
             kind = Variables(row("Target"))("Type")
-            If act = "AddVariable" Then
-                RequireAt kind = "Number", row, "Target", "AddVariable は Number 型の変数にだけ使えます"
-                RequireAt VarType(v) = vbDouble, row, "Value", "加算する値は数値です"
+            If act <> "SetVariable" Then
+                RequireAt kind = "Number", row, "Target", act & " は Number 型の変数にだけ使えます"
+                CheckArithmetic row
+            ElseIf IsVarRef(v) Then
+                RequireAt RefType(row, "Value") = kind, row, "Value", "Target と同じ型（" & kind & "）の変数を指定してください"
             ElseIf kind = "Number" Then
                 RequireAt VarType(v) = vbDouble, row, "Value", "Number 型の変数に設定する値は数値です"
             ElseIf kind = "Bool" Then
@@ -737,13 +795,15 @@ Private Sub CheckRuleArguments(ByVal row As Object)
                 RequireAt VarType(v) <> vbBoolean, row, "Value", "Text 型の変数に設定する値は文字列です"
                 row("Value") = CStr(v)
             End If
-        Case "SetFlag", "ClearFlag", "SetTimer"
+        Case "SetFlag", "ClearFlag", "SetTimer", "CancelTimer"
             IdField row, "Target"
-            If act = "SetTimer" Then RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
-            If act = "SetTimer" Then RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
-            If act = "SetTimer" And Scenes(row("SceneID"))("Mode") = "Turn" Then RequireAt v = Int(v), row, "Value", "Turn のシーンの SetTimer の Value はターン数（整数）です"
+            If act = "SetTimer" And Not IsVarRef(v) Then
+                RequireAt VarType(v) = vbDouble, row, "Value", "SetTimer の Value はミリ秒の数値です"
+                RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
+                If Scenes(row("SceneID"))("Mode") = "Turn" Then RequireAt v = Int(v), row, "Value", "Turn のシーンの SetTimer の Value はターン数（整数）です"
+            End If
         Case "PlayAnim", "SetSprite"
-            CheckSubject row, True, contact
+            CheckSubject row, True, contact, True
             If act = "PlayAnim" Then
                 RequireAt AnimClips.Exists(v), row, "Value", "Animation の Clips にない AnimID です"
             Else
@@ -755,14 +815,24 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", "CameraShake には X か Y の揺れ幅（マス）が必要です"
             RequireAt Nonnegative(row("X")), row, "X", "揺れ幅は 0 以上です"
             RequireAt Nonnegative(row("Y")), row, "Y", "揺れ幅は 0 以上です"
-        Case "SetVelocity", "AddVelocity", "MoveTo", "Jump", "Damage"
-            CheckSubject row, act <> "Jump", contact
+        Case "SetVelocity", "AddVelocity", "MoveTo", "Jump", "Damage", "Heal"
+            CheckSubject row, act <> "Jump", contact, act = "SetVelocity" Or act = "AddVelocity"
             If act = "MoveTo" Then RequireAt Not IsEmpty(row("X")) And Not IsEmpty(row("Y")), row, "X", "MoveTo には X と Y の座標が必要です"
             If act = "SetVelocity" Or act = "AddVelocity" Then RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", act & " には X か Y の速度が必要です"
-            If act = "Jump" Or act = "Damage" Then
+            If (act = "Jump" Or act = "Damage" Or act = "Heal") And Not IsVarRef(v) Then
                 RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value は数値です"
                 RequireAt v > 0, row, "Value", act & " の Value は正の数です"
             End If
+        Case "Launch", "Aim"
+            CheckSubject row, True, contact, True
+            If act = "Launch" Then
+                RequireAt IsEmpty(v), row, "Value", "Launch の Value は空欄です（X が速さ、Y が角度）"
+            Else
+                IdField row, "Value"
+            End If
+            RequireAt Not IsEmpty(row("X")), row, "X", act & " には X（速さ）が必要です"
+            RequireAt row("X") >= 0, row, "X", "速さは 0 以上です"
+            If act = "Launch" Then RequireAt Not IsEmpty(row("Y")), row, "Y", "Launch には Y（角度。0 が右、90 が下、-90 が上）が必要です"
         Case "Spawn"
             RequireAt PrefabTypes.Exists(IdField(row, "Target")), row, "Target", "Prefabs の Types にない PrefabID です"
             RequireAt PrefabTypes(row("Target"))("PoolSize") >= 1, row, "Target", row("Target") & " の PoolSize が 0 なので Spawn できません（Prefabs の Types で 1 以上にしてください）"
@@ -837,6 +907,42 @@ Private Function BindsAction(ByVal scene As String, ByVal action As String) As B
     Next
 End Function
 
+' Mul, Div, Clamp and RandomInt: Value, X and Y by action.
+Private Sub CheckArithmetic(ByVal row As Object)
+    Dim act As String, v As Variant
+    act = row("Action")
+    v = row("Value")
+    Select Case act
+        Case "AddVariable", "MulVariable", "DivVariable"
+            If Not IsVarRef(v) Then
+                RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value は数値です"
+                If act = "DivVariable" Then RequireAt v <> 0, row, "Value", "0 では割れません"
+            End If
+        Case "ClampVariable"
+            RequireAt IsEmpty(v), row, "Value", "ClampVariable の Value は空欄です（X が下限、Y が上限）"
+            RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", "ClampVariable には X（下限）か Y（上限）が必要です"
+            If Not IsEmpty(row("X")) And Not IsEmpty(row("Y")) Then RequireAt row("X") <= row("Y"), row, "Y", "上限 Y は下限 X 以上にしてください"
+        Case "RandomInt"
+            RequireAt IsEmpty(v), row, "Value", "RandomInt の Value は空欄です（X が最小、Y が最大）"
+            RequireAt Not IsEmpty(row("X")) And Not IsEmpty(row("Y")), row, "X", "RandomInt には X（最小）と Y（最大）の整数が必要です"
+            RequireAt row("X") = Int(row("X")), row, "X", "X は整数です"
+            RequireAt row("Y") = Int(row("Y")), row, "Y", "Y は整数です"
+            RequireAt row("X") <= row("Y"), row, "Y", "最大 Y は最小 X 以上にしてください"
+    End Select
+End Sub
+
+Private Function IsVarRef(ByVal v As Variant) As Boolean
+    If VarType(v) = vbString Then IsVarRef = (Left$(v, 4) = "Var.")
+End Function
+
+' The type of the variable a Var.<name> value names; the variable must be declared.
+Private Function RefType(ByVal row As Object, ByVal column As String) As String
+    Dim name As String
+    name = Mid$(row(column), 5)
+    RequireAt Variables.Exists(name), row, column, name & " は Variables の GameVariables に宣言されていない変数です"
+    RefType = Variables(name)("Type")
+End Function
+
 Private Function Nz0(ByVal v As Variant) As Double
     If Not IsEmpty(v) Then Nz0 = v
 End Function
@@ -849,17 +955,22 @@ Private Function Nonnegative(ByVal v As Variant) As Boolean
     End If
 End Function
 
-' Self needs a Source; Other only exists in contact events and OnInteract.
-Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByVal contact As Boolean)
+' Self needs a Source; Other only exists in contact events and OnInteract. Spawned, where
+' allowed, is checked against the rule's earlier rows once the rule is complete.
+Private Sub CheckSubject(ByVal row As Object, ByVal otherAllowed As Boolean, ByVal contact As Boolean, Optional ByVal spawnedAllowed As Boolean = False)
     Dim target As String
     If VarType(row("Target")) = vbString Then target = row("Target")
+    If spawnedAllowed Then
+        If target = "Spawned" Then Exit Sub
+        RequireAt target = "Self" Or target = "Other", row, "Target", row("Action") & " の Target は Self・Other・Spawned のいずれかです"
+    End If
     If otherAllowed Then
         RequireAt target = "Self" Or target = "Other", row, "Target", row("Action") & " の Target は Self か Other です"
     Else
         RequireAt target = "Self", row, "Target", row("Action") & " の Target は Self です"
     End If
     If target = "Self" Then RequireAt Not IsEmpty(row("Source")), row, "Target", "Self は Rules の Source に Tag を指定したルールでだけ使えます"
-    If target = "Other" Then RequireAt contact, row, "Target", "Other は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
+    If target = "Other" Then RequireAt contact, row, "Target", "Other は OnCollisionEnter・OnCollisionExit・OnTriggerEnter・OnTriggerExit・OnInteract のルールでだけ使えます"
 End Sub
 
 Private Sub CheckObjectTarget(ByVal row As Object)
@@ -898,7 +1009,7 @@ Private Sub CheckLeft(ByVal row As Object)
     Dim v As Variant
     v = row("Left")
     RequireAt VarType(v) = vbString, row, "Left", "Left に参照名を指定してください"
-    If IsOneOf(v, "Self.Tag|Other.Tag|Self.HP|Other.HP|Self.Grounded|Action|Timer|Choice") Then Exit Sub
+    If IsOneOf(v, "Self.Tag|Other.Tag|Self.Grounded|Action|Timer|Choice|Side|TileTag|" & NumberRefs) Then Exit Sub
     If Left$(v, 4) = "Var." Then
         RequireAt Variables.Exists(Mid$(v, 5)), row, "Left", Mid$(v, 5) & " は Variables の GameVariables に宣言されていない変数です"
     ElseIf Left$(v, 5) = "Flag." Then
@@ -906,7 +1017,7 @@ Private Sub CheckLeft(ByVal row As Object)
     ElseIf Left$(v, 6) = "Count." Then
         RequireAt IsIdentifier(Mid$(v, 7)), row, "Left", "Count. の後に Tag を指定してください"
     Else
-        RequireAt False, row, "Left", "Left は Self.Tag / Other.Tag / Self.HP / Other.HP / Self.Grounded / Var.<変数名> / Flag.<名前> / Count.<Tag> / Action / Timer / Choice のいずれかです"
+        RequireAt False, row, "Left", "Left は Self.Tag / Other.Tag / Self.HP / Self.MaxHP / Self.X / Self.Y / Self.VX / Self.VY / Self.Grounded（Grounded 以外は Self を Other にしたものも）/ Var.<変数名> / Flag.<名前> / Count.<Tag> / Action / Timer / Choice / Side / TileTag / Random のいずれかです"
     End If
 End Sub
 

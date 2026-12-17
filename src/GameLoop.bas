@@ -348,7 +348,7 @@ End Function
 ' stands on the ground and, within 1.5 cells ahead, the ground stops, a solid tile stands at
 ' its feet, or a live body tagged threat is near its height. Returns the steps played.
 Public Function StepRunner(ByVal n As Long, ByVal mover As String, ByVal threat As String) As Long
-    Dim i As Long, m As Long, j As Long, ahead As Boolean, front As Double, d As Double, col As Long, ground As Long
+    Dim i As Long, m As Long, j As Long, ahead As Boolean, front As Double, d As Double, col As Long, ground As Long, rising As Boolean
     On Error GoTo problem
     Require playing, "プレイ中のシーンがありません"
     Require Not inFrame, "時計が動いている間は StepRunner を使えません"
@@ -358,6 +358,9 @@ Public Function StepRunner(ByVal n As Long, ByVal mover As String, ByVal threat 
         If Not playing Then Exit For
         ClearInjectedActions
         InjectAction "MoveRight", True
+        ' A jump is held while it rises, so a release does not cut it short.
+        If Actors(m).Grounded Or Actors(m).VY >= 0 Then rising = False
+        If rising Then InjectAction "Jump", True
         If Actors(m).Alive And Actors(m).Grounded Then
             ahead = False
             front = Actors(m).X + Actors(m).BW / 2
@@ -372,7 +375,10 @@ Public Function StepRunner(ByVal n As Long, ByVal mover As String, ByVal threat 
                     If d > 0 And d < 2.5 And Abs(Actors(j).Y - Actors(m).Y) < 1.5 Then ahead = True
                 End If
             Next
-            If ahead Then InjectAction "Jump", True
+            If ahead Then
+                InjectAction "Jump", True
+                rising = True
+            End If
         End If
         PollInput
         StepWorld

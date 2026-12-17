@@ -7,6 +7,7 @@ Private actionKeys As Object      ' action -> Collection of virtual-key codes (t
 Private boundKeys As Object       ' key name -> action (this scene)
 Private heldNow As Object         ' action -> True while held
 Private downPending As Object     ' action -> True until the end of the next step
+Private upPending As Object       ' action -> released; True until the end of the next step
 Private injected As Object        ' action -> True while a test holds it
 Private downCounts As Object      ' action -> times ActionDown fired this run
 Private heldMs As Object          ' action -> milliseconds of steps it has been held before this one
@@ -25,6 +26,7 @@ Public Sub PrepareInput(ByVal sceneID As String)
     Set boundKeys = Dict()
     Set heldNow = Dict()
     Set downPending = Dict()
+    Set upPending = Dict()
     Set downCounts = Dict()
     Set heldMs = Dict()
     Set latched = Dict()
@@ -75,6 +77,7 @@ End Sub
 Public Sub ResetInputState()
     If Not heldNow Is Nothing Then heldNow.RemoveAll
     If Not downPending Is Nothing Then downPending.RemoveAll
+    If Not upPending Is Nothing Then upPending.RemoveAll
     If Not heldMs Is Nothing Then heldMs.RemoveAll
     If Not latched Is Nothing Then latched.RemoveAll
 End Sub
@@ -89,6 +92,7 @@ Private Sub Track(ByVal action As String, ByVal held As Boolean)
         heldNow(action) = True
     ElseIf heldNow.Exists(action) Then
         heldNow.Remove action
+        upPending(action) = True
         If heldMs.Exists(action) Then heldMs.Remove action
         If latched.Exists(action) Then latched.Remove action
     End If
@@ -144,6 +148,12 @@ Public Function ActionDown(ByVal action As String) As Boolean
     ActionDown = downPending.Exists(action)
 End Function
 
+' Released since the last step, like ActionDown for a press.
+Public Function ActionUp(ByVal action As String) As Boolean
+    If upPending Is Nothing Then Exit Function
+    ActionUp = upPending.Exists(action)
+End Function
+
 ' Called at the start of each step: where OnActionDown fires from stage 3 on.
 Public Sub FireActionDowns()
     Dim action As Variant
@@ -176,6 +186,7 @@ Public Sub EndInputStep(ByVal ms As Long)
     Dim action As Variant
     If downPending Is Nothing Then Exit Sub
     downPending.RemoveAll
+    upPending.RemoveAll
     For Each action In heldMs.Keys
         If Not heldNow.Exists(action) Then heldMs.Remove action
     Next

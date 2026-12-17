@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。2.0 はタグ `v2.0` で完成しました。2.0 の計画は [v2 実装計画](docs/v2実装計画.md)、その後の拡張は [拡張計画](docs/拡張計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 6）
+## 現在の状態（段階 7）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には次のものがあります。
 
@@ -35,6 +35,14 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **テンプレート** — Breakout（ブロック崩し）、Platformer（横スクロール）、TopDownShooter（見下ろしシューティング）、DungeonRPG（会話とシーン移動のあるターン制）の 4 本です。`templates/` の .xlsx を読み込みと同じ方法で取り込むので、今の定義はすべて置き換わります。画像と音は `assets/` を相対パスで使います。
 - **Inspector** — ObjectID を書いて「表示」を押すと、部品の全項目の実効値と出所（Schema・Prefab・上書き）が並びます。上書きの列を書き換えて「上書きを反映」を押すと Components の Overrides に書き戻します。空にすると継承値に戻ります。
 - **CopilotGuide** — Copilot 向けの説明です。表と列、部品と項目、イベント・命令・条件の一覧を、エンジンの一覧から生成します。
+
+段階 7（[計画](docs/段階7計画.md)）で、ルールに書けることを増やしました。2.0 で作った .xlsx はそのまま読み込めます。
+
+- **変数の計算と乱数** — `Var.<変数名>` で変数の値を命令の Value や条件の Right に使えます。MulVariable・DivVariable・ClampVariable・RandomInt と、評価するたびに 1〜100 を引く条件 `Random` があります。Seed を空欄にすると遊ぶたびに乱数が変わります。
+- **体力** — Health.MaxHP と Heal。
+- **イベント** — 離したときの OnActionUp、離れたときの OnCollisionExit・OnTriggerExit、Tag を付けたタイルに触れたときの OnTileEnter・OnTileExit。条件の `Side` で、どの面で触れたかを見られます（踏みつけ）。
+- **弾の向き** — Spawn した個体を `Spawned` で指し、Launch（角度）や Aim（最も近い Tag の個体へ）で飛ばせます。
+- Platformer のテンプレートに、踏みつけと可変ジャンプが入りました。
 
 1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の書き方は [表の仕様](docs/TABLES.md) にまとめています。1.0 の表とは互換がありません。
 

@@ -15,12 +15,20 @@ Private stride As Double
 Public Const ContactCollision As Long = 1
 Public Const ContactTrigger As Long = 2
 Public ContactNow As Object, ContactBefore As Object
+' The side of the lower-indexed actor that touched the other, for pairs recorded this step:
+' "Top", "Bottom", "Left" or "Right", taken where the contact was first recorded.
+Private contactSides As Object
+' Tiles with a Tag each actor touches, this step and the last, keyed "index|Tag".
+Public TileNow As Object, TileBefore As Object
 
 ' Called by ResetWorld once the actors exist.
 Public Sub PreparePhysics()
     Dim i As Long
     Set ContactNow = Dict()
     Set ContactBefore = Dict()
+    Set contactSides = Dict()
+    Set TileNow = Dict()
+    Set TileBefore = Dict()
     stride = 0.5
     For i = 1 To ActorCount
         If Actors(i).HasBody Then
@@ -35,12 +43,8 @@ Public Sub PreparePhysics()
 End Sub
 
 Public Sub StepPhysics(ByVal dt As Double)
-    Dim i As Long, spare As Object
-    ' Swap the two dictionaries: creating one every step costs more than the step itself.
-    Set spare = ContactBefore
-    Set ContactBefore = ContactNow
-    spare.RemoveAll
-    Set ContactNow = spare
+    Dim i As Long
+    SwapContacts
     For i = 1 To ActorCount
         If Actors(i).Alive And Actors(i).HasBody Then
             If Actors(i).BodyKind <> BodyStatic Then MoveBody i, dt
@@ -48,25 +52,107 @@ Public Sub StepPhysics(ByVal dt As Double)
     Next
     SenseTriggers
     KeepRestingContacts
+    SenseTiles False
+End Sub
+
+' Swap the dictionaries of this step and the last: creating them every step costs more
+' than the step itself.
+Private Sub SwapContacts()
+    Dim spare As Object
+    Set spare = ContactBefore
+    Set ContactBefore = ContactNow
+    spare.RemoveAll
+    Set ContactNow = spare
+    Set spare = TileBefore
+    Set TileBefore = TileNow
+    spare.RemoveAll
+    Set TileNow = spare
+    contactSides.RemoveAll
 End Sub
 
 ' Turn scenes do not run physics: after a turn only Trigger overlaps are recorded, so a
 ' body that stepped onto one fires OnTriggerEnter once. BeginRun calls it once as well, so
 ' an overlap at the start never fires.
 Public Sub SenseTurnContacts()
-    Dim spare As Object
-    Set spare = ContactBefore
-    Set ContactBefore = ContactNow
-    spare.RemoveAll
-    Set ContactNow = spare
+    SwapContacts
     SenseTriggers
+    SenseTiles True
 End Sub
 
 ' The overlaps as they stand, without firing anything: the baseline for the next turn.
 Public Sub RecordTurnContacts()
     ContactNow.RemoveAll
+    TileNow.RemoveAll
+    contactSides.RemoveAll
     SenseTriggers
+    SenseTiles True
 End Sub
+
+' Which side of a faces b: the axis on which the boxes overlap least (or touch), toward b.
+Public Function SideOf(ByVal a As Long, ByVal b As Long) As String
+    Dim gapX As Double, gapY As Double
+    gapX = Abs(Actors(b).X - Actors(a).X) - (Actors(a).BW + Actors(b).BW) / 2
+    gapY = Abs(Actors(b).Y - Actors(a).Y) - (Actors(a).BH + Actors(b).BH) / 2
+    If gapY >= gapX Then
+        If Actors(b).Y > Actors(a).Y Then SideOf = "Bottom" Else SideOf = "Top"
+    Else
+        If Actors(b).X > Actors(a).X Then SideOf = "Right" Else SideOf = "Left"
+    End If
+End Function
+
+' The side of self that touched other when their contact began this step.
+Public Function ContactSide(ByVal self As Long, ByVal other As Long) As String
+    Dim key As String, side As String
+    If self < other Then key = self & "|" & other Else key = other & "|" & self
+    If contactSides.Exists(key) Then side = contactSides(key) Else side = SideOf(IIf(self < other, self, other), IIf(self < other, other, self))
+    If self < other Then
+        ContactSide = side
+    Else
+        Select Case side
+            Case "Top": ContactSide = "Bottom"
+            Case "Bottom": ContactSide = "Top"
+            Case "Left": ContactSide = "Right"
+            Case Else: ContactSide = "Left"
+        End Select
+    End If
+End Function
+
+' Every Tag of the tiles each live body touches. Realtime: a tile that is not solid when
+' the body overlaps its cell, a solid one when the body rests against one of its faces.
+' Turn: the tile of the cell under the body's center.
+Private Sub SenseTiles(ByVal turn As Boolean)
+    Dim i As Long, c As Long, r As Long, tag As String, gapX As Double, gapY As Double, touched As Boolean
+    If Not HasTileTags Then Exit Sub
+    For i = 1 To ActorCount
+        If Actors(i).Alive And Actors(i).HasBody And NearMap(i) Then
+            If turn Then
+                tag = TileTagAt(Int(Actors(i).X + 0.5), Int(Actors(i).Y + 0.5))
+                If Len(tag) > 0 Then TileNow(i & "|" & tag) = True
+            Else
+                For r = Int(Actors(i).Y - Actors(i).BH / 2) To Int(Actors(i).Y + Actors(i).BH / 2) + 1
+                    For c = Int(Actors(i).X - Actors(i).BW / 2) To Int(Actors(i).X + Actors(i).BW / 2) + 1
+                        tag = TileTagAt(c, r)
+                        If Len(tag) > 0 Then
+                            gapX = Abs(Actors(i).X - c) - (Actors(i).BW + 1) / 2
+                            gapY = Abs(Actors(i).Y - r) - (Actors(i).BH + 1) / 2
+                            touched = (gapX < -Contact And gapY < -Contact)
+                            If SolidAt(c, r) And Not touched Then
+                                touched = (Abs(gapX) <= Contact * 10 And gapY < -Contact) Or (Abs(gapY) <= Contact * 10 And gapX < -Contact)
+                            End If
+                            If touched Then TileNow(i & "|" & tag) = True
+                        End If
+                    Next
+                Next
+            End If
+        End If
+    Next
+End Sub
+
+' Within a cell of the map, so the cells around it can be counted in a Long.
+Private Function NearMap(ByVal i As Long) As Boolean
+    NearMap = Actors(i).X > -Actors(i).BW And Actors(i).X < WorldW + 1 + Actors(i).BW _
+        And Actors(i).Y > -Actors(i).BH And Actors(i).Y < WorldH + 1 + Actors(i).BH
+End Function
 
 ' A body that stopped against another and stays touching it without pushing again is still
 ' in contact, so its Enter does not fire a second time.
@@ -89,7 +175,14 @@ End Sub
 Private Sub RecordContact(ByVal a As Long, ByVal b As Long, ByVal kind As Long)
     Dim key As String
     If a < b Then key = a & "|" & b Else key = b & "|" & a
-    If Not ContactNow.Exists(key) Then ContactNow.Add key, kind
+    If Not ContactNow.Exists(key) Then
+        ContactNow.Add key, kind
+        ' A hit keeps the side it had when the bodies met; a Trigger's side is read when its
+        ' event fires, after any rule run before it moved them.
+        If kind = ContactCollision Then
+            If a < b Then contactSides(key) = SideOf(a, b) Else contactSides(key) = SideOf(b, a)
+        End If
+    End If
 End Sub
 
 ' A Trigger touches every live body it overlaps at the end of the step.
@@ -115,6 +208,9 @@ Public Sub ForgetContacts(ByVal i As Long)
     For Each key In ContactNow.Keys
         parts = Split(key, "|")
         If CLng(parts(0)) = i Or CLng(parts(1)) = i Then ContactNow.Remove key
+    Next
+    For Each key In TileNow.Keys
+        If CLng(Split(key, "|")(0)) = i Then TileNow.Remove key
     Next
 End Sub
 
@@ -167,7 +263,8 @@ End Function
 ' Solid tiles the mover entered: each is a Static box of one unit centered on its cell.
 ' Only the cells under the mover are looked at, so a large map costs no more.
 Private Sub TileStop(ByVal i As Long, ByVal delta As Double, ByVal horizontal As Boolean, ByRef hit As Boolean, ByRef stopAt As Double)
-    Dim c As Long, r As Long, edge As Double
+    Dim c As Long, r As Long, edge As Double, tag As String
+    If Not NearMap(i) Then Exit Sub
     For r = Int(Actors(i).Y - Actors(i).BH / 2 + 0.5) To Int(Actors(i).Y + Actors(i).BH / 2 + 0.5)
         For c = Int(Actors(i).X - Actors(i).BW / 2 + 0.5) To Int(Actors(i).X + Actors(i).BW / 2 + 0.5)
             If SolidAt(c, r) Then
@@ -183,6 +280,10 @@ Private Sub TileStop(ByVal i As Long, ByVal delta As Double, ByVal horizontal As
                         stopAt = edge
                     End If
                     hit = True
+                    ' A body that bounces off within the step is no longer against the tile
+                    ' when the step ends; it touched it all the same.
+                    tag = TileTagAt(c, r)
+                    If Len(tag) > 0 Then TileNow(i & "|" & tag) = True
                 End If
             End If
         Next

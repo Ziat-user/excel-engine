@@ -1516,7 +1516,14 @@ for ($r = 1; $r -le $guide.GetLength(0); $r++) {
         if ($c -lt $guide.GetLength(1)) { $guidePairs["$($guide[$r,$c])|$($guide[$r,($c + 1)])"] = $true }
     }
 }
-$listed = @($rulesTable.ListColumns.Item('Event').DataBodyRange.Validation.Formula1 -split ',') + @($rulesTable.ListColumns.Item('Action').DataBodyRange.Validation.Formula1 -split ',')
+# A list is either written out or, when too long for that, a range of the Scripts sheet.
+function Get-Choices($column) {
+    $formula = $rulesTable.ListColumns.Item($column).DataBodyRange.Validation.Formula1
+    if ($formula.StartsWith('=')) { return @($scripts.Range($formula.Substring(1)).Value2 | ForEach-Object { "$_" }) }
+    @($formula -split ',')
+}
+$listed = @(Get-Choices Event) + @(Get-Choices Action)
+Assert-Equal "$($listed.Count)" '48' 'every event and action has a drop-down entry'
 $listed += 'SceneSettings','GameObjects','Types','Defaults','Schema','Overrides','Sprites','Audio','Tiles','Clips','Labels','HUD','Dialogues','Choices','Rules','Conditions','GameVariables','Bindings'
 foreach ($name in $listed) { if (-not $guideCells.ContainsKey($name)) { throw "CopilotGuide does not list $name" } }
 foreach ($row in $wb.Sheets.Item('Components').ListObjects.Item('Schema').DataBodyRange.Rows) {
@@ -1536,6 +1543,15 @@ $null = Invoke-With PlayScene 'Stage1'
 $steps = Invoke-Run StepRunner @(3000, 'Hero', 'Enemy')
 Assert-Equal "$(Get-LastLog)|$(Get-Var Life)" 'Stage1|Win|3' "Platformer cleared in $steps steps"
 if ([int](Get-Var Coins) -lt 3) { throw "Platformer picked up only $(Get-Var Coins) coins" }
+# The runner may jump every slime; dropped onto the first one, the hero stomps it.
+$heroRow = $objectTable.DataBodyRange.Rows.Item(1)
+Assert-Equal $heroRow.Cells.Item(1,1).Text 'Hero' 'the hero is the first object'
+$heroRow.Cells.Item(1,8).Value2 = 25
+$heroRow.Cells.Item(1,9).Value2 = 12.5
+$null = Invoke-With PlayScene 'Stage1'
+$null = Invoke-With StepScene 30
+Assert-Equal "$(Get-Actor Slime1 Alive)|$(Get-Var Life)" 'False|3' 'the hero stomps a slime from above'
+$null = Invoke-Macro StopGame
 Assert-Imported (Join-Path $templateDir 'TopDownShooter.xlsx') 'TopDownShooter imports'
 $null = Invoke-With PlayScene 'Shooter'
 $steps = Invoke-Run StepPilot @(12000, 'Ship', 'Enemy', '', 'Fire', 6)
@@ -1760,6 +1776,357 @@ $null = Invoke-Macro CheckProject
 if ((Get-Status) -notlike '検証 OK*') { throw "after the rollback: $(Get-Status)" }
 Assert-Equal (Get-Launchers) 'Launch_Town=▶ ダンジョン RPG/Town,Launch_Cave=▶ 洞くつ/Cave' 'Home shows the restored scenes'
 Remove-Item -LiteralPath $ioDir -Recurse -Force
+# --- Stage 7: variables, random numbers, health, exit and tile events, aimed spawns ---------------
+# docs/段階7計画.md. Two scenes of their own: Lab (Realtime, gravity 30, a floor of tiles with
+# two spikes and a water cell) and Grid (Turn, walls round, one water cell).
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+foreach ($t in @($ui.ListObjects.Item('Labels'), $hudTable, $lineTable, $choiceTable, $clipTable, $audioTable, $typesTable, $defaultsTable)) { Clear-TableRows $t }
+Set-TableRows $sceneTable @(
+    ,@('Lab','Realtime',20,12,20,12,'Fixed','',30,20,5,7,'',$false,22,24,28)
+    ,@('Grid','Turn',8,6,8,6,'Fixed','',0,20,5,'','',$false,22,24,28)
+)
+Set-TableRows $spriteTable @(@('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,''))
+Set-TableRows $tileTable @(
+    ,@('#','床',$true,'Wall','')
+    ,@('x','とげ',$true,'Wall','Spike')
+    ,@('~','水',$false,'Box','Water')
+)
+Set-TableRows $bindTable @(
+    @('Lab','MoveLeft','Left'), @('Lab','MoveRight','Right'), @('Lab','Jump','Space'), @('Lab','Fire','Z')
+    @('Grid','MoveLeft','Left'), @('Grid','MoveRight','Right'), @('Grid','MoveUp','Up'), @('Grid','MoveDown','Down'), @('Grid','Wait','Space')
+)
+function New-Map([string]$scene,[int]$w,[int]$h) {
+    $name = "Map_$scene"
+    $excel.DisplayAlerts = $false
+    foreach ($old in @($wb.Worksheets | Where-Object { $_.Name -eq $name })) { $old.Delete() }
+    $sheet = $wb.Worksheets.Add([Type]::Missing, $wb.Sheets.Item($wb.Sheets.Count))
+    $sheet.Name = $name
+    for ($c = 1; $c -le $w; $c++) { $sheet.Cells.Item(1, $c).Value2 = 'X{0:00}' -f $c }
+    $table = $sheet.ListObjects.Add(1, $sheet.Range($sheet.Cells.Item(1,1), $sheet.Cells.Item($h + 1, $w)), $null, 1)
+    $table.Name = $name
+    $sheet
+}
+# The tile of cell (c, r) is in sheet row r + 1.
+$labMap = New-Map Lab 20 12
+for ($c = 1; $c -le 20; $c++) { $labMap.Cells.Item(13, $c).Value2 = '#' }
+$labMap.Cells.Item(13, 14).Value2 = 'x'
+$labMap.Cells.Item(13, 15).Value2 = 'x'
+$labMap.Cells.Item(12, 4).Value2 = '~'
+$labMap.Cells.Item(12, 1).Value2 = '~'
+$gridMap = New-Map Grid 8 6
+for ($c = 1; $c -le 8; $c++) { $gridMap.Cells.Item(2, $c).Value2 = '#'; $gridMap.Cells.Item(7, $c).Value2 = '#' }
+for ($r = 2; $r -le 7; $r++) { $gridMap.Cells.Item($r, 1).Value2 = '#'; $gridMap.Cells.Item($r, 8).Value2 = '#' }
+$gridMap.Cells.Item(3, 3).Value2 = '~'
+function Set-Rows($table,$rows) { if ($rows -and $rows.Count) { Set-TableRows $table $rows } else { Clear-TableRows $table } }
+function Set-Lab($objects,$overrides,$vars,$rules,$conds) {
+    Set-Rows $objectTable $objects
+    Set-Rows $overrideTable $overrides
+    Set-Rows $varTable $vars
+    Set-Rows $rulesTable $rules
+    Set-Rows $condTable $conds
+}
+function Get-RuleCell([int]$r,[int]$c) { $rulesTable.DataBodyRange.Cells.Item($r, $c) }
+
+# Var. on the right and in Value, Mul, Div, Clamp, and random numbers.
+$calcVars = @(
+    @('A','Number',10,'Scene'), @('B','Number',3,'Scene'), @('C','Number',0,'Scene'), @('D','Number',0,'Scene'), @('Zero','Number',0,'Scene')
+    @('T','Text','','Scene'), @('Name','Text','hi','Scene'), @('R1','Number',0,'Scene'), @('Sum','Number',0,'Scene')
+    @('Lucky','Number',0,'Scene'), @('Lo','Number',99,'Scene'), @('Hi','Number',0,'Scene'), @('E','Number',-3,'Scene')
+)
+$calcRules = @(
+    @('Calc','Lab',1,'OnStart','','SetVariable','C','Var.A','',''), @('Calc','Lab',2,'OnStart','','MulVariable','C','Var.B','','')
+    @('Calc','Lab',3,'OnStart','','DivVariable','C',4,'',''), @('Calc','Lab',4,'OnStart','','AddVariable','C','Var.B','','')
+    @('Calc','Lab',5,'OnStart','','SetVariable','D','Var.C','',''), @('Calc','Lab',6,'OnStart','','ClampVariable','C','',0,8)
+    @('Calc','Lab',7,'OnStart','','SetVariable','T','Var.Name','',''), @('Big','Lab',1,'OnStart','','SetFlag','Bigger','','','')
+    @('Same','Lab',1,'OnStart','','SetFlag','Same','','',''), @('Roll','Lab',1,'OnAfterUpdate','','RandomInt','R1','',1,6)
+    @('Roll','Lab',2,'OnAfterUpdate','','AddVariable','Sum','Var.R1','',''), @('Luck','Lab',1,'OnAfterUpdate','','AddVariable','Lucky',1,'','')
+    @('Div','Lab',1,'OnActionDown','','DivVariable','C','Var.Zero','',''), @('Lo','Lab',1,'OnAfterUpdate','','SetVariable','Lo','Var.R1','','')
+    @('Hi','Lab',1,'OnAfterUpdate','','SetVariable','Hi','Var.R1','',''), @('Low','Lab',1,'OnStart','','ClampVariable','E','',0,'')
+)
+$calcConds = @(
+    @('Big','Var.A','GT','Var.B'), @('Same','Var.T','EQ','Var.Name'), @('Luck','Random','LE',30), @('Div','Action','EQ','Fire')
+    @('Lo','Var.R1','LT','Var.Lo'), @('Hi','Var.R1','GT','Var.Hi')
+)
+Set-Lab @() @() $calcVars $calcRules $calcConds
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 9' 'stage 7 calculations validate'
+$null = Invoke-With PlayScene 'Lab'
+Assert-Equal "$(Get-Var D)|$(Get-Var C)|$(Get-Var E)|$(Get-Var T)|$(Get-Flag Bigger)|$(Get-Flag Same)" '10.5|8|0|hi|True|True' '10 x 3 / 4 + 3, clamped to 8 and -3 to 0; Var. on both sides'
+# The dice of each step, to compare the order and not only the total.
+function Get-Rolls([int]$n) { (1..$n | ForEach-Object { $null = Invoke-With StepScene 1; Get-Var R1 }) -join '' }
+$rolls = Get-Rolls 20
+$null = Invoke-With StepScene 980
+$sum = [double](Get-Var Sum)
+$lucky = [double](Get-Var Lucky)
+Assert-Equal "$(Get-Var Lo)|$(Get-Var Hi)" '1|6' 'RandomInt stays within 1 to 6 and reaches both'
+if ($sum -lt 3300 -or $sum -gt 3700) { throw "1000 dice summed to $sum" }
+if ($lucky -lt 240 -or $lucky -gt 360) { throw "Random LE 30 held $lucky times in 1000" }
+if ($rolls -notmatch '^[1-6]{20}$') { throw "dice $rolls" }
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Rolls 20) $rolls 'the same seed rolls the same dice in the same order'
+$null = Invoke-With StepScene 980
+Assert-Equal "$(Get-Var Sum)|$(Get-Var Lucky)" "$sum|$lucky" 'and the same Random draws'
+# Dividing by a variable that is 0 stops the run at the row.
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Equal (Get-LastLog) 'Lab|Error' 'division by zero ends the run'
+Assert-Equal "$($wb.ActiveSheet.Name)|$($excel.ActiveCell.Address(0,0))" "Scripts|$((Get-RuleCell 13 8).Address(0,0))" 'at the Value of the row'
+if ($debug.Range('B4').Text -notlike '*0 で割ろうとしました*') { throw "division message: $($debug.Range('B4').Text)" }
+# A blank Seed takes one from the clock; Retry keeps it, the next Play does not.
+$sceneTable.DataBodyRange.Cells.Item(1, 12).ClearContents()
+$null = Invoke-With PlayScene 'Lab'
+$seed = Invoke-Macro CurrentSeed
+$rolls = Get-Rolls 20
+$null = Invoke-Macro Retry
+Assert-Equal (Invoke-Macro CurrentSeed) $seed 'Retry keeps the seed'
+Assert-Equal (Get-Rolls 20) $rolls 'Retry replays the dice'
+$null = Invoke-Macro StopGame
+$null = Invoke-With PlayScene 'Lab'
+if ((Invoke-Macro CurrentSeed) -eq $seed) { throw "a new Play kept the seed $seed" }
+$null = Invoke-Macro StopGame
+$sceneTable.DataBodyRange.Cells.Item(1, 12).Value2 = 7
+
+# Var. and the new actions are checked where they are written.
+function Assert-RuleRejected([int]$r,[int]$c,$value,$case) {
+    $cell = Get-RuleCell $r $c
+    # Through Formula: the COM binder cannot pass every value a parameter carries.
+    $before = $cell.Formula
+    $cell.Formula = "$value"
+    Assert-Rejected Scripts $cell.Address(0,0) $case
+    $cell.Formula = $before
+}
+Assert-RuleRejected 1 8 'Var.Nope' 'an undeclared variable'
+Assert-RuleRejected 7 8 'Var.A' 'a Number variable into a Text one'
+Assert-RuleRejected 8 8 'Var.A' 'Var. in the Value of SetFlag'
+Assert-RuleRejected 10 10 0 'RandomInt with Y below X'
+Assert-RuleRejected 3 8 0 'division by a written 0'
+$right = $condTable.DataBodyRange.Cells.Item(1, 4)
+$right.Value2 = 'Var.T'
+Assert-Rejected Scripts $right.Address(0,0) 'a Text variable on the right of a Number'
+$right.Value2 = 'Var.B'
+$left = $condTable.DataBodyRange.Cells.Item(4, 2)
+$left.Value2 = 'Side'
+Assert-Rejected Scripts $left.Address(0,0) 'Side outside a contact event'
+$left.Value2 = 'Action'
+# Spawned needs a Spawn earlier in the same rule; Launch needs its angle.
+$row = $rulesTable.DataBodyRange.Rows.Item(8)
+$row.Value2 = @('Big','Lab',1,'OnStart','','Launch','Spawned','',5,0)
+Assert-Rejected Scripts (Get-RuleCell 8 7).Address(0,0) 'Spawned without a Spawn'
+$row.Value2 = @('Big','Lab',1,'OnStart','','Launch','Spawned','',5,'')
+Assert-Rejected Scripts (Get-RuleCell 8 10).Address(0,0) 'Launch without an angle'
+$row.Value2 = @('Big','Lab',1,'OnStart','','SetFlag','Spawned','','','')
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 9' 'a flag may be named Spawned'
+Set-Lab @() @() $calcVars $calcRules $calcConds
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 9' 'calculations restored'
+
+# Heal up to MaxHP, Damage by a variable, OnActionUp, CancelTimer.
+$healObjects = @(@('Hero','Lab','','','',$true,'Player',3,11,0), @('Slime','Lab','','','',$true,'Enemy',8,11,0))
+$healOverrides = @(
+    @('Hero','Body','Type','Dynamic'), @('Hero','Health','HP',5), @('Hero','Health','MaxHP',4)
+    @('Slime','Body','Type','Static'), @('Slime','Health','HP',3)
+)
+$healVars = @(@('Two','Number',2,'Scene'), @('Neg','Number',-1,'Scene'), @('Ups','Number',0,'Scene'), @('Rang','Number',0,'Scene'), @('Rang2','Number',0,'Scene'), @('Full','Number',0,'Scene'))
+$healRules = @(
+    @('Heal','Lab',1,'OnActionDown','Player','Heal','Self',2,'',''), @('Hurt','Lab',1,'OnActionDown','Player','Damage','Self','Var.Two','','')
+    @('Nop','Lab',1,'OnActionDown','Player','Heal','Self','Var.Neg','',''), @('Full','Lab',1,'OnActionDown','Player','SetVariable','Full',1,'','')
+    @('Up','Lab',1,'OnActionUp','','AddVariable','Ups',1,'',''), @('Tick','Lab',1,'OnStart','','SetTimer','Tick',100,'','')
+    @('Tick','Lab',2,'OnStart','','SetTimer','Tock',100,'',''), @('Stop','Lab',1,'OnActionDown','','CancelTimer','Tick','','','')
+    @('Rang','Lab',1,'OnTimer','','AddVariable','Rang',1,'',''), @('Rang2','Lab',1,'OnTimer','','AddVariable','Rang2',1,'','')
+)
+$healConds = @(
+    @('Heal','Action','EQ','Fire'), @('Hurt','Action','EQ','Jump'), @('Nop','Action','EQ','MoveLeft'), @('Full','Action','EQ','MoveRight')
+    @('Full','Self.MaxHP','EQ',8), @('Up','Action','EQ','Fire'), @('Stop','Action','EQ','Jump'), @('Rang','Timer','EQ','Tick'), @('Rang2','Timer','EQ','Tock')
+)
+Set-Lab $healObjects $healOverrides $healVars $healRules $healConds
+Assert-Rejected Hierarchy $objectTable.DataBodyRange.Cells.Item(1, 1).Address(0,0) 'MaxHP below HP'
+$overrideTable.DataBodyRange.Cells.Item(3, 4).Value2 = 8
+Assert-Valid 'シーン 2 ・オブジェクト 2 ・ルール 9' 'health rules validate'
+$null = Invoke-With PlayScene 'Lab'
+Press Jump
+Assert-Equal "$(Get-Actor Hero HP)|$(Get-Actor Hero MaxHP)|$(Get-Actor Slime MaxHP)" '3|8|3' 'Damage by Var.Two; MaxHP 0 is the starting HP'
+Set-Held @('Fire')
+$null = Invoke-With StepScene 3
+Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Ups)" '5|0' 'healed once while held, not yet released'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-Var Ups) 1 'OnActionUp on the release'
+$null = Invoke-With StepScene 2
+Assert-Equal (Get-Var Ups) 1 'and only once'
+Press Fire
+Press Fire
+Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Ups)" '8|3' 'Heal stops at MaxHP'
+Press MoveLeft
+Press MoveRight
+Assert-Equal "$(Get-Actor Hero HP)|$(Get-Var Full)" '8|1' 'a negative heal does nothing; Self.MaxHP'
+Assert-Equal "$(Get-Var Rang)|$(Get-Var Rang2)" '0|1' 'the cancelled timer never rings'
+$null = Invoke-Macro StopGame
+
+# Side and the Exit events: a body landing on a block, one running into a post, one jumping
+# into a lid through a trigger zone, and a rock removed from inside another zone.
+$sideObjects = @(
+    @('Hero','Lab','','','',$true,'Player',10,7,0), @('Pad','Lab','','','',$true,'Block',10,11,0)
+    @('Runner','Lab','','','',$true,'Player',3,11,0), @('Post','Lab','','','',$true,'Block',6,11,0)
+    @('Jumper','Lab','','','',$true,'Player',17,11,0), @('Lid','Lab','','','',$true,'Block',17,7,0)
+    @('Zone','Lab','','','',$true,'Zone',17,9.5,0), @('Zone2','Lab','','','',$true,'Zone',12,11,0)
+    ,@('Rock','Lab','','','',$true,'Rock',12,11,0)
+)
+$sideOverrides = @(
+    @('Hero','Body','Type','Dynamic'), @('Pad','Body','Type','Static'), @('Runner','Body','Type','Dynamic'), @('Runner','Body','VX',5)
+    @('Post','Body','Type','Static'), @('Jumper','Body','Type','Dynamic'), @('Jumper','Body','VY',-15), @('Lid','Body','Type','Static')
+    @('Zone','Body','Type','Trigger'), @('Zone2','Body','Type','Trigger'), @('Rock','Body','Type','Static')
+)
+$sideVars = @('Bottom','Right','TopHits','BTop','BLeft','Exits','ZIn','ZOut','ZB') | ForEach-Object { ,@($_,'Number',0,'Scene') }
+$sideRules = @(
+    @('Bot','Lab',1,'OnCollisionEnter','Player','AddVariable','Bottom',1,'',''), @('Rgt','Lab',1,'OnCollisionEnter','Player','AddVariable','Right',1,'','')
+    @('Top','Lab',1,'OnCollisionEnter','Player','AddVariable','TopHits',1,'',''), @('BT','Lab',1,'OnCollisionEnter','Block','AddVariable','BTop',1,'','')
+    @('BL','Lab',1,'OnCollisionEnter','Block','AddVariable','BLeft',1,'',''), @('Gone','Lab',1,'OnCollisionExit','Player','AddVariable','Exits',1,'','')
+    @('ZIn','Lab',1,'OnTriggerEnter','Zone','AddVariable','ZIn',1,'',''), @('ZOut','Lab',1,'OnTriggerExit','Zone','AddVariable','ZOut',1,'','')
+    @('ZB','Lab',1,'OnTriggerEnter','Zone','AddVariable','ZB',1,'',''), @('Rm','Lab',1,'OnActionDown','','Destroy','Rock','','','')
+)
+$sideConds = @(
+    @('Bot','Other.Tag','EQ','Block'), @('Bot','Side','EQ','Bottom'), @('Rgt','Other.Tag','EQ','Block'), @('Rgt','Side','EQ','Right')
+    @('Top','Other.Tag','EQ','Block'), @('Top','Side','EQ','Top'), @('BT','Side','EQ','Top'), @('BL','Side','EQ','Left')
+    @('Gone','Other.Tag','EQ','Block'), @('ZB','Side','EQ','Bottom'), @('Rm','Action','EQ','Fire')
+)
+Set-Lab $sideObjects $sideOverrides $sideVars $sideRules $sideConds
+Assert-Valid 'シーン 2 ・オブジェクト 9 ・ルール 10' 'contact rules validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 100
+Assert-Equal "$(Get-Var Bottom)|$(Get-Var Right)|$(Get-Var TopHits)|$(Get-Var BTop)|$(Get-Var BLeft)" '1|1|1|1|1' 'Side of each landing, run and jump'
+Assert-Equal "$(Get-Var Exits)|$(Get-Var ZIn)|$(Get-Var ZOut)|$(Get-Var ZB)" '1|3|2|1' 'exits once apart; the zone entered from below once'
+Press Fire
+$null = Invoke-With StepScene 3
+Assert-Equal "$(Get-Actor Rock Alive)|$(Get-Var ZOut)" 'False|2' 'a removal fires no exit'
+$null = Invoke-Macro StopGame
+
+# Tiles with a Tag: entered once along two spikes and left; water by overlap; Turn by the
+# cell under the center. Bumping into the sage gives its Left side. A ball that hits a spike
+# and is away again before the step ends has touched it. A pooled orb that vanishes in a
+# pond and comes back in the same slot enters again and never leaves.
+$tileObjects = @(
+    @('Walker','Lab','','','',$true,'Walker',12,11,0), @('Swimmer','Lab','','','',$true,'Swim',4,11,0)
+    @('Bouncer','Lab','','','',$true,'Ball',15,9.1,0), @('Pond','Lab','','','',$true,'Pond',1,11,0)
+    @('GHero','Grid','','','',$true,'Hero',2,2,0), @('Sage','Grid','','','',$true,'NPC',5,2,0)
+)
+$tileOverrides = @(
+    @('Walker','Body','Type','Dynamic'), @('Walker','Body','VX',2), @('Swimmer','Body','Type','Static')
+    @('Bouncer','Body','Type','Kinematic'), @('Bouncer','Body','VY',40), @('Bouncer','Body','Bounce',1), @('Pond','Body','Type','Trigger')
+    @('GHero','Body','Type','Kinematic'), @('GHero','Controller','Type','GridTurn'), @('Sage','Body','Type','Static')
+)
+Set-TableRows $typesTable @(,@('Orb','Orb',0,1))
+Set-TableRows $defaultsTable @(
+    @('Orb','Body','Type','Kinematic'), @('Orb','Controller','Type','Projectile'), @('Orb','Controller','Speed',0), @('Orb','Controller','LifetimeMs',100)
+)
+$tileVars = @('SpikeIn','SpikeOut','WaterIn','WaterOut','GIn','GOut','Bump','BIn','BOut','OIn','OOut','TIn','TOut') | ForEach-Object { ,@($_,'Number',0,'Scene') }
+$tileRules = @(
+    @('SIn','Lab',1,'OnTileEnter','Walker','AddVariable','SpikeIn',1,'',''), @('SOut','Lab',1,'OnTileExit','Walker','AddVariable','SpikeOut',1,'','')
+    @('WIn','Lab',1,'OnTileEnter','Swim','AddVariable','WaterIn',1,'',''), @('WOut','Lab',1,'OnTileExit','Swim','AddVariable','WaterOut',1,'','')
+    @('Move','Lab',1,'OnActionDown','Swim','MoveTo','Self','',6,11), @('GIn','Grid',1,'OnTileEnter','Hero','AddVariable','GIn',1,'','')
+    @('GOut','Grid',1,'OnTileExit','Hero','AddVariable','GOut',1,'',''), @('Bump','Grid',1,'OnInteract','NPC','AddVariable','Bump',1,'','')
+    @('BIn','Lab',1,'OnTileEnter','Ball','AddVariable','BIn',1,'',''), @('BOut','Lab',1,'OnTileExit','Ball','AddVariable','BOut',1,'','')
+    @('Orb','Lab',1,'OnActionDown','','Spawn','Orb','',1,11), @('OIn','Lab',1,'OnTriggerEnter','Pond','AddVariable','OIn',1,'','')
+    @('OOut','Lab',1,'OnTriggerExit','Pond','AddVariable','OOut',1,'',''), @('TIn','Lab',1,'OnTileEnter','Orb','AddVariable','TIn',1,'','')
+    ,@('TOut','Lab',1,'OnTileExit','Orb','AddVariable','TOut',1,'','')
+)
+$tileConds = @(
+    @('SIn','TileTag','EQ','Spike'), @('SOut','TileTag','EQ','Spike'), @('WIn','TileTag','EQ','Water'), @('WOut','TileTag','EQ','Water')
+    @('Move','Action','EQ','Fire'), @('GIn','TileTag','EQ','Water'), @('GOut','TileTag','EQ','Water'), @('Bump','Side','EQ','Left')
+    @('BIn','TileTag','EQ','Spike'), @('BOut','TileTag','EQ','Spike'), @('Orb','Action','EQ','Jump'), @('TIn','TileTag','EQ','Water')
+    ,@('TOut','TileTag','EQ','Water')
+)
+Set-Lab $tileObjects $tileOverrides $tileVars $tileRules $tileConds
+Assert-Valid 'シーン 2 ・オブジェクト 6 ・ルール 15' 'tile rules validate'
+$null = Invoke-With PlayScene 'Lab'
+# 0.8 a step in two strides: the third step hits the spike in its first and leaves in its second.
+$null = Invoke-With StepScene 3
+Assert-Equal "$(Get-Actor Bouncer VY)|$(Get-Var BIn)|$(Get-Var BOut)" '-40|1|0' 'a bounce off a spike within one step'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var BIn)|$(Get-Var BOut)" '1|1' 'and away from it'
+$null = Invoke-With StepScene 46
+Assert-Equal "$(Get-Var SpikeIn)|$(Get-Var SpikeOut)|$(Get-Var WaterIn)|$(Get-Var WaterOut)" '1|0|1|0' 'on the spikes, in the water'
+$null = Invoke-With StepScene 75
+Assert-Equal "$(Get-Var SpikeIn)|$(Get-Var SpikeOut)" '1|1' 'two spikes in a row enter once and leave once'
+Press Fire
+Assert-Equal "$(Get-Var WaterIn)|$(Get-Var WaterOut)" '1|1' 'moved out of the water'
+Press Jump
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Get-Actor 'Orb#1' Alive)|$(Get-Var OIn)|$(Get-Var OOut)|$(Get-Var TIn)|$(Get-Var TOut)" 'False|1|0|1|0' 'the orb vanished in the pond'
+Press Jump
+$null = Invoke-With StepScene 2
+Assert-Equal "$(Get-Actor 'Orb#2' Alive)|$(Get-Var OIn)|$(Get-Var OOut)|$(Get-Var TIn)|$(Get-Var TOut)" 'True|2|0|2|0' 'the next orb in the same slot enters afresh'
+$null = Invoke-Macro StopGame
+$null = Invoke-With PlayScene 'Grid'
+Press MoveRight
+Assert-Equal "$(Get-Pos GHero)|$(Get-Var GIn)|$(Get-Var GOut)" '3|2|1|0' 'Turn: onto the water cell'
+Press MoveRight
+Assert-Equal "$(Get-Pos GHero)|$(Get-Var GIn)|$(Get-Var GOut)" '4|2|1|1' 'Turn: off it'
+Press MoveRight
+Assert-Equal "$(Get-Pos GHero)|$(Get-Var Bump)" '4|2|1' 'the sage is bumped on its Left side'
+$null = Invoke-Macro StopGame
+
+# Launch and Aim on the actor just spawned.
+Set-TableRows $typesTable @(,@('Bullet','Shot',0,4))
+Set-TableRows $defaultsTable @(@('Bullet','Body','Type','Kinematic'), @('Bullet','Body','W',0.2), @('Bullet','Body','H',0.2))
+$aimObjects = @(@('Gun','Lab','','','',$true,'Gun',5,5,0), @('Mark','Lab','','','',$true,'Mark',9,8,0), @('Mark2','Lab','','','',$true,'Mark',15,5,0))
+$aimRules = @(
+    @('Shoot','Lab',1,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',2,'OnActionDown','Gun','Aim','Spawned','Mark',10,'')
+    @('Shoot','Lab',3,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',4,'OnActionDown','Gun','Aim','Spawned','Mark',10,90)
+    @('Shoot','Lab',5,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',6,'OnActionDown','Gun','Launch','Spawned','',5,180)
+    @('Shoot','Lab',7,'OnActionDown','Gun','Spawn','Bullet','','',''), @('Shoot','Lab',8,'OnActionDown','Gun','Aim','Spawned','Ghost',10,'')
+)
+Set-Lab $aimObjects @() @() $aimRules @(,@('Shoot','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 1' 'aimed spawns validate'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+foreach ($check in @(@('Bullet#1',8,6), @('Bullet#2',-6,8), @('Bullet#3',-5,0), @('Bullet#4',0,0))) {
+    Assert-Near (Get-Actor $check[0] VX) $check[1] "$($check[0]) VX"
+    Assert-Near (Get-Actor $check[0] VY) $check[2] "$($check[0]) VY"
+}
+$null = Invoke-Macro StopGame
+
+# The patterns of the plan's section 7, from tables alone.
+Set-TableRows $typesTable @(@('Coin','Coin',0,1), @('Gem','Gem',0,1))
+Clear-TableRows $defaultsTable
+$gameObjects = @(
+    @('P','Lab','','','',$true,'Player',8,6,0), @('Foe','Lab','','','',$true,'Enemy',8,11,0)
+    @('Runner','Lab','','','',$true,'Player',16,11,0), @('Foe2','Lab','','','',$true,'Enemy',18,11,0)
+    @('Healer','Lab','','','',$true,'Player',2,11,0), @('Heart','Lab','','','',$true,'Heart',2,11,0)
+    @('Spiker','Lab','','','',$true,'Player',14,11,0), @('Jp','Lab','','','',$true,'Jumper',6,11,0)
+)
+$gameOverrides = @(
+    @('P','Body','Type','Dynamic'), @('Foe','Body','Type','Dynamic'), @('Runner','Body','Type','Dynamic'), @('Runner','Body','VX',3)
+    @('Foe2','Body','Type','Static'), @('Healer','Body','Type','Dynamic'), @('Healer','Health','HP',1), @('Healer','Health','MaxHP',3)
+    @('Heart','Body','Type','Trigger'), @('Spiker','Body','Type','Dynamic'), @('Spiker','Health','HP',3)
+    @('Jp','Body','Type','Dynamic'), @('Jp','Controller','Type','Platformer'), @('Jp','Controller','JumpSpeed',15)
+)
+$gameRules = @(
+    @('Stomp','Lab',1,'OnCollisionEnter','Enemy','Destroy','Self','','',''), @('Stomp','Lab',2,'OnCollisionEnter','Enemy','SetVelocity','Other','','',-10)
+    @('Hurt','Lab',1,'OnCollisionEnter','Enemy','AddVariable','Life',-1,'',''), @('Eat','Lab',1,'OnTriggerEnter','Player','Heal','Self',5,'','')
+    @('Eat','Lab',2,'OnTriggerEnter','Player','Destroy','Other','','',''), @('Burn','Lab',1,'OnTileEnter','Player','Damage','Self',1,'','')
+    @('Drop','Lab',1,'OnDestroy','Enemy','Spawn','Coin','','',''), @('Rare','Lab',1,'OnDestroy','Enemy','Spawn','Gem','','','')
+    @('Seen','Lab',1,'OnAfterUpdate','','SetFlag','GemSeen','','',''), @('Short','Lab',1,'OnActionUp','Jumper','SetVelocity','Self','','',-4)
+)
+$gameConds = @(
+    @('Stomp','Other.Tag','EQ','Player'), @('Stomp','Side','EQ','Top'), @('Hurt','Other.Tag','EQ','Player'), @('Hurt','Side','NE','Top')
+    @('Eat','Other.Tag','EQ','Heart'), @('Burn','TileTag','EQ','Spike'), @('Drop','Random','LE',100), @('Rare','Random','LT',1)
+    @('Seen','Count.Gem','GT',0), @('Short','Action','EQ','Jump'), @('Short','Self.VY','LT',-4)
+)
+Set-Lab $gameObjects $gameOverrides @(,@('Life','Number',3,'Scene')) $gameRules $gameConds
+Assert-Valid 'シーン 2 ・オブジェクト 8 ・ルール 8' 'the patterns validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 60
+Assert-Equal "$(Get-Actor Foe Alive)|$(Get-Actor Foe2 Alive)|$(Get-Var Life)" 'False|True|2' 'stomped from above; hurt from the side'
+Assert-Equal "$(Get-Actor 'Coin#1' Alive)|$(Get-Flag GemSeen)" 'True|False' 'a sure drop and a never drop'
+Assert-Equal "$(Get-Actor Healer HP)|$(Get-Actor Heart Alive)|$(Get-Actor Spiker HP)" '3|False|2' 'healed to MaxHP by the heart; hurt once by the spike'
+# Variable jump: released at once, the jump is cut to 4 before gravity.
+Set-Held @('Jump')
+$null = Invoke-With StepScene 1
+Assert-Near (Get-Actor Jp VY) -14.4 'the jump starts at 15'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Assert-Near (Get-Actor Jp VY) -3.4 'released, it is cut to 4'
+$null = Invoke-Macro StopGame
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
-Write-Output 'Stage 6 tests passed'
+Write-Output 'Stage 7 tests passed'

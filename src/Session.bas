@@ -62,6 +62,8 @@ Private Sub BeginRun(ByVal how As String)
     PrepareInput sceneNow
     ' A key kept down through a LoadScene is not pressed again in the new scene.
     If how = "LoadScene" Then CarryHeldKeys
+    ' A Retry replays the run it retries, random numbers included.
+    If how <> "Retry" Or RunSeed = 0 Then RunSeed = SeedFor(sceneNow)
     ResetWorld sceneNow
     ResetScripts sceneNow, how
     CreateActorShapes
@@ -80,6 +82,24 @@ Private Sub BeginRun(ByVal how As String)
     ' OnStart can already end the game. Its LoadScene waits for the end of the first step.
     If Len(GameResult) > 0 Then FinishRun
 End Sub
+
+' The scene's Seed, or one from the clock when it is blank, so each play differs.
+Private Function SeedFor(ByVal sceneID As String) As Double
+    Dim v As Variant, s As Double
+    v = Scenes(sceneID)("Seed")
+    If Not IsEmpty(v) Then
+        SeedFor = v
+        Exit Function
+    End If
+    s = Int(CDbl(Now) * 86400000# + Timer * 1000# + RunSerial * 7919#)
+    SeedFor = s - Int(s / 2147483646#) * 2147483646# + 1
+    If SeedFor < 1 Or SeedFor > 2147483646# Then SeedFor = 1
+End Function
+
+' For tests: the seed the current run started from.
+Public Function CurrentSeed() As Double
+    CurrentSeed = RunSeed
+End Function
 
 ' LoadScene at the end of a step: record this scene, then start the next one with the
 ' Game-scope variables and flags carried over. Called inside the frame loop or StepScene;
