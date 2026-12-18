@@ -106,10 +106,16 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('#','Ground',$true,'Ground','')
             ,@('=','Block',$true,'Block','')
         )
-        Labels = @(,@('Stage1','アクション','穴を跳び越えて右端の旗へ。スライムは上から踏める（← → で移動、Space でジャンプ。短く押すと低く跳ぶ）'))
+        Labels = @(,@('Stage1','アクション','穴を跳び越えて右端の旗へ。スライムは上から踏める（← → で移動、Space でジャンプ。短く押すと低く跳ぶ。Esc で一時停止）'))
         HUD = @(
             ,@('Stage1',1,'コイン','Coins','')
             ,@('Stage1',2,'ライフ','Life','LifeMax')
+            ,@('Stage1',3,'最多','Best','')
+        )
+        Dialogues = @(,@('Paused','','一時停止中　コイン {Var.Coins}　最多 {Var.Best}',''))
+        Choices = @(
+            ,@('Paused',1,'Go','続ける','')
+            ,@('Paused',2,'Again','やり直す','')
         )
         Rules = @(
             ,@('Pick','Stage1',1,'OnTriggerEnter','Coin','AddVariable','Coins',1,'','')
@@ -132,6 +138,10 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Goal','Stage1',1,'OnTriggerEnter','Goal','PlaySE','Clear','','','')
             ,@('Goal','Stage1',2,'OnTriggerEnter','Goal','Win','','','','')
             ,@('Down','Stage1',1,'OnAfterUpdate','','GameOver','','','','')
+            ,@('Record','Stage1',1,'OnAfterUpdate','','SetVariable','Best','Var.Coins','','')
+            ,@('Menu','Stage1',1,'OnPause','','ShowDialogue','','Paused','','')
+            ,@('Go','Stage1',1,'OnChoice','','Resume','','','','')
+            ,@('Again','Stage1',1,'OnChoice','','Retry','','','','')
         )
         Conditions = @(
             ,@('Pick','Other.Tag','EQ','Player')
@@ -146,11 +156,15 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Fall','Other.Tag','EQ','Player')
             ,@('Goal','Other.Tag','EQ','Player')
             ,@('Down','Var.Life','LE',0)
+            ,@('Record','Var.Coins','GT','Var.Best')
+            ,@('Go','Choice','EQ','Go')
+            ,@('Again','Choice','EQ','Again')
         )
         GameVariables = @(
             ,@('Coins','Number',0,'Scene')
             ,@('Life','Number',3,'Scene')
             ,@('LifeMax','Number',3,'Scene')
+            ,@('Best','Number',0,'Persistent')
         )
         Bindings = @(
             ,@('Stage1','MoveLeft','Left')
@@ -158,8 +172,13 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Stage1','MoveRight','Right')
             ,@('Stage1','MoveRight','D')
             ,@('Stage1','Jump','Space')
-            ,@('Stage1','Jump','Up')
+            ,@('Stage1','MoveUp','Up')
             ,@('Stage1','Jump','W')
+            ,@('Stage1','MoveDown','Down')
+            ,@('Stage1','MoveDown','S')
+            ,@('Stage1','Confirm','Enter')
+            ,@('Stage1','Pause','Escape')
+            ,@('Stage1','Pause','P')
         )
     }
     Maps = @{ Stage1 = $map }

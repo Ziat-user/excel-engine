@@ -28,10 +28,35 @@ $cave = @(
 $keys = @(
     @('MoveLeft','Left'), @('MoveLeft','A'), @('MoveRight','Right'), @('MoveRight','D')
     @('MoveUp','Up'), @('MoveUp','W'), @('MoveDown','Down'), @('MoveDown','S')
-    @('Confirm','Enter'), @('Confirm','Z'), @('Wait','Space')
+    @('Confirm','Enter'), @('Confirm','Z'), @('Wait','Space'), @('Pause','Escape')
 )
 $bindings = @()
 foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($scene, $k[0], $k[1]) } }
+# The pause menu of both scenes: the status, save and load (slot Slot1).
+$menuRules = @()
+$menuConds = @()
+$menuRules += ,@('TownMenu','Town',1,'OnPause','','ShowDialogue','','Menu','','')
+$menuRules += ,@('TownGo','Town',1,'OnChoice','','Resume','','','','')
+$menuRules += ,@('TownStore','Town',1,'OnChoice','','SaveGame','Slot1','','','')
+$menuRules += ,@('TownRestore','Town',1,'OnChoice','','LoadGame','Slot1','','','')
+$menuRules += ,@('TownNoSave','Town',1,'OnChoice','','ShowDialogue','','NoSave','','')
+$menuConds += ,@('TownGo','Choice','EQ','Go')
+$menuConds += ,@('TownStore','Choice','EQ','Store')
+$menuConds += ,@('TownRestore','Choice','EQ','Restore')
+$menuConds += ,@('TownRestore','Saved.Slot1','EQ',$true)
+$menuConds += ,@('TownNoSave','Choice','EQ','Restore')
+$menuConds += ,@('TownNoSave','Saved.Slot1','EQ',$false)
+$menuRules += ,@('CaveMenu','Cave',1,'OnPause','','ShowDialogue','','Menu','','')
+$menuRules += ,@('CaveGo','Cave',1,'OnChoice','','Resume','','','','')
+$menuRules += ,@('CaveStore','Cave',1,'OnChoice','','SaveGame','Slot1','','','')
+$menuRules += ,@('CaveRestore','Cave',1,'OnChoice','','LoadGame','Slot1','','','')
+$menuRules += ,@('CaveNoSave','Cave',1,'OnChoice','','ShowDialogue','','NoSave','','')
+$menuConds += ,@('CaveGo','Choice','EQ','Go')
+$menuConds += ,@('CaveStore','Choice','EQ','Store')
+$menuConds += ,@('CaveRestore','Choice','EQ','Restore')
+$menuConds += ,@('CaveRestore','Saved.Slot1','EQ',$true)
+$menuConds += ,@('CaveNoSave','Choice','EQ','Restore')
+$menuConds += ,@('CaveNoSave','Saved.Slot1','EQ',$false)
 
 @{
     Tables = [ordered]@{
@@ -92,7 +117,7 @@ foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($sce
             ,@(',','Grass',$false,'Grass','')
         )
         Labels = @(
-            ,@('Town','ダンジョン RPG','長老に話を聞き、右の扉から洞くつへ（矢印で移動、Enter で会話、Space で待つ）')
+            ,@('Town','ダンジョン RPG','長老に話を聞き、右の扉から洞くつへ（矢印で移動、Enter で会話、Space で待つ、Esc でメニュー）')
             ,@('Cave','洞くつ','スライムを倒して宝箱をめざそう')
         )
         HUD = @(
@@ -109,10 +134,16 @@ foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($sce
             ,@('ElderAgain','長老','宝箱は洞くつのいちばん奥じゃ。','')
             ,@('Locked','','扉には鍵がかかっている。','')
             ,@('CaveIntro','','洞くつに入った。スライムに体当たりすると倒せる。','')
+            ,@('Menu','メニュー','経験値 {Var.EXP}　ターン {Var.Turns}','')
+            ,@('Saved','','セーブしました。','Menu')
+            ,@('NoSave','','セーブがありません。','Menu')
         )
         Choices = @(
             ,@('Elder2',1,'Yes','はい','ElderYes')
             ,@('Elder2',2,'No','いいえ','ElderNo')
+            ,@('Menu',1,'Go','続ける','')
+            ,@('Menu',2,'Store','セーブ','Saved')
+            ,@('Menu',3,'Restore','ロード','')
         )
         Rules = @(
             ,@('Talk','Town',1,'OnInteract','Elder','PlaySE','Talk','','','')
@@ -131,7 +162,7 @@ foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($sce
             ,@('Treasure','Cave',1,'OnTriggerEnter','Chest','PlaySE','Clear','','','')
             ,@('Treasure','Cave',2,'OnTriggerEnter','Chest','Win','','','','')
             ,@('CaveTurn','Cave',1,'OnTurn','','AddVariable','Turns',1,'','')
-        )
+        ) + $menuRules
         Conditions = @(
             ,@('Talk','Flag.HasKey','EQ',$false)
             ,@('TalkAgain','Flag.HasKey','EQ',$true)
@@ -141,7 +172,7 @@ foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($sce
             ,@('Locked','Other.Tag','EQ','Player')
             ,@('Locked','Flag.HasKey','EQ',$false)
             ,@('Treasure','Other.Tag','EQ','Player')
-        )
+        ) + $menuConds
         GameVariables = @(
             ,@('Turns','Number',0,'Scene')
             ,@('EXP','Number',0,'Game')

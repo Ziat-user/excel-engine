@@ -74,6 +74,7 @@ foreach ($row in $brickRows) {
         HUD = @(
             ,@('Breakout',1,'スコア','Score','')
             ,@('Breakout',2,'残り','Lives','LivesMax')
+            ,@('Breakout',3,'ベスト','Best','')
         )
         Rules = @(
             ,@('Break','Breakout',1,'OnCollisionEnter','Brick','AddVariable','Score',10,'','')
@@ -84,6 +85,7 @@ foreach ($row in $brickRows) {
             ,@('Miss','Breakout',2,'OnTriggerEnter','Pit','MoveTo','Other','',10.5,12)
             ,@('Miss','Breakout',3,'OnTriggerEnter','Pit','SetVelocity','Other','',5,-7)
             ,@('Miss','Breakout',4,'OnTriggerEnter','Pit','PlaySE','Miss','','','')
+            ,@('Record','Breakout',1,'OnAfterUpdate','','SetVariable','Best','Var.Score','','')
             ,@('Clear','Breakout',1,'OnAfterUpdate','','PlaySE','Clear','','','')
             ,@('Clear','Breakout',2,'OnAfterUpdate','','Win','','','','')
             ,@('Lost','Breakout',1,'OnAfterUpdate','','GameOver','','','','')
@@ -92,6 +94,7 @@ foreach ($row in $brickRows) {
             ,@('Break','Other.Tag','EQ','Ball')
             ,@('Return','Other.Tag','EQ','Ball')
             ,@('Miss','Other.Tag','EQ','Ball')
+            ,@('Record','Var.Score','GT','Var.Best')
             ,@('Clear','Count.Brick','EQ',0)
             ,@('Lost','Var.Lives','LE',0)
         )
@@ -99,12 +102,14 @@ foreach ($row in $brickRows) {
             ,@('Score','Number',0,'Game')
             ,@('Lives','Number',3,'Scene')
             ,@('LivesMax','Number',3,'Scene')
+            ,@('Best','Number',0,'Persistent')
         )
         Bindings = @(
             ,@('Breakout','MoveLeft','Left')
             ,@('Breakout','MoveLeft','A')
             ,@('Breakout','MoveRight','Right')
             ,@('Breakout','MoveRight','D')
+            ,@('Breakout','Confirm','Enter')
         )
     }
     Maps = @{}
