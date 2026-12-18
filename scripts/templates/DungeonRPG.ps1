@@ -1,5 +1,6 @@
 ﻿# DungeonRPG: two Turn scenes. Talk to the elder for the key, go through the door into the
-# cave, beat the slimes in the way and reach the chest. Read by make-templates.ps1.
+# cave, which fades in from black, beat the slimes in the way and reach the chest.
+# Read by make-templates.ps1.
 # Maps: '#' wall, ',' grass, '.' floor.
 $town = @(
     '############'
@@ -122,7 +123,8 @@ foreach ($scene in 'Town','Cave') { foreach ($k in $keys) { $bindings += ,@($sce
             ,@('Enter','Town',1,'OnTriggerEnter','Door','LoadScene','Cave','','','')
             ,@('Locked','Town',1,'OnTriggerEnter','Door','ShowDialogue','','Locked','','')
             ,@('TownTurn','Town',1,'OnTurn','','AddVariable','Turns',1,'','')
-            ,@('Intro','Cave',1,'OnStart','','ShowDialogue','','CaveIntro','','')
+            ,@('Intro','Cave',1,'OnStart','','FadeIn','',600,'','')
+            ,@('Intro','Cave',2,'OnStart','','ShowDialogue','','CaveIntro','','')
             ,@('Fight','Cave',1,'OnInteract','Slime','AddVariable','EXP',5,'','')
             ,@('Fight','Cave',2,'OnInteract','Slime','PlaySE','Hit','','','')
             ,@('Fight','Cave',3,'OnInteract','Slime','Destroy','Self','','','')

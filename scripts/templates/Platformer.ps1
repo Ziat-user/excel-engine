@@ -1,4 +1,5 @@
-﻿# Platformer: a side-scrolling run to the flag over pits, past slimes, picking up coins.
+﻿# Platformer: a side-scrolling run to the flag over pits, past slimes, picking up coins. The camera
+# looks ahead of the hero and keeps still for small moves; coins turn, a hit makes the hero blink.
 # Read by make-templates.ps1. The map is 64 x 16: '#' ground, '=' blocks, '.' air.
 $w = 64; $h = 16
 # The comma keeps each row an array of its own instead of spilling its characters.
@@ -53,6 +54,8 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Hero','Controller','CoyoteMs',80)
             ,@('Hero','Controller','BufferMs',100)
             ,@('Hero','Sprite','SpriteID','Hero')
+            ,@('Hero','Camera','LeadX',3)
+            ,@('Hero','Camera','DeadW',4)
             ,@('Goal','Body','Type','Trigger')
             ,@('Goal','Body','W',1)
             ,@('Goal','Body','H',2)
@@ -65,6 +68,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Coin','Sprite','SpriteID','Coin')
             ,@('Coin','Sprite','W',0.7)
             ,@('Coin','Sprite','H',0.7)
+            ,@('Coin','Sprite','Spin',180)
             ,@('Slime','Body','Type','Dynamic')
             ,@('Slime','Body','W',0.9)
             ,@('Slime','Body','H',0.8)
@@ -87,6 +91,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Slime','assets/slime.png','Oval',80,200,110,'')
             ,@('Ground','assets/ground.png','Rect',130,90,60,'')
             ,@('Block','assets/block.png','Rect',190,110,70,'')
+            ,@('Spark','','Oval',255,220,90,'')
         )
         Audio = @(
             ,@('Action','BGM','assets/bgm_action.wav',50,$true)
@@ -108,17 +113,20 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
         )
         Rules = @(
             ,@('Pick','Stage1',1,'OnTriggerEnter','Coin','AddVariable','Coins',1,'','')
-            ,@('Pick','Stage1',2,'OnTriggerEnter','Coin','Destroy','Self','','','')
-            ,@('Pick','Stage1',3,'OnTriggerEnter','Coin','PlaySE','Coin','','','')
+            ,@('Pick','Stage1',2,'OnTriggerEnter','Coin','PopText','Self','+1','',-0.5)
+            ,@('Pick','Stage1',3,'OnTriggerEnter','Coin','Destroy','Self','','','')
+            ,@('Pick','Stage1',4,'OnTriggerEnter','Coin','PlaySE','Coin','','','')
             ,@('Hop','Stage1',1,'OnActionDown','Player','PlaySE','Jump','','','')
             ,@('Short','Stage1',1,'OnActionUp','Player','SetVelocity','Self','','',-5)
-            ,@('Stomp','Stage1',1,'OnCollisionEnter','Enemy','Destroy','Self','','','')
-            ,@('Stomp','Stage1',2,'OnCollisionEnter','Enemy','SetVelocity','Other','','',-10)
-            ,@('Stomp','Stage1',3,'OnCollisionEnter','Enemy','PlaySE','Stomp','','','')
+            ,@('Stomp','Stage1',1,'OnCollisionEnter','Enemy','Burst','Self','Spark',8,5)
+            ,@('Stomp','Stage1',2,'OnCollisionEnter','Enemy','Destroy','Self','','','')
+            ,@('Stomp','Stage1',3,'OnCollisionEnter','Enemy','SetVelocity','Other','','',-10)
+            ,@('Stomp','Stage1',4,'OnCollisionEnter','Enemy','PlaySE','Stomp','','','')
             ,@('Hurt','Stage1',1,'OnCollisionEnter','Enemy','AddVariable','Life',-1,'','')
             ,@('Hurt','Stage1',2,'OnCollisionEnter','Enemy','SetVelocity','Other','','',-12)
             ,@('Hurt','Stage1',3,'OnCollisionEnter','Enemy','PlaySE','Hurt','','','')
             ,@('Hurt','Stage1',4,'OnCollisionEnter','Enemy','CameraShake','',250,0.3,0.3)
+            ,@('Hurt','Stage1',5,'OnCollisionEnter','Enemy','Blink','Other',800,'','')
             ,@('Fall','Stage1',1,'OnTriggerEnter','Pit','PlaySE','Hurt','','','')
             ,@('Fall','Stage1',2,'OnTriggerEnter','Pit','GameOver','','','','')
             ,@('Goal','Stage1',1,'OnTriggerEnter','Goal','PlaySE','Clear','','','')
