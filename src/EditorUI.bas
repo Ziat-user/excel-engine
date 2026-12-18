@@ -79,6 +79,7 @@ Public Sub RefreshHome()
     For i = 1 To entries.Count
         AddLauncher home, i - 1, entries(i)
     Next
+    RefreshLists
     Exit Sub
 done:
     ' A broken table is reported by the next validation, not by this refresh.
@@ -139,6 +140,88 @@ End Sub
 Private Function ConfirmReplace(ByVal what As String) As Boolean
     ConfirmReplace = (MsgBox(what & " を読み込み、今の定義をすべて置き換えます。" & vbLf & "今の定義は一時フォルダにバックアップします。", vbOKCancel + vbExclamation, "Excel Engine") = vbOK)
 End Function
+
+' --- New scenes (docs/段階11計画.md section 3) -----------------------------------------------
+
+Public Sub NewSceneFromHome()
+    Dim answer As Variant
+    On Error GoTo problem
+    Require Not (playing Or awaiting), "プレイ中はシーンを足せません。Stop してから足してください"
+    answer = Application.InputBox("新しいシーンの SceneID（英字で始まる半角英数字と _）", "新しいシーン", FreeSceneID(), Type:=2)
+    If VarType(answer) = vbBoolean Then Exit Sub
+    NewScene Trim$(CStr(answer))
+    Exit Sub
+problem:
+    ReportError Err.Description
+End Sub
+
+' Scene<n>, the smallest n no scene uses.
+Private Function FreeSceneID() As String
+    Dim used As Object, n As Long
+    Set used = SceneIDsInTable()
+    Do
+        n = n + 1
+        FreeSceneID = "Scene" & n
+    Loop While used.Exists(LCase$(FreeSceneID))
+End Function
+
+' SceneIDs as written, lowercased, even when other tables are broken.
+Private Function SceneIDsInTable() As Object
+    Dim row As Object, found As Object
+    Set found = Dict()
+    For Each row In RowsOf("Settings", "SceneSettings", "SceneID Mode WorldW WorldH ViewW ViewH CameraMode CameraTarget Gravity StepMs MaxSteps Seed BGM AudioEnabled BGRed BGGreen BGBlue")
+        If VarType(row("SceneID")) = vbString Then found(LCase$(Trim$(row("SceneID")))) = True
+    Next
+    Set SceneIDsInTable = found
+End Function
+
+' A blank Realtime scene with a Labels row, then its launcher and the Scene sheet. Failures
+' are reported, not raised.
+Public Sub NewScene(ByVal sceneID As String)
+    Dim events As Boolean, values As Variant, c As Long
+    events = Application.EnableEvents
+    On Error GoTo failed
+    Require Not (playing Or awaiting), "プレイ中はシーンを足せません。Stop してから足してください"
+    Require IsIdentifier(sceneID), "SceneID は英字で始まる半角英数字と _ で指定してください：" & sceneID
+    Require Not SceneIDsInTable().Exists(LCase$(sceneID)), sceneID & " はもうあります（大文字・小文字だけの違いも不可）"
+    Application.EnableEvents = False
+    values = Array(sceneID, "Realtime", 20, 15, 20, 15, "Fixed", Empty, 0, 20, 5, Empty, Empty, True, 22, 24, 28)
+    With AppendRow(TableOf("Settings", "SceneSettings", "SceneID Mode WorldW WorldH ViewW ViewH CameraMode CameraTarget Gravity StepMs MaxSteps Seed BGM AudioEnabled BGRed BGGreen BGBlue"))
+        For c = 0 To UBound(values)
+            If VarType(values(c)) = vbString Then
+                WriteText .Cells(1, c + 1), CStr(values(c))
+            Else
+                .Cells(1, c + 1).NumberFormat = "General"
+                .Cells(1, c + 1).Value2 = values(c)
+            End If
+        Next
+    End With
+    With AppendRow(TableOf("UI", "Labels", "SceneID Title Goal"))
+        WriteText .Cells(1, 1), sceneID
+        WriteText .Cells(1, 2), sceneID
+        WriteText .Cells(1, 3), "Scene シートで地形と個体を置いて Play しましょう"
+    End With
+    Application.EnableEvents = events
+    RefreshHome
+    ShowScene sceneID
+    Exit Sub
+failed:
+    Application.EnableEvents = events
+    ReportError Err.Description
+End Sub
+
+' --- Importing a part (docs/段階11計画.md section 4) -------------------------------------------
+
+Public Sub ListPartsFromHome()
+    Dim path As Variant
+    path = Application.GetOpenFilename(FileFilter:=xlsxFilter, Title:="一部を読み込む .xlsx を選ぶ")
+    If VarType(path) = vbBoolean Then Exit Sub
+    ListParts CStr(path)
+End Sub
+
+Public Sub ImportPartsFromHome()
+    ImportCheckedParts
+End Sub
 
 Public Sub LaunchFromHome()
     Dim sceneID As String

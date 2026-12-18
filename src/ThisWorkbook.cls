@@ -42,7 +42,11 @@ End Sub
 
 Private Sub Workbook_SheetChange(ByVal Sh As Object, ByVal Target As Range)
     Select Case Sh.Name
-        Case "Settings", "Hierarchy", "Prefabs", "Components", "Assets", "Animation", "UI", "Scripts", "Variables", "Input"
+        Case "Scene"
+            ' Tiles typed on the Scene sheet are painted again; nothing is written yet.
+            SceneCellsChanged Target
+            Exit Sub
+        Case "Settings", "Hierarchy", "Prefabs", "Components", "Assets", "Animation", "UI", "Scripts", "Variables", "Input", "Functions"
         Case Else
             If StrComp(Left$(Sh.Name, 4), "Map_", vbTextCompare) <> 0 Then Exit Sub
     End Select

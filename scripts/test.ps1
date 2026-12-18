@@ -18,6 +18,7 @@ function Invoke-Run([string]$name, [object[]]$arguments) {
             1 { return $excel.Run("$book$name", $arguments[0]) }
             2 { return $excel.Run("$book$name", $arguments[0], $arguments[1]) }
             3 { return $excel.Run("$book$name", $arguments[0], $arguments[1], $arguments[2]) }
+            4 { return $excel.Run("$book$name", $arguments[0], $arguments[1], $arguments[2], $arguments[3]) }
             default { return $excel.Run("$book$name", $arguments[0], $arguments[1], $arguments[2], $arguments[3], $arguments[4], $arguments[5]) }
         }
     } catch {
@@ -1527,7 +1528,7 @@ function Get-Choices($column) {
     @($formula -split ',')
 }
 $listed = @(Get-Choices Event) + @(Get-Choices Action)
-Assert-Equal "$($listed.Count)" '69' 'every event and action has a drop-down entry'
+Assert-Equal "$($listed.Count)" '72' 'every event and action has a drop-down entry'
 $listed += 'SceneSettings','GameObjects','Types','Defaults','Schema','Overrides','Sprites','Audio','Tiles','Clips','Labels','HUD','Dialogues','Choices','Rules','Conditions','GameVariables','Bindings'
 foreach ($name in $listed) { if (-not $guideCells.ContainsKey($name)) { throw "CopilotGuide does not list $name" } }
 foreach ($row in $wb.Sheets.Item('Components').ListObjects.Item('Schema').DataBodyRange.Rows) {
@@ -1681,7 +1682,7 @@ $editor.DisplayAlerts = $false
 $exported = $editor.Workbooks.Open($exportPath)
 try {
     $names = @($exported.Worksheets | ForEach-Object { $_.Name } | Sort-Object) -join ','
-    Assert-Equal $names 'Animation,Assets,Components,CopilotGuide,Hierarchy,Input,Map_Cave,Map_Town,Prefabs,Scripts,Settings,UI,Variables' 'exported sheets'
+    Assert-Equal $names 'Animation,Assets,Components,CopilotGuide,Functions,Hierarchy,Input,Map_Cave,Map_Town,Prefabs,Scripts,Settings,UI,Variables' 'exported sheets'
     $shapes = @()
     foreach ($sheet in $exported.Worksheets) { foreach ($shape in $sheet.Shapes) { $shapes += "$($sheet.Name)!$($shape.Name)" } }
     Assert-Equal "$($shapes -join ',')|$($exported.HasVBProject)" '|False' 'no shapes and no macros'
@@ -3201,3 +3202,244 @@ foreach ($t in @($lineTable, $choiceTable, $saveTable)) { Clear-TableRows $t }
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
 Write-Output 'Stage 10 tests passed'
+
+# --- Stage 11: Functions tables, the debug halt, the Scene sheet, new scenes, partial import --
+$null = Invoke-With SetManualClock $true
+$funcSheet = $wb.Sheets.Item('Functions')
+function New-FunctionTable([string]$name,[int]$row,[int]$column,$rows) {
+    for ($r = 0; $r -lt $rows.Count; $r++) {
+        for ($c = 0; $c -lt $rows[$r].Count; $c++) { $funcSheet.Cells.Item($row + $r, $column + $c).Formula = "$($rows[$r][$c])" }
+    }
+    $area = $funcSheet.Range($funcSheet.Cells.Item($row, $column), $funcSheet.Cells.Item($row + $rows.Count - 1, $column + $rows[0].Count - 1))
+    $table = $funcSheet.ListObjects.Add(1, $area, $null, 1)
+    $table.Name = $name
+    $table
+}
+function Get-Status { $homeTab.Range('D4').Text }
+# Levels: NeedExp 0, 10, 20 and MaxHP 10, 15, 20, the later rows by formulas.
+$levels = New-FunctionTable Levels 6 2 @(
+    ,@('Level','NeedExp','MaxHP')
+    ,@(1,0,10)
+    ,@(2,'=C7+10','=D7+5')
+    ,@(3,'=C8*2','=D8+5')
+)
+$drops = New-FunctionTable Drops 6 6 @(
+    ,@('Item','Weight','Gold')
+    ,@('Coin',3,5)
+    ,@('Gem',1,50)
+    ,@('None',0,0)
+)
+$funcVars = @(
+    @('EXP','Number',0,'Scene'), @('Level','Number',1,'Scene'), @('MaxHP','Number',0,'Scene'), @('Item','Text','','Scene')
+    ,@('Gain','Number',0,'Scene')
+)
+$funcRules = @(
+    @('Lv','Lab',1,'OnAfterUpdate','','LookupFloor','Level','Levels.Level','Var.EXP','NeedExp'), @('Lv','Lab',2,'OnAfterUpdate','','Lookup','MaxHP','Levels.MaxHP','Var.Level','')
+    @('Earn','Lab',1,'OnActionDown','','AddVariable','EXP',7,'',''), @('Draw','Lab',1,'OnActionDown','','PickRow','Item','Drops.Item','','')
+    ,@('Miss','Lab',1,'OnActionDown','','Lookup','Gain','Drops.Gold','Ruby','')
+)
+$funcConds = @(@('Earn','Action','EQ','Fire'), @('Draw','Action','EQ','Jump'), @('Miss','Action','EQ','MoveLeft'))
+Set-Lab @() @() $funcVars $funcRules $funcConds
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 4' 'stage 11 lookups validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var Level)|$(Get-Var MaxHP)" '1|10' 'the first level'
+$seen = @()
+foreach ($n in 1..3) { Press Fire; $seen += "$(Get-Var EXP):$(Get-Var Level):$(Get-Var MaxHP)" }
+Assert-Equal ($seen -join ' ') '7:1:10 14:2:15 21:3:20' 'LookupFloor by a key column, Lookup by the level; formulas read'
+$picks = @(1..30 | ForEach-Object { Press Jump; Get-Var Item })
+$coins = @($picks | Where-Object { $_ -eq 'Coin' }).Count
+$gems = @($picks | Where-Object { $_ -eq 'Gem' }).Count
+if ($picks -contains 'None' -or $coins -le $gems -or $gems -eq 0) { throw "PickRow by weight: $($picks -join ',')" }
+$null = Invoke-Macro Retry
+$again = @(1..30 | ForEach-Object { Press Jump; Get-Var Item })
+Assert-Equal ($again -join ',') ($picks -join ',') 'the same Seed draws the same rows'
+Press MoveLeft
+Assert-Equal "$(Get-Status)|$(Get-Var Gain)" '警告：表 Drops に鍵 Ruby の行がないので Gain は変わりません|0' 'a key with no row only warns'
+$null = Invoke-Macro StopGame
+# A parameter changed on the sheet applies from the next Play.
+$funcSheet.Range('C8').Formula = '=C7+100'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+Press Fire
+Assert-Equal "$(Get-Var EXP)|$(Get-Var Level)" '14|1' 'the formula is read again at Play'
+$null = Invoke-Macro StopGame
+$funcSheet.Range('C8').Formula = '=C7+10'
+# What the loader refuses.
+Assert-RuleRejected 1 8 'Levels.Nope' 'an unknown column'
+Assert-RuleRejected 1 8 'Nope.Level' 'an unknown table'
+Assert-RuleRejected 1 7 'Item' 'a Text variable for a Number column'
+Assert-RuleRejected 1 10 'Nope' 'an unknown key column'
+Assert-RuleRejected 2 9 'Var.Item' 'a Text key for a Number column'
+Assert-RuleRejected 4 9 3 'PickRow with a key'
+Assert-RuleRejected 5 9 '' 'Lookup without a key'
+function Test-Formula([string]$address,[string]$formula,$case) {
+    $cell = $funcSheet.Range($address)
+    $before = $cell.Formula
+    $cell.Formula = $formula
+    Assert-Rejected Functions $address $case
+    $cell.Formula = $before
+}
+Test-Formula B8 '1' 'a repeated key'
+Test-Formula D9 '=1/0' 'an error value'
+Test-Formula D8 'many' 'a column of mixed kinds'
+Test-Formula G8 '-1' 'a negative weight'
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 4' 'lookups restored'
+
+# The debug halt: the world, keys and clicks wait; one step at a time.
+$manyVars = @(1..45 | ForEach-Object { ,@("V$_",'Number',$_,'Scene') })
+Set-Lab @(,@('Ball','Lab','','','',$true,'Ball',3,5,0)) @(
+    @('Ball','Sprite','SpriteID','Box'), @('Ball','Body','Type','Kinematic'), @('Ball','Body','VX',5), @('Ball','Health','HP',3)
+) ($funcVars + @(,@('Mine','Number',0,'Actor')) + $manyVars) @(
+    @('Ready','Lab',1,'OnStart','','SetFlag','Ready','','',''), @('Ready','Lab',2,'OnStart','','SetTimer','Bell',200,'','')
+    @('Earn','Lab',1,'OnActionDown','','AddVariable','EXP',7,'',''), @('Ring','Lab',1,'OnTimer','','Win','','','','')
+    ,@('Turn','Grid',1,'OnTurn','','AddVariable','EXP',1,'','')
+) @(,@('Earn','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 4' 'stage 11 halt validates'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 1
+$x = [double](Get-Actor Ball X)
+$steps = Invoke-Macro CurrentSteps
+$null = Invoke-Macro DebugHalt
+$null = Invoke-With StepScene 5
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+Assert-Equal "$(Get-Actor Ball X)|$(Invoke-Macro CurrentSteps)|$(Get-Var EXP)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" "$x|$steps|0|True|調べ中" 'halted: nothing moves, no key counts'
+Assert-Equal (Invoke-With DebugPanelText 'フラグ') 'Ready,TRUE' 'the flags'
+if ((Invoke-With DebugPanelText 'タイマー') -notmatch '^Bell,\d+,シーン$') { throw "the timers: $(Invoke-With DebugPanelText 'タイマー')" }
+Assert-Equal (Invoke-With DebugPanelText '個体') "Ball,Ball,$x, 5 / 5, 0,HP 3  Active  Mine=0" 'the actors'
+$shownVars = @((Invoke-With DebugPanelText '変数') -split '\|')
+Assert-Equal "$($shownVars[0])|$($shownVars.Count)|$($shownVars[-1])" 'EXP,0,Scene|41|ほか 10 件' 'the variables, 40 and the rest counted'
+$null = Invoke-Macro DebugStepOnce
+Assert-Near (Get-Actor Ball X) ($x + 0.1) 'one step moves 5 x 20 ms'
+Assert-Equal "$(Invoke-Macro CurrentSteps)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" "$($steps + 1)|True|調べ中" 'still halted after the step'
+$null = Invoke-Macro DebugResume
+Assert-Equal "$(Invoke-Macro MessageText)|$(Invoke-With DebugPanelText 'フラグ')" 'プレイ中|' 'resumed, the panel cleared'
+$null = Invoke-Macro DebugHalt
+for ($n = 0; $n -lt 12 -and (Get-LastLog) -ne 'Lab|Win'; $n++) { $null = Invoke-Macro DebugStepOnce }
+Assert-Equal "$(Get-LastLog)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" 'Lab|Win|True|調べ中' 'a step that wins stays halted'
+$null = Invoke-Macro DebugResume
+if ((Invoke-Macro MessageText) -notlike 'クリア！*') { throw "the end shows again: $(Invoke-Macro MessageText)" }
+$null = Invoke-Macro StopGame
+$null = Invoke-With PlayScene 'Grid'
+$null = Invoke-Macro DebugHalt
+$null = Invoke-Macro DebugStepOnce
+Assert-Equal "$(Get-Var EXP)|$(Invoke-Macro IsHalted)" '1|True' 'a Turn step is a turn of waiting'
+$null = Invoke-Macro StopGame
+Assert-Equal (Invoke-Macro IsHalted) 'False' 'Stop ends the halt'
+
+# The Scene sheet: tiles in cells, objects as shapes, edits written back.
+$sceneSheet = $wb.Sheets.Item('Scene')
+Set-TableRows $typesTable @(,@('Crate','Crate',0,0))
+Set-TableRows $defaultsTable @(,@('Crate','Sprite','SpriteID','Box'))
+Set-Lab @(
+    @('Ball','Lab','','','',$true,'Ball',3,5,0), @('Ghost','Lab','','','',$false,'Ghost',6.25,4,0), @('Kid','Lab','','Ball','',$true,'Kid',4,5,0)
+) @(@('Ball','Sprite','SpriteID','Box'), @('Ghost','Body','Type','Static')) $funcVars @() @()
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 0' 'stage 11 editor validates'
+$null = Invoke-With ShowScene 'Lab'
+function Get-EditorCell([int]$c,[int]$r) { (Invoke-With2 EditorCell $c $r).Text }
+Assert-Equal "$(Invoke-Macro SceneEditorState)|$(Get-EditorCell 1 12)|$(Get-EditorCell 14 12)|$(Get-EditorCell 4 11)|$(Get-EditorCell 2 2)" 'Lab|True|#|x|~|' 'the map in the cells'
+Assert-Equal "$(Invoke-With EditorShapeCell Ball)|$(Invoke-With EditorShapeCell Ghost)|$($wb.ActiveSheet.Name)" '3|5|6|4|Scene' 'the objects as shapes'
+$null = Invoke-Run NudgeEditorShape @('Ball', 2, 1)
+(Invoke-With2 EditorCell 2 3).Value2 = '#'
+$null = Invoke-Macro ApplySceneEdits
+$ballRow = $objectTable.DataBodyRange.Rows.Item(1)
+Assert-Equal "$($ballRow.Cells.Item(1,8).Text)|$($ballRow.Cells.Item(1,9).Text)|$($objectTable.DataBodyRange.Cells.Item(2,8).Text)|$($labMap.Cells.Item(4,2).Text)" '5|6|6.25|#' 'a moved shape and a tile written back; the unmoved keep their place'
+Assert-Equal (Invoke-Macro SceneEditorState) 'Lab|True' 'shown again after the write'
+Assert-Equal (Invoke-Run PlaceObject @('Lab','Crate',8,3)) 'Crate_1' 'a new object from a prefab'
+Assert-Equal "$($objectTable.ListRows.Count)|$(Invoke-With EditorShapeCell Crate_1)|$(Invoke-Macro SceneEditorState)" '4|8|3|Lab|True' 'its row and its shape'
+$null = Invoke-With DeleteObject 'Ball'
+if ((Get-Status) -notlike '*から指されているので消せません*') { throw "a parent is kept: $(Get-Status)" }
+$null = Invoke-With DeleteObject 'Ghost'
+$null = Invoke-With DeleteObject 'Crate_1'
+Assert-Equal "$($objectTable.ListRows.Count)|$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)" '2|1|Ball' 'deleted with their overrides'
+$objectTable.DataBodyRange.Cells.Item(1, 3).Value2 = 'ball'
+$null = Invoke-Macro ApplySceneEdits
+if ((Get-Status) -notlike '*し直してください*') { throw "a stale view: $(Get-Status)" }
+$null = Invoke-With ShowScene 'Lab'
+$null = $sceneSheet.Shapes.Item('Obj_Ball').Select()
+$null = Invoke-Macro OpenInspectorFromScene
+Assert-Equal "$($wb.ActiveSheet.Name)|$($inspector.Range('B6').Text)" 'Inspector|表示中の個体：Ball' 'Inspector で開く'
+$null = Invoke-Macro ShowInspectedInScene
+Assert-Equal "$($wb.ActiveSheet.Name)|$($excel.Selection.Name)" 'Scene|Obj_Ball' 'Scene で見る'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With ShowScene 'Lab'
+if ((Get-Status) -notlike '*プレイ中は Scene シートを使えません*') { throw "refused while playing: $(Get-Status)" }
+$null = Invoke-Macro StopGame
+
+# A new scene: rows, a launcher, a map made by the editor, and it plays.
+$null = Invoke-With NewScene 'Room'
+if ((Get-Status) -notlike '検証 OK*') { throw "a new scene: $(Get-Status)" }
+Assert-Equal "$(Invoke-Macro SceneEditorState)|$((Get-Launchers) -like '*Launch_Room=*')" 'Room|True|True' 'a new scene is shown and launchable'
+(Invoke-With2 EditorCell 1 1).Value2 = '#'
+$null = Invoke-Macro ApplySceneEdits
+Assert-Equal $wb.Worksheets.Item('Map_Room').ListObjects.Item('Map_Room').DataBodyRange.Cells.Item(1,1).Text '#' 'the editor makes the map'
+$null = Invoke-With PlayScene 'Room'
+$null = Invoke-Macro StopGame
+Assert-Equal (Get-LastLog) 'Room|Stop' 'the new scene plays'
+$null = Invoke-With NewScene 'room'
+if ((Get-Status) -notlike '*room はもうあります*') { throw "a repeated scene: $(Get-Status)" }
+$null = Invoke-With NewScene '1x'
+if ((Get-Status) -notlike '*SceneID は英字で始まる*') { throw "a bad SceneID: $(Get-Status)" }
+$null = Invoke-With NewScene 'Big'
+$bigRow = $sceneTable.ListRows.Item($sceneTable.ListRows.Count).Range
+$bigRow.Cells.Item(1, 3).Value2 = 220
+$null = Invoke-With ShowScene 'Big'
+if ((Get-Status) -notlike '*大きすぎて*') { throw "a world too large: $(Get-Status)" }
+$null = $bigRow.Delete()
+$labelTable = $ui.ListObjects.Item('Labels')
+$null = $labelTable.ListRows.Item($labelTable.ListRows.Count).Delete()
+
+# Part of an export, imported: only the chosen scene and table change.
+$partDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$null = New-Item -ItemType Directory $partDir
+$partPath = Join-Path $partDir 'parts.xlsx'
+$null = Invoke-With ExportProject $partPath
+$editor = New-Object -ComObject Excel.Application
+$editor.DisplayAlerts = $false
+$exported = $editor.Workbooks.Open($partPath)
+try {
+    $f = $exported.Sheets.Item('Functions')
+    Assert-Equal "$($f.Range('C8').HasFormula)|$($f.ListObjects.Item('Levels').Name)" 'True|Levels' 'Functions keeps its formulas'
+    $f.Range('D7').Value2 = 12
+    $exported.Sheets.Item('UI').ListObjects.Item('Labels').DataBodyRange.Cells.Item(1, 2).Value2 = 'へや'
+    $exported.Sheets.Item('Prefabs').ListObjects.Item('Types').DataBodyRange.Cells.Item(1, 3).Value2 = 5
+    $added = $exported.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects').ListRows.Add().Range
+    $added.Value2 = @('Zed','Room','','','Crate',$true,'',2,2,'')
+    $exported.Save()
+} finally { $exported.Close($false); $exported = $null; $editor.Quit(); $editor = $null }
+# Changed here after the export: Lab's Fire key.
+$fireKey = $bindTable.DataBodyRange.Cells.Item(4, 3)
+$fireKey.Value2 = 'X'
+$null = Invoke-With ListParts $partPath
+$list = (Invoke-Macro PartsListText) -split '\|'
+foreach ($want in @('シーン,Lab,変更あり（2 行）,True', 'シーン,Grid,同じ,False', 'シーン,Room,変更あり（3 行）,True', '表,Prefabs,変更あり（2 行）,True', '表,Functions,変更あり（2 行）,True', '表,Sprites,同じ,False')) {
+    if ($list -notcontains $want) { throw "the part list lacks [$want]: $($list -join ' / ')" }
+}
+# A merge that breaks the whole (Zed twice) writes nothing.
+$zedRow = $objectTable.ListRows.Add().Range
+Set-Row $zedRow @('Zed','Lab','','','Crate','TRUE','',9,9,'')
+$hashBefore = Invoke-Macro DefinitionHash
+$null = Invoke-Run ImportParts @($partPath, 'Scene:Room')
+if ((Get-Status) -notlike '*元に戻しました*') { throw "a broken merge: $(Get-Status)" }
+Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'nothing written'
+$null = $zedRow.Delete()
+# The list goes stale when the definitions change.
+$fireKey.Value2 = 'Y'
+$null = Invoke-Macro ImportCheckedParts
+if ((Get-Status) -notlike '*もう一度*') { throw "a stale list: $(Get-Status)" }
+$fireKey.Value2 = 'X'
+$null = Invoke-Run ImportParts @($partPath, 'Scene:Room|Table:Functions')
+if ((Get-Status) -notlike '検証 OK    /    一部を読み込みました*') { throw "a part import: $(Get-Status)" }
+Assert-Equal "$($fireKey.Text)|$($labelTable.DataBodyRange.Cells.Item(1,2).Text)|$($typesTable.DataBodyRange.Cells.Item(1,3).Text)|$($funcSheet.Range('D7').Text)|$($funcSheet.Range('C8').HasFormula)|$((Invoke-Macro PartsListText))" 'X|へや|0|12|True|' 'only Room and Functions change'
+$fireKey.Value2 = 'Z'
+Assert-Equal "$(Invoke-Macro ProjectSummary)" 'シーン 3 ・オブジェクト 3 ・ルール 0' 'Zed arrives with Room'
+Remove-Item -LiteralPath $partDir -Recurse -Force
+
+Set-Lab @() @() @() @() @()
+foreach ($t in @($typesTable, $defaultsTable)) { Clear-TableRows $t }
+foreach ($t in @($funcSheet.ListObjects | ForEach-Object { $_ })) { $null = $t.Range.Clear() }
+$null = Invoke-With SetManualClock $false
+$homeTab.Activate()
+Write-Output 'Stage 11 tests passed'

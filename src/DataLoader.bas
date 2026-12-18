@@ -25,6 +25,11 @@ Public RuleConditions As Object    ' RuleID -> Collection of rows
 Public ScenePools As Object        ' SceneID -> Dictionary(PrefabID -> PoolSize) for prefabs its rules spawn
 Public SceneMaps As Object         ' SceneID -> TileCode grid (1 To WorldH, 1 To WorldW), "" for none
 Public TileIndex As Object         ' TileCode -> 1, 2, ... in Tiles order, written into the view
+' The author's own tables on the Functions sheet (docs/段階11計画.md section 6): table name ->
+' Dictionary of "Names" (column names, 0-based), "Index" (column -> 1-based number), "Kinds"
+' (column -> "Number", "Text", "Bool" or "" when it holds no value), "Data" (the rows with a
+' key, 1-based 2D, Empty when none), "Rows", and "WeightSum" for a table with a Weight column.
+Public FunctionTables As Object
 ' False from the start of LoadProject until every table has passed. The dictionaries are
 ' filled one table at a time, so after a failure they mix old and new definitions.
 Public ProjectReady As Boolean
@@ -37,7 +42,11 @@ Public Const VariableTypes As String = "Number|Text|Bool"
 Public Const Scopes As String = "Game|Scene|Actor|Persistent"
 Public Const Operators As String = "EQ|NE|LT|LE|GT|GE"
 Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy|OnAnimEnd|OnPause|OnClick"
-Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|SetVolume|FadeBGM|PlayAnim|PlayAnimOnce|SetSprite|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|CameraShake|SetCameraTarget|FadeOut|FadeIn|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver|Pause|Resume|Retry|SaveGame|LoadGame|DeleteSave"
+Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|SetVolume|FadeBGM|PlayAnim|PlayAnimOnce|SetSprite|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|CameraShake|SetCameraTarget|FadeOut|FadeIn|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver|Pause|Resume|Retry|SaveGame|LoadGame|DeleteSave|Lookup|LookupFloor|PickRow"
+' Actions that read a Functions table into a variable.
+Private Const TableActions As String = "Lookup|LookupFloor|PickRow"
+' Tables on the Functions sheet start at this row; the rows above are the sheet's own heading.
+Public Const FunctionsTop As Long = 5
 ' Stage 1 measured 50 FPS with 64 colliding bodies and 36 FPS with 128 (docs/v2実装計画.md 4.4).
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
@@ -79,6 +88,7 @@ Public Sub LoadProject()
     CheckControllers
     CheckHealth
     LoadVariables
+    LoadFunctions
     LoadLabels
     LoadHud
     LoadDialogues
@@ -618,6 +628,168 @@ Private Function SceneOf(ByVal row As Object) As String
     RequireAt Scenes.Exists(SceneOf), row, "SceneID", "Settings の SceneSettings に登録されていない SceneID です"
 End Function
 
+' Every ListObject on the Functions sheet is a table (docs/段階11計画.md section 6). Its cells
+' may hold formulas: the results are read, so a parameter changed on the sheet applies from
+' the next Play. A source being imported without a Functions sheet keeps this workbook's.
+Private Sub LoadFunctions()
+    Dim sh As Worksheet, tbl As ListObject, entry As Object
+    Set FunctionTables = Dict()
+    Set sh = FunctionSheet()
+    If sh Is Nothing Then Exit Sub
+    If sh.Parent Is ThisWorkbook Then sh.Calculate
+    For Each tbl In sh.ListObjects
+        Set entry = FunctionTable(tbl)
+        FunctionTables.Add tbl.Name, entry
+    Next
+End Sub
+
+Public Function FunctionSheet() As Worksheet
+    On Error Resume Next
+    If Not SourceBook Is Nothing Then Set FunctionSheet = SourceBook.Worksheets("Functions")
+    If FunctionSheet Is Nothing Then Set FunctionSheet = ThisWorkbook.Worksheets("Functions")
+End Function
+
+Private Function FunctionTable(ByVal tbl As ListObject) As Object
+    Dim entry As Object, names() As String, c As Long, r As Long, n As Long, head As Range, body As Range
+    Dim data As Variant, kept As Variant, kinds As Object, index As Object, keys As Object, v As Variant, kind As String, weight As Long, sum As Double
+    Set head = tbl.HeaderRowRange
+    RequireCell tbl.ShowHeaders, tbl.Range.Cells(1, 1), "Functions の表 " & tbl.Name & " は見出し行を表示してください"
+    RequireCell IsIdentifier(tbl.Name), head.Cells(1, 1), "Functions の表の名前 " & tbl.Name & " は、英字で始まる半角英数字と _ にしてください（テーブル デザインのテーブル名で変えられます）"
+    RequireCell head.Row >= FunctionsTop, head.Cells(1, 1), "Functions の表は " & FunctionsTop & " 行目から下に置いてください"
+    RequireCell tbl.ListColumns.Count >= 2, head.Cells(1, 1), "Functions の表 " & tbl.Name & " には、鍵の列と値の列が要ります（2 列以上）"
+    ReDim names(0 To tbl.ListColumns.Count - 1)
+    Set kinds = Dict()
+    Set index = Dict()
+    For c = 1 To tbl.ListColumns.Count
+        names(c - 1) = tbl.ListColumns(c).Name
+        RequireCell IsIdentifier(names(c - 1)), head.Cells(1, c), "列名 " & names(c - 1) & " は、英字で始まる半角英数字と _ にしてください"
+        kinds.Add names(c - 1), ""
+        index.Add names(c - 1), c
+    Next
+    Set body = tbl.DataBodyRange
+    Set keys = Dict()
+    If Not body Is Nothing Then
+        If body.Cells.Count = 1 Then
+            ReDim data(1 To 1, 1 To 1)
+            data(1, 1) = body.Value2
+        Else
+            data = body.Value2
+        End If
+        ReDim kept(1 To UBound(data, 1), 1 To UBound(data, 2))
+        For r = 1 To UBound(data, 1)
+            v = data(r, 1)
+            RequireCell Not IsError(v), body.Cells(r, 1), "エラー値は使えません（数式の結果を確かめてください）"
+            If VarType(v) = vbString Then If Len(v) = 0 Then v = Empty
+            ' A row without a key is not read.
+            If Not IsEmpty(v) Then
+                RequireCell VarType(v) = vbDouble Or VarType(v) = vbString, body.Cells(r, 1), "鍵（1 列目）は数値か文字列です"
+                RequireCell Not keys.Exists(TypeName(v) & "|" & CStr(v)), body.Cells(r, 1), "鍵 " & CStr(v) & " が重複しています"
+                keys.Add TypeName(v) & "|" & CStr(v), True
+                n = n + 1
+                For c = 1 To UBound(data, 2)
+                    v = data(r, c)
+                    RequireCell Not IsError(v), body.Cells(r, c), "エラー値は使えません（数式の結果を確かめてください）"
+                    If VarType(v) = vbString Then If Len(v) = 0 Then v = Empty
+                    If Not IsEmpty(v) Then
+                        Select Case VarType(v)
+                            Case vbDouble: kind = "Number"
+                            Case vbBoolean: kind = "Bool"
+                            Case Else: kind = "Text"
+                        End Select
+                        RequireCell kinds(names(c - 1)) = "" Or kinds(names(c - 1)) = kind, body.Cells(r, c), "列 " & names(c - 1) & " の値の種類がそろっていません（数値・文字列・TRUE / FALSE のどれかにそろえてください）"
+                        kinds(names(c - 1)) = kind
+                    End If
+                    kept(n, c) = v
+                Next
+            End If
+        Next
+    End If
+    ' PickRow draws rows by the Weight column.
+    If index.Exists("Weight") And n > 0 Then
+        weight = index("Weight")
+        For r = 1 To UBound(data, 1)
+            v = data(r, 1)
+            If VarType(v) = vbString Then If Len(v) = 0 Then v = Empty
+            If Not IsEmpty(v) Then
+                v = data(r, weight)
+                If VarType(v) = vbString Then If Len(v) = 0 Then v = Empty
+                RequireCell IsEmpty(v) Or VarType(v) = vbDouble, body.Cells(r, weight), "Weight は 0 以上の数値です"
+                If Not IsEmpty(v) Then
+                    RequireCell v >= 0, body.Cells(r, weight), "Weight は 0 以上の数値です"
+                    sum = sum + v
+                End If
+            End If
+        Next
+    End If
+    Set entry = Dict()
+    entry.Add "Names", names
+    entry.Add "Index", index
+    entry.Add "Kinds", kinds
+    entry.Add "Rows", n
+    entry.Add "WeightSum", sum
+    If n > 0 Then
+        ' Only the rows read, in table order.
+        ReDim data(1 To n, 1 To UBound(kept, 2))
+        For r = 1 To n
+            For c = 1 To UBound(kept, 2)
+                data(r, c) = kept(r, c)
+            Next
+        Next
+        entry.Add "Data", data
+    Else
+        entry.Add "Data", Empty
+    End If
+    Set FunctionTable = entry
+End Function
+
+' Lookup, LookupFloor and PickRow: Target a variable, Value <table>.<column>; Lookup and
+' LookupFloor take the key in X and the key column in Y (blank: the first column).
+Private Sub CheckTableAction(ByVal row As Object)
+    Dim act As String, parts As Variant, tbl As Object, kind As String, keyColumn As String, keyKind As String, v As Variant, target As String
+    act = row("Action")
+    target = IdField(row, "Target")
+    RequireAt Variables.Exists(target), row, "Target", "Variables の GameVariables に宣言されていない変数です"
+    If Variables(target)("Scope") = "Actor" Then RequireAt Not IsEmpty(row("Source")), row, "Target", target & " は Scope が Actor の変数なので、Source のあるルールでだけ使えます"
+    v = row("Value")
+    RequireAt VarType(v) = vbString, row, "Value", act & " の Value は <表名>.<列名> です（Functions シートの表）"
+    parts = Split(v, ".")
+    RequireAt UBound(parts) = 1, row, "Value", act & " の Value は <表名>.<列名> です（Functions シートの表）"
+    RequireAt FunctionTables.Exists(parts(0)), row, "Value", parts(0) & " は Functions シートにない表です"
+    Set tbl = FunctionTables(parts(0))
+    RequireAt tbl("Kinds").Exists(parts(1)), row, "Value", parts(1) & " は表 " & parts(0) & " の列にありません"
+    kind = tbl("Kinds")(parts(1))
+    RequireAt kind = "" Or kind = Variables(target)("Type"), row, "Target", parts(0) & "." & parts(1) & " の値は " & kind & " なので、Target は " & kind & " 型の変数にしてください"
+    If act = "PickRow" Then
+        RequireAt IsEmpty(row("X")) And IsEmpty(row("Y")), row, "X", "PickRow の X と Y は空欄です（Weight の列の重みで行を選びます）"
+        RequireAt tbl("Index").Exists("Weight"), row, "Value", "表 " & parts(0) & " に Weight の列（重み）がないので、PickRow で引けません"
+        RequireAt tbl("WeightSum") > 0, row, "Value", "表 " & parts(0) & " の Weight の合計が 0 なので、行を選べません"
+        Exit Sub
+    End If
+    keyColumn = tbl("Names")(0)
+    If Not IsEmpty(row("Y")) Then
+        RequireAt VarType(row("Y")) = vbString, row, "Y", "Y は鍵を探す列の名前です（空欄なら 1 列目）"
+        RequireAt tbl("Kinds").Exists(row("Y")), row, "Y", row("Y") & " は表 " & parts(0) & " の列にありません"
+        keyColumn = row("Y")
+    End If
+    keyKind = tbl("Kinds")(keyColumn)
+    If act = "LookupFloor" Then RequireAt keyKind = "Number" Or keyKind = "", row, IIf(IsEmpty(row("Y")), "Value", "Y"), "LookupFloor の鍵の列（" & keyColumn & "）は数値の列にしてください"
+    If act = "LookupFloor" Then keyKind = "Number"
+    v = row("X")
+    RequireAt Not IsEmpty(v), row, "X", act & " には X（探す鍵）が必要です"
+    If IsVarRef(v) Then
+        If keyKind <> "" Then RequireAt RefType(row, "X", Not IsEmpty(row("Source"))) = keyKind, row, "X", "鍵の列 " & keyColumn & " は " & keyKind & " なので、X の変数も " & keyKind & " 型にしてください"
+        RefType row, "X", Not IsEmpty(row("Source"))
+    ElseIf keyKind = "Number" Then
+        RequireAt VarType(v) = vbDouble, row, "X", "鍵の列 " & keyColumn & " は数値なので、X も数値にしてください"
+    ElseIf keyKind = "Bool" Then
+        RequireAt VarType(v) = vbBoolean, row, "X", "鍵の列 " & keyColumn & " は TRUE / FALSE なので、X も TRUE か FALSE にしてください"
+    Else
+        RequireAt VarType(v) <> vbBoolean, row, "X", "鍵の列 " & keyColumn & " は文字列なので、X も文字列にしてください"
+        ' A number typed as a text key is compared as text.
+        If keyKind = "Text" Then row("X") = CStr(v)
+    End If
+End Sub
+
 Private Sub LoadLabels()
     Dim row As Object, id As String
     Set SceneLabels = Dict()
@@ -796,6 +968,8 @@ Private Sub CheckPlace(ByVal row As Object, ByVal column As String)
     Dim v As Variant
     v = row(column)
     If IsEmpty(v) Or VarType(v) = vbDouble Then Exit Sub
+    ' A key and a key column, checked with the table.
+    If IsOneOf(row("Action"), TableActions) Then Exit Sub
     RequireAt IsOneOf(row("Action"), "MoveTo|Spawn") And VarType(v) = vbString, row, column, column & " は数値か空欄です（MoveTo と Spawn では Mouse.X・Mouse.Y・Var.<変数名> も書けます）"
     If IsVarRef(v) Then
         RequireAt RefType(row, column, Not IsEmpty(row("Source"))) = "Number", row, column, column & " に書く変数は Number 型にしてください"
@@ -815,7 +989,9 @@ Private Sub FindMouseScenes()
         scene = Rules(key)(1)("SceneID")
         If Rules(key)(1)("Event") = "OnClick" Then MouseScenes(scene) = True
         For Each row In Rules(key)
-            If Left$(CStr(row("X")), 6) = "Mouse." Or Left$(CStr(row("Y")), 6) = "Mouse." Then MouseScenes(scene) = True
+            If IsOneOf(row("Action"), "MoveTo|Spawn") Then
+                If Left$(CStr(row("X")), 6) = "Mouse." Or Left$(CStr(row("Y")), 6) = "Mouse." Then MouseScenes(scene) = True
+            End If
         Next
         If RuleConditions.Exists(key) Then
             For Each row In RuleConditions(key)
@@ -1048,6 +1224,8 @@ Private Sub CheckRuleArguments(ByVal row As Object)
         Case "Win", "GameOver"
             ' The scene Confirm goes on to after the end; blank retries.
             If Not IsEmpty(row("Target")) Then RequireAt Scenes.Exists(IdField(row, "Target")), row, "Target", "Settings の SceneSettings にない SceneID です（空欄なら Confirm でやり直します）"
+        Case "Lookup", "LookupFloor", "PickRow"
+            CheckTableAction row
         Case "ShowDialogue"
             RequireAt IsEmpty(row("Target")), row, "Target", "ShowDialogue の Target は空欄です（LineID は Value に書きます）"
             RequireAt DialogueLines.Exists(IdField(row, "Value")), row, "Value", "UI の Dialogues にない LineID です"

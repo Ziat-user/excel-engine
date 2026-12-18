@@ -5,6 +5,8 @@ Option Explicit
 ' with that Tag, as Self. Conditions are checked once, then every row runs in Order.
 ' Destroy and Spawn are reserved and take effect at the commit of the step.
 Private Const MaxActionsPerStep As Long = 256
+' Lines of one section of the debug panel.
+Public Const DebugLimit As Long = 40
 Private byEvent As Object          ' event -> Collection of RuleIDs of this scene
 Private values As Object           ' variable -> value
 Private flags As Object            ' flag -> True while set
@@ -858,7 +860,80 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
         Case "SaveGame": SaveSlot CStr(row("Target"))
         Case "LoadGame": If Len(PendingLoad) = 0 Then PendingLoad = row("Target")
         Case "DeleteSave": DeleteSlot CStr(row("Target"))
+        Case "Lookup", "LookupFloor", "PickRow": LookUp row, self
     End Select
+End Sub
+
+' Lookup, LookupFloor and PickRow read one value of a Functions table into a variable
+' (docs/段階11計画.md section 6.2). A key with no row only warns; the variable stays.
+Private Sub LookUp(ByVal row As Object, ByVal self As Long)
+    Dim parts As Variant, tbl As Object, data As Variant, r As Long, found As Long, keyColumn As Long, key As Variant
+    Dim v As Variant, best As Double, lowest As Long, total As Double, pick As Double, weight As Long, name As String, store As Object
+    parts = Split(row("Value"), ".")
+    Set tbl = FunctionTables(parts(0))
+    name = row("Target")
+    If tbl("Rows") > 0 Then
+        data = tbl("Data")
+        Select Case row("Action")
+            Case "PickRow"
+                weight = tbl("Index")("Weight")
+                pick = NextRandom() * tbl("WeightSum")
+                For r = 1 To tbl("Rows")
+                    If Not IsEmpty(data(r, weight)) Then
+                        If data(r, weight) > 0 Then
+                            total = total + data(r, weight)
+                            found = r
+                            If pick < total Then Exit For
+                        End If
+                    End If
+                Next
+            Case Else
+                keyColumn = 1
+                If Not IsEmpty(row("Y")) Then keyColumn = tbl("Index")(row("Y"))
+                key = Resolved(row("X"), self, 0)
+                For r = 1 To tbl("Rows")
+                    v = data(r, keyColumn)
+                    If row("Action") = "Lookup" Then
+                        If VarType(v) = VarType(key) Then
+                            If v = key Then
+                                found = r
+                                Exit For
+                            End If
+                        End If
+                    ElseIf VarType(v) = vbDouble Then
+                        ' The largest key at or below, the first of equals; else the smallest.
+                        If v <= key And (found = 0 Or v > best) Then
+                            found = r
+                            best = v
+                        End If
+                        If lowest = 0 Then
+                            lowest = r
+                        ElseIf v < data(lowest, keyColumn) Then
+                            lowest = r
+                        End If
+                    End If
+                Next
+                If found = 0 Then found = lowest
+        End Select
+    End If
+    If found = 0 Then
+        If row("Action") = "PickRow" Then
+            ShowStatus "警告：表 " & parts(0) & " に引ける行がないので " & name & " は変わりません"
+        Else
+            ShowStatus "警告：表 " & parts(0) & " に鍵 " & CStr(key) & " の行がないので " & name & " は変わりません"
+        End If
+        Exit Sub
+    End If
+    v = data(found, tbl("Index")(parts(1)))
+    Select Case DataLoader.Variables(name)("Type")
+        Case "Number": If IsEmpty(v) Then v = 0#
+        Case "Bool": If IsEmpty(v) Then v = False
+        Case Else: v = CStr(v)
+    End Select
+    Set store = VarStore(name, self)
+    store(name) = v
+    If DataLoader.Variables(name)("Scope") = "Persistent" Then KeepValue name, store(name)
+    HudDirty = True
 End Sub
 
 ' X or Y of MoveTo and Spawn: a number, or the cell under the mouse, or a Number variable.
@@ -1007,6 +1082,104 @@ End Sub
 
 Private Function Nz(ByVal v As Variant) As Double
     If Not IsEmpty(v) Then Nz = v
+End Function
+
+' --- The debug panel (docs/段階11計画.md section 5.3) -------------------------------------------
+
+' Each line is Array(kind, four cells): kind "head" starts a section, "body" is a line of it.
+' A section shows DebugLimit lines, then how many more there are.
+Public Function DebugRows() As Collection
+    Dim out As Collection, key As Variant, n As Long, i As Long, k As Long, order() As Long, moved As Long, text As String
+    Set out = New Collection
+    out.Add Array("head", "状態", "", "", "")
+    out.Add Array("body", "シーン", sceneNow, sceneMode, "")
+    out.Add Array("body", "ステップ", CStr(StepCount), "", "")
+    out.Add Array("body", "乱数の種", CStr(RunSeed), "", "")
+    out.Add Array("body", "カメラ", Shown(CamLeft) & ", " & Shown(CamTop), "左上の端", "")
+    If paused Then out.Add Array("body", "一時停止", "TRUE", "", "")
+    If Len(lineNow) > 0 Then out.Add Array("body", "会話", lineNow, "", "")
+    out.Add Array("head", "変数", "値", "Scope", "")
+    n = 0
+    If Not values Is Nothing Then
+        For Each key In DataLoader.Variables.Keys
+            If values.Exists(key) Then AddCapped out, n, Array("body", CStr(key), Shown(values(key)), CStr(DataLoader.Variables(key)("Scope")), "")
+        Next
+    End If
+    AddRest out, n
+    out.Add Array("head", "フラグ", "", "", "")
+    n = 0
+    If Not flags Is Nothing Then
+        For Each key In flags.Keys
+            AddCapped out, n, Array("body", CStr(key), "TRUE", "", "")
+        Next
+    End If
+    AddRest out, n
+    out.Add Array("head", "タイマー", "残り", "持ち主", "")
+    n = 0
+    If Not timers Is Nothing Then
+        For Each key In timers.Keys
+            AddCapped out, n, Array("body", CStr(key), Shown(timers(key)), "シーン", "")
+        Next
+    End If
+    For i = 1 To ActorCount
+        If Actors(i).Alive Then
+            For Each key In Actors(i).Timers.Keys
+                AddCapped out, n, Array("body", CStr(key), Shown(Actors(i).Timers(key)), Actors(i).ID, "")
+            Next
+        End If
+    Next
+    AddRest out, n
+    out.Add Array("head", "個体", "Tag", "X, Y / VX, VY", "HP・Active・変数")
+    ' SortOrder, ties in table order: an insertion sort keeps equal ones in place.
+    If ActorCount > 0 Then
+        ReDim order(1 To ActorCount)
+        For i = 1 To ActorCount
+            order(i) = i
+        Next
+        For i = 2 To ActorCount
+            moved = order(i)
+            k = i - 1
+            Do While k >= 1
+                If Actors(order(k)).SortOrder <= Actors(moved).SortOrder Then Exit Do
+                order(k + 1) = order(k)
+                k = k - 1
+            Loop
+            order(k + 1) = moved
+        Next
+    End If
+    n = 0
+    For k = 1 To ActorCount
+        i = order(k)
+        ' Placed actors, inactive ones too, and the Spawn slots in use; not the removed.
+        If Not Actors(i).Destroyed And (Actors(i).Alive Or Not Actors(i).Pooled) Then
+            text = ""
+            If Actors(i).HasHealth Then text = "HP " & Shown(Actors(i).HP) & "  "
+            text = text & IIf(Actors(i).Alive, "Active", "無効")
+            For Each key In Actors(i).Locals.Keys
+                text = text & "  " & key & "=" & Shown(Actors(i).Locals(key))
+            Next
+            AddCapped out, n, Array("body", Actors(i).ID, Actors(i).Tag, Shown(Actors(i).X) & ", " & Shown(Actors(i).Y) & " / " & Shown(Actors(i).VX) & ", " & Shown(Actors(i).VY), text)
+        End If
+    Next
+    AddRest out, n
+    Set DebugRows = out
+End Function
+
+Private Sub AddCapped(ByVal out As Collection, ByRef n As Long, ByVal line As Variant)
+    n = n + 1
+    If n <= DebugLimit Then out.Add line
+End Sub
+
+Private Sub AddRest(ByVal out As Collection, ByVal n As Long)
+    If n > DebugLimit Then out.Add Array("body", "ほか " & (n - DebugLimit) & " 件", "", "", "")
+End Sub
+
+Private Function Shown(ByVal v As Variant) As String
+    Select Case VarType(v)
+        Case vbBoolean: Shown = IIf(v, "TRUE", "FALSE")
+        Case vbDouble, vbSingle, vbLong, vbInteger: Shown = CStr(Round(v, 3))
+        Case Else: Shown = CStr(v)
+    End Select
 End Function
 
 ' --- For the HUD and tests ----------------------------------------------------------------------

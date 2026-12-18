@@ -87,7 +87,7 @@ Private Sub AddRules()
     AddLine "title", "1. 編集の約束"
     AddLine "body", "このブックは Excel Engine 2.0 の作品の定義です。値を編集してエンジンに読み込むと、そのまま遊べます。"
     AddLine "body", "見出しの行、表の名前、列の順は変えないでください。行を足すときは表のすぐ下に書くと表が広がります。空の行は無視されます。"
-    AddLine "body", "数式とエラー値は使えません。値を入力してください。数値は数値、TRUE と FALSE は論理値で入れます。"
+    AddLine "body", "数式とエラー値は使えません（Functions シートの表だけは数式を使えます）。値を入力してください。数値は数値、TRUE と FALSE は論理値で入れます。"
     AddLine "body", "ID・Tag・変数名・フラグ名・タイマー名は、半角英字で始まり英数字と _ だけの 64 文字以内です。大文字と小文字を区別します。"
     AddLine "body", "座標はマス単位で、個体の中心を表します。X は右へ、Y は下へ増えます。速さはマス毎秒、時間はミリ秒です。"
     AddLine "body", "1 つのシーンに置ける個体は、Spawn の枠（Prefabs の Types の PoolSize）と合わせて 128 個までです。"
@@ -110,6 +110,7 @@ Private Sub AddTables()
         AddLine "body", parts(0), parts(1), names, TableText(CStr(entry))
     Next
     AddLine "body", "Map_<SceneID>", "Map_<SceneID>", "X01, X02, …", "任意。シーンごとのタイルマップ。シート名と表の名前を同じにし、列は X01 から WorldW 個、行は WorldH 行。セルに Assets の Tiles の TileCode を書く。空欄はタイルなし"
+    AddLine "body", "Functions", "（表の名前は自由）", "1 列目が鍵、2 列目から値", "任意。レベル表やドロップ表。Excel のテーブルを 5 行目から下に置き、テーブル名を英字で始まる ID にする。1 列目の鍵（数値か文字列）は表の中で一意。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえる。数式を使ってよく、エンジンは Play したときの計算結果を読む。ルールの Lookup・LookupFloor・PickRow で引く。PickRow で引く表には Weight の列（0 以上の重み）を置く"
     Gap
 End Sub
 
@@ -256,6 +257,9 @@ Private Function ActionText(ByVal name As String) As Variant
         Case "SaveGame": ActionText = Array("スロット名", "", "", "今のシーン、Game と Scene の変数、フラグ、タイマー、置いた個体の位置・HP などを SaveData に書く")
         Case "LoadGame": ActionText = Array("スロット名", "", "", "ステップの終わりに、セーブの状態から始める（OnStart は起きない）。なければ警告だけ")
         Case "DeleteSave": ActionText = Array("スロット名", "", "", "セーブを消す")
+        Case "Lookup": ActionText = Array("変数名", "<表名>.<列名>（Functions の表）", "X が鍵（値か Var.<変数名>）、Y が鍵を探す列（空欄なら 1 列目）", "鍵の一致する行の、その列の値を変数に入れる。行がなければ警告だけ")
+        Case "LookupFloor": ActionText = Array("変数名", "<表名>.<列名>（Functions の表）", "X が数値の鍵（値か Var.<変数名>）、Y が鍵を探す数値の列（空欄なら 1 列目）", "鍵が X 以下で最も大きい行（なければ最も小さい行）の値を入れる。経験値からレベルなど")
+        Case "PickRow": ActionText = Array("変数名", "<表名>.<列名>（Functions の表）", "", "表の Weight の列の重みで行を 1 つ乱数で選び、その列の値を入れる。ドロップ表")
     End Select
 End Function
 
@@ -334,4 +338,7 @@ Private Sub AddExamples()
     AddLine "body", "ハイスコア", "Variables に Best（Number、Persistent）。OnAfterUpdate（条件 Var.Score GT Var.Best）→ SetVariable Best Var.Score"
     AddLine "body", "マスをクリックして置く", "OnClick（条件 Count.Tower LT 5）→ Spawn Tower（X Mouse.X、Y Mouse.Y）"
     AddLine "body", "敵をクリックして倒す", "OnClick（Source Enemy）→ Damage Self 1"
+    AddLine "body", "レベルアップ", "Functions に表 Levels（Level, NeedExp。NeedExp は数式でもよい）。OnAfterUpdate → LookupFloor Level Levels.Level（X Var.EXP、Y NeedExp）"
+    AddLine "body", "レベルごとの最大 HP", "Lookup MaxHP Levels.MaxHP（X Var.Level）"
+    AddLine "body", "ランダムドロップの表", "Functions に表 Drops（ItemID, Weight, Gold）。OnDestroy（Source Enemy）→ PickRow Gain Drops.Gold、AddVariable Gold Var.Gain"
 End Sub

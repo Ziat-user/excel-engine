@@ -237,3 +237,17 @@ Public Function AddButton(ByVal sh As Worksheet, ByVal area As Range, ByVal capt
     shp.OnAction = macro
     Set AddButton = shp
 End Function
+
+' A short fingerprint of a long text, to tell whether something changed.
+Public Function Checksum(ByVal text As String) As String
+    Dim i As Long, a As Double, b As Double, code As Long
+    For i = 1 To Len(text)
+        code = AscW(Mid$(text, i, 1))
+        If code < 0 Then code = code + 65536
+        a = a * 31 + code
+        a = a - Int(a / 2147483647#) * 2147483647#
+        b = b * 131 + code
+        b = b - Int(b / 1000000007#) * 1000000007#
+    Next
+    Checksum = Len(text) & "." & a & "." & b
+End Function
