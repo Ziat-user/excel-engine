@@ -29,14 +29,15 @@
 | Animation・Clips | AnimID, FrameIndex, SpriteID, DurationMs | AnimID ごとに、FrameIndex 1 から順に繰り返します。 |
 | UI・Labels | SceneID, Title, Goal | Title は Home のボタン名、Goal は画面に出す目標です。 |
 | UI・HUD | SceneID, Slot, Label, Variable, MaxVariable | プレイ中に右に出す変数です。MaxVariable を書くとゲージになります。 |
-| UI・Dialogues | LineID, Speaker, Text, NextID | 会話の台詞です。NextID が空なら会話が終わります。 |
-| UI・Choices | LineID, Order, ChoiceID, Label, NextID | 台詞の選択肢です。選ぶと NextID へ進み、OnChoice が発火します。<br>選択肢を付ける台詞は、Dialogues の NextID を空欄にします。 |
+| UI・Dialogues | LineID, Speaker, Text, NextID | 会話の台詞です。NextID が空なら会話が終わります。<br>Text に `{Var.<変数名>}` と書くと、表示するときの変数の値になります（Scope が Actor の変数は書けません）。 |
+| UI・Choices | LineID, Order, ChoiceID, Label, NextID | 台詞の選択肢です。選ぶと NextID へ進み、OnChoice が発火します。<br>選択肢を付ける台詞は、Dialogues の NextID を空欄にします。Label にも `{Var.<変数名>}` を書けます。 |
 | Scripts・Rules | RuleID, SceneID, Order, Event, Source, Action, Target, Value, X, Y | 第 4 節 |
 | Scripts・Conditions | RuleID, Left, Op, Right | 第 4 節 |
-| Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene / Actor です（第 5 節）。 |
-| Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait などです。キーは Left・Right・Up・Down・Space・Enter・A〜Z・0〜9 などです。 |
+| Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene / Actor / Persistent です（第 5 節）。 |
+| Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait・Pause などです。キーは Left・Right・Up・Down・Space・Enter・Escape・A〜Z・0〜9 などと、マウスの左ボタン `MouseLeft`（ビューの上で押したときだけ）です。 |
 | Map_&lt;SceneID&gt;・Map_&lt;SceneID&gt; | X01〜X&lt;WorldW&gt; | 任意で、シーンごとのタイルマップです。シート名と表の名前を同じにします。<br>行数は WorldH、列数は WorldW にそろえ、セルに TileCode を書きます。 |
 | Debug・PlayLog、Profiler・Measurements | | エンジンが書きます。書き出し・読み込みの対象外です。 |
+| SaveData・Saves | Slot, Kind, Name, Value | セーブと Persistent の変数です。エンジンが 1 行に 1 つの値を書きます（第 5 節）。書き出し・読み込みの対象外です。行を消すと、そのセーブや値は消えます。 |
 
 ## 3. 部品
 
@@ -92,6 +93,8 @@
 | OnTimer | SetTimer のタイマーが満了したとき | 条件 `Timer` でタイマー名を見る |
 | OnDestroy | Source の個体が消える直前 | |
 | OnAnimEnd | Source の個体の PlayAnimOnce のクリップが最後のコマを見せ終えたとき（Source が要る。ステップの初め、ほかのイベントより前） | 条件 `Anim` で AnimID を見る |
+| OnPause | 一時停止したとき（Pause のキーか命令。Source は空欄） | |
+| OnClick | ビューの上でマウスの左ボタンを押したとき。Source がなければ 1 回、あれば押した点が絵に入るその Tag の個体ごと（会話と一時停止の間は起きない） | Self は押された個体 |
 
 - **Exit**：離れた時点で 2 つとも生きているときだけ起きます。消えたことで離れたときは OnDestroy を使います。OnCollisionEnter・OnCollisionExit は Turn のシーンでは使えません。
 - **タイルに触れる**：Realtime では、固くないタイルはマスに重なったとき、固いタイルは面に接したとき（上に立つ、横や下から当たる。跳ね返ってステップの終わりに離れていても数える）です。Trigger のように固いタイルに重なれる個体は、重なっていれば触れています。Turn では、個体の中心があるマスです。同じ Tag のタイルが並んでいても、そこを歩く間に OnTileEnter は 1 回だけ起きます。
@@ -109,9 +112,9 @@
 | SetVelocity / AddVelocity | Self / Other / Spawned | | VX, VY（Realtime だけ） |
 | Launch | Self / Other / Spawned | | X が速さ、Y が角度（度。0 が右、90 が下、-90 が上） |
 | Aim | Self / Other / Spawned | 狙う Tag | X が速さ、Y がずらす角度。最も近い生きている個体へ飛ばす。いなければ何もしない |
-| MoveTo | Self / Other | | 座標（Turn は整数） |
+| MoveTo | Self / Other | | 座標（Turn は整数）。`Mouse.X`・`Mouse.Y`・`Var.<Number の変数>` も書ける |
 | Jump | Self | 初速 | |
-| Spawn | PrefabID | 向きへの速さ（空欄ならひな型の VX, VY） | Self からの相対位置（Source がなければ絶対座標） |
+| Spawn | PrefabID | 向きへの速さ（空欄ならひな型の VX, VY） | Self からの相対位置（Source がなければ絶対座標）。`Mouse.X`・`Mouse.Y`・`Var.` は常に絶対座標 |
 | Destroy | Self / Other / ObjectID | | |
 | SetActive | ObjectID | TRUE / FALSE | |
 | Damage | Self / Other | 減らす HP（0 以下で消える） | |
@@ -132,7 +135,9 @@
 | ShowDialogue | | LineID | |
 | SetTimer / CancelTimer | タイマー名、または `Self.<名前>`（Self のタイマー。Source が要る） | Realtime はミリ秒、Turn はターン数 / 空欄 | |
 | LoadScene | SceneID | | |
-| Win / GameOver | | | |
+| Win / GameOver | 空欄か SceneID | | |
+| Pause / Resume / Retry | | | |
+| SaveGame / LoadGame / DeleteSave | スロット名 | | |
 
 - **Spawned**：同じルールの、それより前の行で Spawn した個体です。Spawn の行がないルールでは使えません。枠がなく Spawn できなかったときは、何もしません。
 - **Var.<変数名>**：SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText・PopText の Value と、条件の Right に書くと、その時点の変数の値を使います。数値が要る場所には Number の変数、SetVariable には Target と同じ型の変数を書きます。Damage・Heal・Jump・SetTimer は、値が 0 以下なら何もしません。
@@ -142,6 +147,9 @@
 - **粒**：Burst の粒は乱数の向きへ、Y の半分から Y の速さで 500 ミリ秒飛んで消えます。同時に 64 個までです。シーンの乱数を使うので、Seed を決めれば毎回同じに飛びます。
 - **カメラの命令**：SetCameraTarget は CameraMode が Fixed のシーンでも、その個体を追わせます。Retry と LoadScene で表の設定に戻ります。追う個体が消えると、カメラはその場で止まります（同じ枠にまた Spawn しても追いません）。FadeOut は今の明るさから黒へ（途中からでも Value のミリ秒かけて）、FadeIn は黒から明るさへ、ビューだけを覆います。暗転、浮かぶ文字、粒、BGM のフェードは、会話の間も進みます。新しいシーンは覆いなしで始まるので、暗転から移った先では OnStart に FadeIn を書きます。
 - **音量**：SetVolume の音量は LoadScene では続き、Play・Retry で Audio の表の値に戻ります。同じ SE は 3 つまで重ねて鳴り、4 つ目は最も古い音を鳴らし直します。FadeBGM の途中で PlayBGM・StopBGM・FadeBGM、またはその BGM の SetVolume があると、そちらが勝ちます。FadeBGM が変えるのは鳴っている BGM の音量だけで、鳴らし直すと表（または SetVolume）の音量に戻ります。鳴り終えた BGM には何もしません。
+- **一時停止**：Pause（命令はステップの終わり）で世界のすべて（物理、ルール、タイマー、暗転や粒）が止まり、OnPause が起きます。BGM は鳴り続けます。OnPause の ShowDialogue で開いた会話は動き、OnChoice から Resume・Retry・SaveGame などを使えます。Resume と Pause のキーで再開し、開いていた会話は閉じます。世界の会話が開いている間は、Pause のキーは効きません。
+- **クリアとゲームオーバーの後**：シーンに Confirm のキーがあれば、メッセージに 2 行目（`Enter：次へ` など）を出し、Confirm で Target のシーンへ移ります（Game の変数とフラグは持ち越し）。Target が空欄ならそのシーンをやり直します。終わったときに押していた Confirm は、一度離すまで効きません。
+- **セーブ**：SaveGame はシーン、Scope が Game と Scene の変数、フラグ、シーンのタイマー、表に置いた個体（消えたか、Active、位置、速度、向き、HP、Actor の変数）を SaveData に書きます。Spawn した個体、個体のタイマー、アニメーションの途中、カメラ、音は保存しません。LoadGame はステップの終わりにそのシーンを組み立て、保存した値を書き戻します。OnStart は起きません。ロードの後の Retry は、同じセーブからやり直します。スロットがなければ警告だけです。条件 `Saved.<スロット名>` でセーブがあるかを見られます。エンジンはブックを保存しないので、遊び終えたら Excel でブックを保存してください。
 - **個体のタイマー**：`Self.<名前>` のタイマーは個体ごとに数え、満了すると、その個体を Self として OnTimer を起こします（条件は `Timer EQ Self.<名前>`）。個体が消えると、そのタイマーも消えます。
 
 ### 4.3 条件
@@ -152,6 +160,8 @@
   - タイマーの残り：`Timer.<名前>` `Self.Timer.<名前>`（ミリ秒、Turn はターン。動いていなければ 0）
   - イベント：`Action` `Timer` `Choice` `TileTag` `Anim`（OnAnimEnd だけ）、`Side`（Self のどの面が Other に触れたか：Top / Bottom / Left / Right。OnCollisionEnter・OnTriggerEnter・OnInteract）
   - 乱数：`Random`（評価するたびに 1〜100 の整数。`Random LE 30` は 30%）
+  - マウス：`Mouse.X` `Mouse.Y`（マウスのあるマスの整数の座標。ビューの外では最後にいたマス）`Mouse.InView`（TRUE / FALSE）
+  - セーブ：`Saved.<スロット名>`（TRUE / FALSE）
 - **Op**：`EQ` `NE` `LT` `LE` `GT` `GE`
 - **Right**：比べる値です。`Var.<変数名>` で、Left と同じ型の変数と比べられます。接触のイベントでは `Other.Var.<変数名>` も書けます。
 
@@ -164,7 +174,9 @@
   - Home からの Play はいつも新しいゲームです。
   - LoadScene では、Scope が Game の変数とフラグを持ち越し、Scene の変数を Initial に戻します。
   - Scope が Actor の変数は、個体ごとに 1 つずつ値を持ち、シーンの開始と Spawn で Initial になります。Source のあるルールの `Var.<名前>` は Self の値です。Source のないルールと HUD では使えません。
-  - Retry は、そのシーンに入ったときの状態に戻します。
+  - Scope が Persistent の変数は、Play・Retry・LoadScene で戻らず、遊び終えたときと SaveGame で SaveData に書かれ、次の Play で読まれます（ハイスコア）。セーブには入りません。
+  - Retry は、そのシーンに入ったときの状態に戻します。Persistent の変数は戻しません。
+- **マウス**：OnClick・`MouseLeft`・`Mouse.` を使うシーンでは、プレイ中に Game シートを保護して、セルを選べないようにします。右ボタンは使えません。
 
 ## 6. 書き出しと読み込み
 

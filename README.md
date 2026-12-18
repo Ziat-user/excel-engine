@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。2.0 はタグ `v2.0` で完成しました。2.0 の計画は [v2 実装計画](docs/v2実装計画.md)、その後の拡張は [拡張計画](docs/拡張計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 9）
+## 現在の状態（段階 10）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には次のものがあります。
 
@@ -63,6 +63,15 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **カメラ** — Camera 部品の LeadX（向いている側を先に見せる）と DeadW・DeadH（小さく動く間は止まる）、SetCameraTarget、FadeOut・FadeIn の暗転。
 - **音声** — 同じ SE を 3 つまで重ねて鳴らし、SetVolume と FadeBGM で音量を変えます。
 - テンプレートに、爆発と粒と得点の文字（TopDownShooter）、先を見るカメラと回るコインと被弾の点滅（Platformer）、洞くつに入るときの暗転（DungeonRPG）が入りました。
+
+段階 10（[計画](docs/段階10計画.md)）で、ゲームとしての流れを整えました。
+
+- **一時停止とメニュー** — Bindings の `Pause` のキー（または命令 Pause）で世界が止まり、OnPause でメニューの会話を開けます。選択肢から Resume・Retry・SaveGame などを使えます。会話の Text と選択肢の Label に `{Var.<変数名>}` を書くと、その値を表示します（ステータス画面）。
+- **クリアの後** — Confirm のキーがあるシーンでは、クリアやゲームオーバーの後に Confirm で、Win・GameOver の Target のシーンへ進むか、やり直します。
+- **セーブとロード** — SaveGame・LoadGame・DeleteSave と条件 `Saved.<スロット名>`。シーン、変数、フラグ、タイマー、置いた個体の状態を SaveData シートに書きます。ブックを保存すれば、次に開いたときも続きから遊べます。
+- **ハイスコア** — Variables の Scope `Persistent` の変数は、遊び終えても SaveData に残ります。
+- **マウス** — 左ボタンの OnClick（Source で押された個体を Self に）、条件 `Mouse.X`・`Mouse.Y`・`Mouse.InView`、キー `MouseLeft`。MoveTo と Spawn の X・Y に `Mouse.X`・`Mouse.Y`・`Var.<変数名>` を書けます。
+- テンプレートに、一時停止のメニューとハイスコア（Platformer・TopDownShooter）、ハイスコア（Breakout）、セーブとロードとステータスのメニュー（DungeonRPG）が入りました。
 
 1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の書き方は [表の仕様](docs/TABLES.md) にまとめています。1.0 の表とは互換がありません。
 
