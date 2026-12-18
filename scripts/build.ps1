@@ -197,6 +197,8 @@ try {
     $excel.Run("'$($wb.Name)'!RefreshHome")
     $excel.Run("'$($wb.Name)'!WriteCopilotGuide")
     $homeTab.Activate()
+    # Keep the Office user name out of the committed workbook.
+    $wb.RemovePersonalInformation = $true
     $wb.SaveAs($target,52)
     $wb.Close($false)
 } finally {

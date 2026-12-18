@@ -191,6 +191,8 @@ Private Sub SaveDefinitions(ByVal path As String)
     Next
     DropReferences book
     book.Worksheets(1).Activate
+    ' No author or last editor: the file is meant to be passed on (and templates/ is shared).
+    book.RemovePersonalInformation = True
     book.SaveAs path, 51
     GoTo cleanup
 failed:
