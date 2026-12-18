@@ -197,8 +197,6 @@ try {
     $excel.Run("'$($wb.Name)'!RefreshHome")
     $excel.Run("'$($wb.Name)'!WriteCopilotGuide")
     $homeTab.Activate()
-    # Keep the Office user name out of the committed workbook.
-    $wb.RemovePersonalInformation = $true
     $wb.SaveAs($target,52)
     $wb.Close($false)
 } finally {
@@ -209,3 +207,18 @@ try {
         Remove-Item -LiteralPath $temp -Recurse -Force
     }
 }
+# Keep the Office user name out of the committed workbook. RemovePersonalInformation would
+# do it, but a macro workbook with it set warns on every save, also SaveCopyAs in the tests.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::Open($target, 'Update')
+try {
+    $entry = $zip.GetEntry('docProps/core.xml')
+    $reader = New-Object IO.StreamReader $entry.Open()
+    $core = $reader.ReadToEnd()
+    $reader.Dispose()
+    $core = $core -replace '<dc:creator>[^<]*</dc:creator>', '<dc:creator></dc:creator>' -replace '<cp:lastModifiedBy>[^<]*</cp:lastModifiedBy>', '<cp:lastModifiedBy></cp:lastModifiedBy>'
+    $entry.Delete()
+    $writer = New-Object IO.StreamWriter ($zip.CreateEntry('docProps/core.xml').Open()), (New-Object Text.UTF8Encoding $false)
+    $writer.Write($core)
+    $writer.Dispose()
+} finally { $zip.Dispose() }
