@@ -7,7 +7,7 @@
 ## 1. 共通の約束
 
 - **形を変えない**：見出しの行、表の名前、列の順は変えません。行は表のすぐ下に書くと表が広がります。空の行は無視されます。
-- **値だけを書く**：数式とエラー値は使えません。数値は数値で、TRUE と FALSE は論理値で入れます。
+- **値だけを書く**：数式とエラー値は使えません（Functions シートの表だけは数式を使えます）。数値は数値で、TRUE と FALSE は論理値で入れます。
 - **ID の書き方**：ID・Tag・変数名・フラグ名・タイマー名は、半角英字で始め、英数字と `_` だけで 64 文字以内にします。大文字と小文字を区別します。
 - **座標と単位**：座標はマス単位で、個体の中心を表します。X は右へ、Y は下へ増えます。マス (c, r) の中心が (c, r) です。速さはマス毎秒、時間はミリ秒です。
 - **個体の数**：1 シーンの個体は、Spawn の枠と合わせて 128 個までです。
@@ -35,6 +35,7 @@
 | Scripts・Conditions | RuleID, Left, Op, Right | 第 4 節 |
 | Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene / Actor / Persistent です（第 5 節）。 |
 | Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait・Pause などです。キーは Left・Right・Up・Down・Space・Enter・Escape・A〜Z・0〜9 などと、マウスの左ボタン `MouseLeft`（ビューの上で押したときだけ）です。 |
+| Functions・（表の名前は自由） | 1 列目が鍵、2 列目から値 | 任意で、レベル表やドロップ表です。Excel のテーブルを 5 行目から下に置き、テーブル名を ID の書き方で付けます。<br>1 列目の鍵（数値か文字列）は表の中で一意にします。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえます。<br>数式を使えます。エンジンは Play したときの計算結果を読みます。PickRow で引く表には Weight の列（0 以上の重み）を置きます。 |
 | Map_&lt;SceneID&gt;・Map_&lt;SceneID&gt; | X01〜X&lt;WorldW&gt; | 任意で、シーンごとのタイルマップです。シート名と表の名前を同じにします。<br>行数は WorldH、列数は WorldW にそろえ、セルに TileCode を書きます。 |
 | Debug・PlayLog、Profiler・Measurements | | エンジンが書きます。書き出し・読み込みの対象外です。 |
 | SaveData・Saves | Slot, Kind, Name, Value | セーブと Persistent の変数です。エンジンが 1 行に 1 つの値を書きます（第 5 節）。書き出し・読み込みの対象外です。行を消すと、そのセーブや値は消えます。 |
@@ -138,6 +139,9 @@
 | Win / GameOver | 空欄か SceneID | | |
 | Pause / Resume / Retry | | | |
 | SaveGame / LoadGame / DeleteSave | スロット名 | | |
+| Lookup | 変数名 | `<表名>.<列名>`（Functions の表） | X：鍵（値か `Var.<変数名>`）。Y：鍵を探す列（空欄なら 1 列目） |
+| LookupFloor | 変数名 | `<表名>.<列名>` | X：数値の鍵。Y：鍵を探す数値の列（空欄なら 1 列目） |
+| PickRow | 変数名 | `<表名>.<列名>` | |
 
 - **Spawned**：同じルールの、それより前の行で Spawn した個体です。Spawn の行がないルールでは使えません。枠がなく Spawn できなかったときは、何もしません。
 - **Var.<変数名>**：SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText・PopText の Value と、条件の Right に書くと、その時点の変数の値を使います。数値が要る場所には Number の変数、SetVariable には Target と同じ型の変数を書きます。Damage・Heal・Jump・SetTimer は、値が 0 以下なら何もしません。
@@ -150,6 +154,7 @@
 - **一時停止**：Pause（命令はステップの終わり）で世界のすべて（物理、ルール、タイマー、暗転や粒）が止まり、OnPause が起きます。BGM は鳴り続けます。OnPause の ShowDialogue で開いた会話は動き、OnChoice から Resume・Retry・SaveGame などを使えます。Resume と Pause のキーで再開し、開いていた会話は閉じます。世界の会話が開いている間は、Pause のキーは効きません。
 - **クリアとゲームオーバーの後**：シーンに Confirm のキーがあれば、メッセージに 2 行目（`Enter：次へ` など）を出し、Confirm で Target のシーンへ移ります（Game の変数とフラグは持ち越し）。Target が空欄ならそのシーンをやり直します。終わったときに押していた Confirm は、一度離すまで効きません。
 - **セーブ**：SaveGame はシーン、Scope が Game と Scene の変数、フラグ、シーンのタイマー、表に置いた個体（消えたか、Active、位置、速度、向き、HP、Actor の変数）を SaveData に書きます。Spawn した個体、個体のタイマー、アニメーションの途中、カメラ、音は保存しません。LoadGame はステップの終わりにそのシーンを組み立て、保存した値を書き戻します。OnStart は起きません。ロードの後の Retry は、同じセーブからやり直します。スロットがなければ警告だけです。条件 `Saved.<スロット名>` でセーブがあるかを見られます。エンジンはブックを保存しないので、遊び終えたら Excel でブックを保存してください。
+- **表を引く**：Lookup は鍵の列が X と同じ行の、Value の列の値を Target の変数に入れます。LookupFloor は鍵が X 以下で最も大きい行（同じ鍵が並ぶなら上の行、X より小さい鍵がなければ最も小さい行）を選びます（経験値からレベル）。PickRow は Weight の列の重みで行を 1 つ乱数で選びます（ドロップ表。シーンの乱数を使います）。行が見つからないときは変数を変えず、Home に警告を出します。値の空欄は 0・空文字・FALSE になります。Target の変数の型は Value の列の値の種類と同じにします。
 - **個体のタイマー**：`Self.<名前>` のタイマーは個体ごとに数え、満了すると、その個体を Self として OnTimer を起こします（条件は `Timer EQ Self.<名前>`）。個体が消えると、そのタイマーも消えます。
 
 ### 4.3 条件
@@ -185,4 +190,8 @@
   1. まず全体の検証と同じ規則で調べます。問題があれば何も書き換えません。
   2. 書き込む前に、今の定義を `%TEMP%\ExcelEngine\backup-<日時>.xlsx` に保存します。
   3. 書き込みに失敗したら元に戻します。
+- **一部を読み込む**：Home の「一部を読み込む」で .xlsx を選ぶと、シーンごと（そのシーンの SceneSettings・Labels・HUD・Bindings・Rules と Conditions・GameObjects と Overrides・Map シート）と表ごと（Prefabs・Sprites・Audio・Tiles・Clips・Dialogues・Variables・Functions）に、新規・削除・同じ・変更あり を並べます。取り込む行を TRUE にして「選んだ分を取り込む」を押すと、その分の行だけを入れ替えます。
+  - 入れ替えた結果を全体として検証し、問題があれば元に戻します（バックアップも作ります）。
+  - 一覧を作った後に .xlsx か今の定義が変わったら、一覧を作り直してください。
+- **Functions**：書き出しと読み込みで、表と数式をそのまま運びます。
 - **読み込まないもの**：Components の Schema と CopilotGuide は読み込みません。

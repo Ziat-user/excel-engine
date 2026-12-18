@@ -81,6 +81,21 @@ try {
             $sheet.Range($sheet.Cells.Item(1,2), $sheet.Cells.Item(1,1 + $w)).EntireColumn.ColumnWidth = 4.5
             $sheet.Cells.Item(2,2).Value2 = "Map_$scene    /    1 マスに 1 つの TileCode（Assets の Tiles）"
         }
+        if ($data.Contains('Functions')) {
+            $fsheet = $wb.Sheets.Item('Functions')
+            foreach ($fname in $data.Functions.Keys) {
+                $spec = $data.Functions[$fname]
+                $top = $fsheet.Range($spec.At)
+                $rows = @($spec.Rows)
+                for ($r = 0; $r -lt $rows.Count; $r++) {
+                    for ($c = 0; $c -lt $rows[$r].Count; $c++) { $top.Offset($r, $c).Formula = "$($rows[$r][$c])" }
+                }
+                $ftable = $fsheet.ListObjects.Add(1, $top.Resize($rows.Count, $rows[0].Count), $null, 1)
+                $ftable.Name = $fname
+                $ftable.TableStyle = 'EngineDark'
+                $ftable.ShowAutoFilter = $false
+            }
+        }
         $null = $excel.Run("${book}CheckProject")
         $status = $wb.Sheets.Item('Home').Range('D4').Text
         if ($status -notlike '検証 OK*') { throw "$template does not validate: $status" }

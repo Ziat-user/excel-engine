@@ -1608,7 +1608,7 @@ foreach ($a in $moves) {
     if ((Get-LastLog) -eq 'Cave|Win') { break }
     if ((Get-Pos CaveHero) -eq $before) { Press $a }
 }
-Assert-Equal "$(Get-LastLog)|$(Get-Var EXP)" 'Cave|Win|10' 'DungeonRPG cleared, beating both slimes'
+Assert-Equal "$(Get-LastLog)|$(Get-Var EXP)|$(Get-Var Level)" 'Cave|Win|10|3' 'DungeonRPG cleared, beating both slimes; Level from the Functions sheet'
 
 # Inspector on the dungeon: effective values and where they come from.
 $inspector = $wb.Sheets.Item('Inspector')
@@ -3206,6 +3206,8 @@ Write-Output 'Stage 10 tests passed'
 # --- Stage 11: Functions tables, the debug halt, the Scene sheet, new scenes, partial import --
 $null = Invoke-With SetManualClock $true
 $funcSheet = $wb.Sheets.Item('Functions')
+# Tables left by a template import go first.
+foreach ($t in @($funcSheet.ListObjects | ForEach-Object { $_ })) { $t.Delete() }
 function New-FunctionTable([string]$name,[int]$row,[int]$column,$rows) {
     for ($r = 0; $r -lt $rows.Count; $r++) {
         for ($c = 0; $c -lt $rows[$r].Count; $c++) { $funcSheet.Cells.Item($row + $r, $column + $c).Formula = "$($rows[$r][$c])" }
@@ -3439,7 +3441,7 @@ Remove-Item -LiteralPath $partDir -Recurse -Force
 
 Set-Lab @() @() @() @() @()
 foreach ($t in @($typesTable, $defaultsTable)) { Clear-TableRows $t }
-foreach ($t in @($funcSheet.ListObjects | ForEach-Object { $_ })) { $null = $t.Range.Clear() }
+foreach ($t in @($funcSheet.ListObjects | ForEach-Object { $_ })) { $t.Delete() }
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
 Write-Output 'Stage 11 tests passed'
