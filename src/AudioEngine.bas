@@ -1,15 +1,21 @@
 Option Explicit
 
 ' BGM and SE through MCI (docs/v2段階5計画.md section 3). Every file opens as type mpegvideo:
-' waveaudio cannot repeat. SE play under their own alias ee_se_<AudioID>, so different ones
-' overlap; the BGM has the single alias ee_bgm. Every alias opened is listed here and in the
+' waveaudio cannot repeat. Each SE opens Voices aliases, ee_se_<AudioID>, then _2 and _3, and
+' PlaySE takes them in turn, so the same SE overlaps up to three times (docs/段階9計画.md 7.1);
+' the BGM has the single alias ee_bgm. Every alias opened is listed here and in the
 ' user's VBA settings, so one left open by a VBA reset is closed at the next open or Play.
 ' "close all" is never sent: it would close other MCI users in Excel too.
 Private Const BgmAlias As String = "ee_bgm"
+Private Const Voices As Long = 3
 Private opened As Object           ' alias -> True while open
 Private enabled As Boolean
 Private bgmNow As String           ' AudioID asked of ee_bgm, "" for none, even if it failed to open
 Private bgmPaused As Boolean
+Private nextVoice As Object        ' AudioID of an SE -> the voice PlaySE takes next
+Private volumes As Object          ' AudioID -> volume SetVolume gave it, for the rest of the run
+' FadeBGM: the BGM's volume now (0 to 100) moves toward fadeTo by fadeStep a millisecond.
+Private fading As Boolean, bgmLevel As Double, fadeTo As Double, fadeStep As Double
 
 Private Function Mci(ByVal command As String, Optional ByRef reply As String) As Long
     Dim buffer As String
@@ -18,15 +24,29 @@ Private Function Mci(ByVal command As String, Optional ByRef reply As String) As
     reply = Left$(buffer, InStr(buffer, vbNullChar) - 1)
 End Function
 
-Private Function SeAlias(ByVal audioID As String) As String
+Private Function SeAlias(ByVal audioID As String, Optional ByVal voice As Long = 1) As String
     SeAlias = "ee_se_" & audioID
+    If voice > 1 Then SeAlias = SeAlias & "_" & voice
 End Function
+
+' The volume a clip plays at: SetVolume's, or the Audio table's.
+Private Function ClipVolume(ByVal audioID As String) As Double
+    If volumes Is Nothing Then Set volumes = Dict()
+    If volumes.Exists(audioID) Then ClipVolume = volumes(audioID) Else ClipVolume = AudioClips(audioID)("Volume")
+End Function
+
+Private Sub SetAliasVolume(ByVal alias As String, ByVal volume As Double)
+    If opened.Exists(alias) Then Mci "setaudio " & alias & " volume to " & CLng(volume * 10)
+End Sub
 
 ' Called by BeginRun after the rules are reset. A LoadScene into a scene with the same BGM
 ' keeps it playing (or restarts it if it ended); everything else starts it from the top.
+' Volumes set by rules last through LoadScene; Play and Retry go back to the table.
 Public Sub PrepareAudio(ByVal sceneID As String, ByVal keepMusic As Boolean)
-    Dim key As Variant, row As Variant, wanted As String, alias As Variant, tried As Object
+    Dim key As Variant, row As Variant, wanted As String, alias As Variant, tried As Object, v As Long
     If opened Is Nothing Then Set opened = Dict()
+    If Not keepMusic Or volumes Is Nothing Then Set volumes = Dict()
+    Set nextVoice = Dict()
     ' SE of the last scene are closed; this scene opens its own.
     For Each alias In opened.Keys
         If alias <> BgmAlias Then CloseAlias CStr(alias)
@@ -48,7 +68,13 @@ Public Sub PrepareAudio(ByVal sceneID As String, ByVal keepMusic As Boolean)
             If row("SceneID") = sceneID And row("Action") = "PlaySE" Then
                 If Not tried.Exists(row("Target")) Then
                     tried.Add row("Target"), True
-                    OpenAlias SeAlias(row("Target")), CStr(row("Target"))
+                    ' A file that does not open is reported once, by the first voice.
+                    If OpenAlias(SeAlias(row("Target")), CStr(row("Target"))) Then
+                        For v = 2 To Voices
+                            OpenAlias SeAlias(row("Target"), v), CStr(row("Target"))
+                        Next
+                    End If
+                    nextVoice(row("Target")) = 1
                 End If
             End If
         Next
@@ -67,7 +93,7 @@ Private Function OpenAlias(ByVal alias As String, ByVal audioID As String) As Bo
     End If
     opened(alias) = True
     RememberAliases
-    Mci "setaudio " & alias & " volume to " & CLng(clip("Volume")) * 10
+    SetAliasVolume alias, ClipVolume(audioID)
     OpenAlias = True
 End Function
 
@@ -77,10 +103,70 @@ Private Sub CloseAlias(ByVal alias As String)
     RememberAliases
 End Sub
 
-' Plays from the top; the same SE playing again restarts.
+' Plays from the top on the next voice; the fourth play restarts the first voice.
 Public Sub PlaySoundEffect(ByVal audioID As String)
+    Dim v As Long, k As Long
     If Not enabled Then Exit Sub
-    If opened.Exists(SeAlias(audioID)) Then Mci "play " & SeAlias(audioID) & " from 0"
+    If Not nextVoice.Exists(audioID) Then Exit Sub
+    v = nextVoice(audioID)
+    ' A voice that failed to open is skipped; with none open the SE stays silent.
+    For k = 1 To Voices
+        If opened.Exists(SeAlias(audioID, v)) Then
+            Mci "play " & SeAlias(audioID, v) & " from 0"
+            nextVoice(audioID) = v Mod Voices + 1
+            Exit Sub
+        End If
+        v = v Mod Voices + 1
+    Next
+End Sub
+
+' SetVolume: this clip at this volume from now on; the BGM playing it changes at once.
+Public Sub SetClipVolume(ByVal audioID As String, ByVal volume As Double)
+    Dim v As Long
+    If Not enabled Then Exit Sub
+    volumes(audioID) = volume
+    If AudioClips(audioID)("Kind") = "SE" Then
+        For v = 1 To Voices
+            SetAliasVolume SeAlias(audioID, v), volume
+        Next
+    ElseIf audioID = bgmNow Then
+        fading = False
+        bgmLevel = volume
+        SetAliasVolume BgmAlias, volume
+    End If
+End Sub
+
+' FadeBGM: the BGM playing goes to volume over ms; at 0 it stops.
+Public Sub FadeMusic(ByVal ms As Double, ByVal volume As Double)
+    If Not enabled Then Exit Sub
+    If Len(bgmNow) = 0 Or Not opened.Exists(BgmAlias) Then Exit Sub
+    If Not fading Then bgmLevel = ClipVolume(bgmNow)
+    fading = True
+    fadeTo = volume
+    fadeStep = Abs(volume - bgmLevel) / ms
+End Sub
+
+' Each step, in step time. The volume is written only when it changes by a step of MCI's.
+Public Sub StepAudio(ByVal dt As Double)
+    Dim was As Long
+    If Not fading Then Exit Sub
+    was = CLng(bgmLevel * 10)
+    If bgmLevel < fadeTo Then
+        bgmLevel = bgmLevel + fadeStep * dt * 1000
+        If bgmLevel > fadeTo - 0.000001 Then bgmLevel = fadeTo
+    Else
+        bgmLevel = bgmLevel - fadeStep * dt * 1000
+        If bgmLevel < fadeTo + 0.000001 Then bgmLevel = fadeTo
+    End If
+    If CLng(bgmLevel * 10) <> was Then SetAliasVolume BgmAlias, bgmLevel
+    If bgmLevel = fadeTo Then
+        fading = False
+        If fadeTo <= 0 Then
+            StopMusic
+        Else
+            volumes(bgmNow) = fadeTo
+        End If
+    End If
 End Sub
 
 ' The BGM already playing keeps playing; one that played to its end starts again. A file
@@ -90,6 +176,11 @@ Public Sub PlayMusic(ByVal audioID As String)
     If Not enabled Then Exit Sub
     If audioID = bgmNow Then
         If Not opened.Exists(BgmAlias) Then Exit Sub
+        ' A fade under way gives way: back to the clip's volume.
+        If fading Then
+            fading = False
+            SetAliasVolume BgmAlias, ClipVolume(audioID)
+        End If
         Mci "status " & BgmAlias & " mode", mode
         If mode = "stopped" Then StartMusic audioID, " from 0"
         Exit Sub
@@ -108,6 +199,7 @@ Public Sub StopMusic()
     If opened.Exists(BgmAlias) Then CloseAlias BgmAlias
     bgmNow = ""
     bgmPaused = False
+    fading = False
 End Sub
 
 ' Another workbook in front pauses the BGM; coming back resumes it where it was.
@@ -140,6 +232,7 @@ Public Sub CloseAudio()
     Set opened = Dict()
     bgmNow = ""
     bgmPaused = False
+    fading = False
     CloseRememberedAudio
 End Sub
 

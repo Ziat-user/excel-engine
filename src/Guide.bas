@@ -123,8 +123,8 @@ Private Function TableText(ByVal entry As String) As String
         Case "Components Overrides": TableText = "個体ごとの部品の値の上書き。行を消すとひな型か Schema の値に戻る"
         Case "Assets Sprites": TableText = "見た目。ImagePath に PNG（ブックのフォルダからの相対パスか絶対パス）。空欄か読めないときは Shape（Rect / RoundedRect / Oval / Triangle）と Red・Green・Blue（0〜255）の図形。Glyph は図形に重ねる 1 文字"
         Case "Assets Audio": TableText = "音。Kind は BGM / SE、FilePath は WAV か MP3、Volume は 0〜100、Loop は BGM だけ TRUE にできる。ファイルがなくても止まらない"
-        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目。Tag を書くと、そのタイルに触れたときに OnTileEnter・OnTileExit が起きる（条件 TileTag で見る）"
-        Case "Animation Clips": TableText = "アニメーション。AnimID ごとに FrameIndex 1 から順に、SpriteID の絵を DurationMs ずつ見せて繰り返す"
+        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目（画像の Sprite なら画像で描く）。Tag を書くと、そのタイルに触れたときに OnTileEnter・OnTileExit が起きる（条件 TileTag で見る）"
+        Case "Animation Clips": TableText = "アニメーション。AnimID ごとに FrameIndex 1 から順に、SpriteID の絵を DurationMs ずつ見せて繰り返す（PlayAnimOnce なら 1 回で止まり OnAnimEnd）"
         Case "UI Labels": TableText = "シーンの題（Home のボタン名）と目標の文"
         Case "UI HUD": TableText = "プレイ中に右に出す変数。Slot は 1 からの表示順。MaxVariable を書くとゲージで表示"
         Case "UI Dialogues": TableText = "会話の台詞。NextID が次の台詞、空なら会話が終わる。Choices に行のある台詞は選択肢を出す"
@@ -144,6 +144,7 @@ Private Sub AddComponents()
         AddLine "body", row("Component"), row("Property"), row("Type"), row("Default"), row("Min"), row("Max"), row("Options"), row("Description")
     Next
     AddLine "body", "Controller の Type", "", "", "", "", "", "", "Platformer（左右と Jump）、TopDown（8 方向）、GridTurn（Turn のシーンで 1 マスずつ）、Paddle（左右だけ）、Patrol（往復）、Chase（TargetTag を追う）、Projectile（向きへ飛ぶ）、Wander（Turn で乱数で 1 マス歩く）、Seek（Turn で TargetTag へ Range 歩以内の最短の道で近づき、隣ならぶつかって OnInteract）。GridTurn・Wander・Seek は Turn のシーンだけ、ほかは Realtime のシーンだけ。Patrol は Kinematic でも使え、移動床になる"
+    AddLine "body", "Camera", "", "", "", "", "", "", "カメラが追う個体（SceneSettings の CameraTarget か SetCameraTarget）に付ける。LeadX で向いている方を先に見せ、DeadW・DeadH の箱の中では動かない"
     Gap
 End Sub
 
@@ -175,6 +176,7 @@ Private Function EventText(ByVal name As String) As String
         Case "OnChoice": EventText = "会話の選択肢を選んだとき。条件の Choice で ChoiceID を見る。Source は空欄"
         Case "OnTimer": EventText = "SetTimer のタイマーが満了したとき。条件の Timer でタイマー名を見る。個体のタイマー（Self.<名前>）は、その個体を Self として起きる"
         Case "OnDestroy": EventText = "Source の個体が消える直前（Destroy、Damage で HP 0、世界の端、寿命）"
+        Case "OnAnimEnd": EventText = "Source の個体の PlayAnimOnce のアニメーションが最後のコマまで終わったとき（ステップの初め、ほかのイベントより前）。条件の Anim で AnimID を見る"
     End Select
 End Function
 
@@ -220,12 +222,24 @@ Private Function ActionText(ByVal name As String) As Variant
         Case "SetActive": ActionText = Array("ObjectID", "TRUE / FALSE", "", "個体を有効・無効にする")
         Case "Damage": ActionText = Array("Self / Other", "減らす HP", "", "Health の HP を減らし、0 以下なら消す")
         Case "Heal": ActionText = Array("Self / Other", "増やす HP", "", "Health の HP を増やす。MaxHP（0 なら HP の初期値）で止まる")
-        Case "PlaySE": ActionText = Array("AudioID（SE）", "", "", "効果音を鳴らす")
+        Case "PlaySE": ActionText = Array("AudioID（SE）", "", "", "効果音を鳴らす。同じ SE は 3 つまで重なる")
         Case "PlayBGM": ActionText = Array("AudioID（BGM）", "", "", "BGM を替える。同じ BGM なら続ける")
         Case "StopBGM": ActionText = Array("", "", "", "BGM を止める")
-        Case "PlayAnim": ActionText = Array("Self / Other / Spawned", "AnimID", "", "アニメーションを替える")
+        Case "SetVolume": ActionText = Array("AudioID", "音量 0〜100", "", "その音を以後この音量で鳴らす（鳴っている BGM はすぐ変わる）。LoadScene では続き、Play と Retry で表の値に戻る")
+        Case "FadeBGM": ActionText = Array("", "ミリ秒", "X が行き先の音量 0〜100（空欄は 0）", "鳴っている BGM の音量をだんだん変える。0 なら着いたときに止まる")
+        Case "PlayAnim": ActionText = Array("Self / Other / Spawned", "AnimID", "", "アニメーションを替える（繰り返す）")
+        Case "PlayAnimOnce": ActionText = Array("Self / Other / Spawned", "AnimID", "", "アニメーションを 1 コマ目から 1 回だけ見せ、最後のコマで止まる。終わると OnAnimEnd")
         Case "SetSprite": ActionText = Array("Self / Other / Spawned", "SpriteID", "", "絵を替える")
+        Case "Blink": ActionText = Array("Self / Other / Spawned", "続けるミリ秒", "", "絵を 100 ミリ秒ごとに消して点滅させる（当たりはそのまま）")
+        Case "SetAngle": ActionText = Array("Self / Other / Spawned", "角度（度、画面の時計回り）", "", "絵を回す（当たりは回らない）")
+        Case "SetOpacity": ActionText = Array("Self / Other / Spawned", "不透明度 0〜100", "", "絵を透かす。0 で見えない")
+        Case "SetScale": ActionText = Array("Self / Other / Spawned", "", "X が幅、Y が高さの倍率（0.1〜10、Sprite の W・H に掛ける）", "絵の大きさを変える（当たりは変わらない）")
+        Case "PopText": ActionText = Array("Self / Other / Spawned", "出す文（Var.<変数名> も書ける）", "Target の中心からのずれ（マス）", "文を出し、800 ミリ秒かけて 1.5 マス上がって消える。16 個まで")
+        Case "Burst": ActionText = Array("Self / Other / Spawned", "粒の SpriteID（Shape と色で描く）", "X が粒の数（1〜32）、Y が速さ", "Target の中心から粒を飛び散らせる。500 ミリ秒で消える。64 個まで")
         Case "CameraShake": ActionText = Array("", "継続ミリ秒", "揺れ幅 X, Y（マス）", "画面を揺らす")
+        Case "SetCameraTarget": ActionText = Array("Self / Other / Spawned / ObjectID", "", "", "カメラがその個体を追う（Fixed のシーンでも）。Retry と LoadScene で SceneSettings の CameraTarget に戻る")
+        Case "FadeOut": ActionText = Array("", "ミリ秒", "", "ビューをだんだん黒で覆う。覆ったまま残る")
+        Case "FadeIn": ActionText = Array("", "ミリ秒", "", "真っ黒からだんだん明ける。LoadScene の後の OnStart に書く")
         Case "ShowText": ActionText = Array("", "表示する文", "", "画面の右に文を出す")
         Case "ShowDialogue": ActionText = Array("", "LineID", "", "会話を開く。会話の間は世界が止まる")
         Case "SetTimer": ActionText = Array("タイマー名（Self.<名前> で Self のタイマー）", "Realtime はミリ秒、Turn はターン数", "", "タイマーを始める。満了で OnTimer")
@@ -256,13 +270,14 @@ Private Sub AddConditions()
     AddLine "body", "Choice", "OnChoice で選んだ ChoiceID"
     AddLine "body", "Side", "OnCollisionEnter・OnTriggerEnter・OnInteract で、Self のどの面が Other に触れたか（Top / Bottom / Left / Right）"
     AddLine "body", "TileTag", "OnTileEnter・OnTileExit のタイルの Tag"
+    AddLine "body", "Anim", "OnAnimEnd で終わった AnimID"
     AddLine "body", "Random", "評価するたびに引く 1〜100 の整数。Random LE 30 で 30%"
     AddLine "head", "Op", "意味"
     AddLine "body", "EQ / NE", "等しい / 等しくない"
     AddLine "body", "LT / LE / GT / GE", "より小さい / 以下 / より大きい / 以上"
     AddLine "body", "Right", "比べる値（数値・文字列・TRUE / FALSE）。Var.<変数名> と書くと、その変数の値と比べる。数式は書けない"
     AddLine "head", "Var. の参照", "意味"
-    AddLine "body", "Value の Var.<変数名>", "SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText の Value に書くと、その時点の変数の値を使う。Var. で始まる値は常に変数の参照"
+    AddLine "body", "Value の Var.<変数名>", "SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText・PopText の Value に書くと、その時点の変数の値を使う。Var. で始まる値は常に変数の参照"
     AddLine "body", "Spawned", "Target に書くと、同じルールのそれより前の行で Spawn した個体を指す"
     Gap
     AddExamples
@@ -289,4 +304,14 @@ Private Sub AddExamples()
     AddLine "body", "怒り状態", "Scope Actor の Text 変数 Mood。OnCollisionEnter で SetVariable Mood angry、条件 Var.Mood EQ angry のルールで速く動く"
     AddLine "body", "追ってくる敵", "Turn のシーンで Controller Seek、TargetTag Player、Range 8。OnInteract（Source Player）、条件 Other.Tag EQ Enemy → Damage Self 1"
     AddLine "body", "手触り", "Platformer の Controller.CoyoteMs 80 と BufferMs 100。被弾の無敵は Health.InvincibleMs"
+    AddLine "body", "爆発して消える", "爆発のひな型（PoolSize あり）を Spawn → PlayAnimOnce（Target Spawned、Value Explode）。OnAnimEnd（Source Boom）→ Destroy Self"
+    AddLine "body", "攻撃の動き", "OnActionDown（Source Player）、条件 Action EQ Fire → PlayAnimOnce Self Attack。OnAnimEnd（Source Player）、条件 Anim EQ Attack → PlayAnim Self Walk"
+    AddLine "body", "被弾の点滅", "Damage の後に Blink Self 600"
+    AddLine "body", "ダメージの数字", "OnTriggerEnter（Source Enemy）、条件 Other.Tag EQ Shot → Damage Self 1、PopText Self 1（Y -1）"
+    AddLine "body", "飛び散る粒", "OnDestroy（Source Enemy）→ Burst Self Spark（X 12、Y 6）"
+    AddLine "body", "回るコイン", "コインの Sprite.Spin 180"
+    AddLine "body", "先を見せるカメラ", "主人公に Camera.LeadX 3、Camera.DeadW 4"
+    AddLine "body", "追う相手の切り替え", "ボスの登場で SetCameraTarget Boss、倒したら SetCameraTarget Hero"
+    AddLine "body", "暗転してから移動", "扉に触れたら FadeOut 300 と SetTimer Go 300、OnTimer（条件 Timer EQ Go）で LoadScene。移った先の OnStart で FadeIn 300"
+    AddLine "body", "BGM を消してからボス曲", "FadeBGM 1000（X 0）と SetTimer Boss 1000、OnTimer で PlayBGM BossTheme"
 End Sub

@@ -35,8 +35,8 @@ Public Const AudioKinds As String = "BGM|SE"
 Public Const VariableTypes As String = "Number|Text|Bool"
 Public Const Scopes As String = "Game|Scene|Actor"
 Public Const Operators As String = "EQ|NE|LT|LE|GT|GE"
-Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy"
-Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|PlayAnim|SetSprite|CameraShake|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver"
+Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy|OnAnimEnd"
+Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|SetVolume|FadeBGM|PlayAnim|PlayAnimOnce|SetSprite|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|CameraShake|SetCameraTarget|FadeOut|FadeIn|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver"
 ' Stage 1 measured 50 FPS with 64 colliding bodies and 36 FPS with 128 (docs/v2実装計画.md 4.4).
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
@@ -45,19 +45,21 @@ Private Const MaxViewH As Long = 48
 Private Const PairEvents As String = "OnCollisionEnter|OnTriggerEnter|OnInteract|OnCollisionExit|OnTriggerExit"
 ' Events that need a Source and have no Other: the tiles an actor touches.
 Private Const TileEvents As String = "OnTileEnter|OnTileExit"
+' Events that happen to one actor, so they need a Source.
+Private Const SourcedEvents As String = "OnTileEnter|OnTileExit|OnAnimEnd"
 ' Physics does not run in Turn scenes (docs/v2段階5計画.md section 5.4).
 Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump|Launch|Aim"
 ' Actions whose Value may be Var.<name> (docs/段階7計画.md section 2.1).
 ' Actions whose Target may be Spawned, the actor an earlier row of the rule made.
-Private Const SpawnedActions As String = "SetVelocity|AddVelocity|Launch|Aim|SetSprite|PlayAnim"
-Private Const VarValueActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|Damage|Heal|Jump|SetTimer|ShowText"
+Private Const SpawnedActions As String = "SetVelocity|AddVelocity|Launch|Aim|SetSprite|PlayAnim|PlayAnimOnce|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|SetCameraTarget"
+Private Const VarValueActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|Damage|Heal|Jump|SetTimer|ShowText|PopText"
 ' Condition references that are numbers.
 Private Const NumberRefs As String = "Self.HP|Other.HP|Self.MaxHP|Other.MaxHP|Self.X|Self.Y|Self.VX|Self.VY|Other.X|Other.Y|Other.VX|Other.VY|Random"
 ' Every Left a condition may name; the last three take a name after the dot.
 ' Controllers that step on the grid of a Turn scene.
 Private Const GridControls As String = "GridTurn|Wander|Seek"
 Private Const BoolRefs As String = "Self.Grounded|Self.Invincible|Other.Invincible"
-Public Const ConditionRefs As String = "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|" & BoolRefs & "|" & NumberRefs & "|Var.|Other.Var.|Flag.|Count.|Timer.|Self.Timer."
+Public Const ConditionRefs As String = "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|Anim|" & BoolRefs & "|" & NumberRefs & "|Var.|Other.Var.|Flag.|Count.|Timer.|Self.Timer."
 Private objectCounts As Object     ' SceneID -> objects placed in it
 
 Public Sub LoadProject()
@@ -138,6 +140,9 @@ Private Function KnownProperties() As Object
     d.Add "Sprite.FlipX", Array("Bool", "")
     d.Add "Sprite.OffsetX", Array("Number", "")
     d.Add "Sprite.OffsetY", Array("Number", "")
+    d.Add "Sprite.Angle", Array("Number", "")
+    d.Add "Sprite.Spin", Array("Number", "")
+    d.Add "Sprite.Opacity", Array("Integer", "")
     d.Add "Body.Type", Array("Enum", "Static|Dynamic|Kinematic|Trigger")
     d.Add "Body.W", Array("Number", "")
     d.Add "Body.H", Array("Number", "")
@@ -161,6 +166,9 @@ Private Function KnownProperties() As Object
     d.Add "Health.MaxHP", Array("Integer", "")
     d.Add "Health.InvincibleMs", Array("Integer", "")
     d.Add "Animator.AnimID", Array("AnimID", "")
+    d.Add "Camera.LeadX", Array("Number", "")
+    d.Add "Camera.DeadW", Array("Number", "")
+    d.Add "Camera.DeadH", Array("Number", "")
     Set KnownProperties = d
 End Function
 
@@ -710,6 +718,7 @@ Private Sub LoadRules()
         IdField row, "Source", False
         RequireAt Not IsOneOf(row("Event"), PairEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（当たった・話しかけられた個体の Tag）が必要です"
         RequireAt Not IsOneOf(row("Event"), TileEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（タイルに触れる個体の Tag）が必要です"
+        RequireAt row("Event") <> "OnAnimEnd" Or Not IsEmpty(row("Source")), row, "Source", "OnAnimEnd のルールには Source（アニメーションを終えた個体の Tag）が必要です"
         RequireAt row("Event") <> "OnChoice" Or IsEmpty(row("Source")), row, "Source", "OnChoice はシーン全体のルールなので Source を空欄にしてください"
         ChoiceField row, "Action", RuleActions
         If mode = "Turn" Then RequireAt Not IsOneOf(row("Action"), PhysicsActions), row, "Action", "Turn のシーンでは物理が動かないので " & row("Action") & " は使えません"
@@ -770,6 +779,7 @@ Private Sub CheckCondition(ByVal row As Object, ByVal eventName As String, ByVal
     If ref = "Choice" Then RequireAt eventName = "OnChoice", row, "Left", "Choice は OnChoice のルールでだけ使えます"
     If ref = "Side" Then RequireAt IsOneOf(eventName, "OnCollisionEnter|OnTriggerEnter|OnInteract"), row, "Left", "Side は OnCollisionEnter・OnTriggerEnter・OnInteract のルールでだけ使えます"
     If ref = "TileTag" Then RequireAt IsOneOf(eventName, TileEvents), row, "Left", "TileTag は OnTileEnter と OnTileExit のルールでだけ使えます"
+    If ref = "Anim" Then RequireAt eventName = "OnAnimEnd", row, "Left", "Anim は OnAnimEnd のルールでだけ使えます"
     kind = LeftKind(ref)
     v = row("Right")
     ' A variable on the right compares with its value now; it must have the type of Left.
@@ -828,8 +838,9 @@ Private Sub CheckRuleArguments(ByVal row As Object)
     ' Var.<name> stands for a variable's value, only where a value may come from one.
     If IsVarRef(v) Then
         RequireAt IsOneOf(act, VarValueActions), row, "Value", act & " の Value には Var. を書けません"
-        If act <> "SetVariable" And act <> "ShowText" Then RequireAt RefType(row, "Value", Not IsEmpty(row("Source"))) = "Number", row, "Value", act & " の Value に書く変数は Number 型にしてください"
-        If act = "ShowText" Then RefType row, "Value", Not IsEmpty(row("Source"))
+        If Not IsOneOf(act, "SetVariable|ShowText|PopText") Then RequireAt RefType(row, "Value", Not IsEmpty(row("Source"))) = "Number", row, "Value", act & " の Value に書く変数は Number 型にしてください"
+        ' Text shows a variable of any type.
+        If act = "ShowText" Or act = "PopText" Then RefType row, "Value", Not IsEmpty(row("Source"))
     End If
     ' GridTurn bodies stand on cell centers.
     If Scenes(row("SceneID"))("Mode") = "Turn" And (act = "MoveTo" Or act = "Spawn") Then
@@ -868,13 +879,56 @@ Private Sub CheckRuleArguments(ByVal row As Object)
                 RequireAt v > 0, row, "Value", "SetTimer の Value は 1 以上のミリ秒です"
                 If Scenes(row("SceneID"))("Mode") = "Turn" Then RequireAt v = Int(v), row, "Value", "Turn のシーンの SetTimer の Value はターン数（整数）です"
             End If
-        Case "PlayAnim", "SetSprite"
+        Case "PlayAnim", "PlayAnimOnce", "SetSprite"
             CheckSubject row, True, contact, True
-            If act = "PlayAnim" Then
+            If act <> "SetSprite" Then
                 RequireAt AnimClips.Exists(v), row, "Value", "Animation の Clips にない AnimID です"
             Else
                 RequireAt Sprites.Exists(v), row, "Value", "Assets の Sprites にない SpriteID です"
             End If
+        Case "Blink", "SetAngle", "SetOpacity"
+            CheckSubject row, True, contact, True
+            RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value は数値です"
+            If act = "Blink" Then RequireAt v > 0, row, "Value", "Blink の Value は 1 以上のミリ秒です"
+            If act = "SetAngle" Then RequireAt Abs(v) <= 3600, row, "Value", "SetAngle の Value は -3600〜3600 の角度（度）です"
+            If act = "SetOpacity" Then RequireAt v >= 0 And v <= 100, row, "Value", "SetOpacity の Value は 0〜100 です"
+        Case "SetScale"
+            CheckSubject row, True, contact, True
+            RequireAt IsEmpty(v), row, "Value", "SetScale の Value は空欄です（X が幅、Y が高さの倍率）"
+            RequireAt Not IsEmpty(row("X")) Or Not IsEmpty(row("Y")), row, "X", "SetScale には X（幅の倍率）か Y（高さの倍率）が必要です"
+            RequireAt IsEmpty(row("X")) Or (Nz0(row("X")) >= 0.1 And Nz0(row("X")) <= 10), row, "X", "倍率は 0.1〜10 です"
+            RequireAt IsEmpty(row("Y")) Or (Nz0(row("Y")) >= 0.1 And Nz0(row("Y")) <= 10), row, "Y", "倍率は 0.1〜10 です"
+        Case "PopText"
+            CheckSubject row, True, contact, True
+            RequireAt Not IsEmpty(v), row, "Value", "出す文を Value に書いてください"
+            If Not IsVarRef(v) Then row("Value") = CStr(v)
+        Case "Burst"
+            CheckSubject row, True, contact, True
+            RequireAt Sprites.Exists(v), row, "Value", "Burst の Value は粒の見た目（Assets の Sprites の SpriteID）です"
+            RequireAt Not IsEmpty(row("X")), row, "X", "Burst には X（粒の数）が必要です"
+            RequireAt row("X") = Int(Nz0(row("X"))) And row("X") >= 1 And row("X") <= 32, row, "X", "粒の数は 1〜32 の整数です"
+            RequireAt Not IsEmpty(row("Y")), row, "Y", "Burst には Y（速さ）が必要です"
+            RequireAt row("Y") > 0 And row("Y") <= 100, row, "Y", "粒の速さは 0 より大きく 100 以下です"
+        Case "SetCameraTarget"
+            If IsOneOf(target, "Self|Other|Spawned") Then
+                CheckSubject row, True, contact, True
+            Else
+                CheckObjectTarget row
+            End If
+            RequireAt IsEmpty(v), row, "Value", "SetCameraTarget の Value は空欄です"
+        Case "FadeOut", "FadeIn"
+            RequireAt IsEmpty(row("Target")), row, "Target", act & " の Target は空欄です"
+            RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value はミリ秒の数値です"
+            RequireAt v > 0 And v <= 60000, row, "Value", act & " の Value は 1〜60000 のミリ秒です"
+        Case "SetVolume"
+            RequireAt AudioClips.Exists(IdField(row, "Target")), row, "Target", "Assets の Audio にない AudioID です"
+            RequireAt VarType(v) = vbDouble, row, "Value", "SetVolume の Value は 0〜100 の音量です"
+            RequireAt v >= 0 And v <= 100, row, "Value", "SetVolume の Value は 0〜100 の音量です"
+        Case "FadeBGM"
+            RequireAt IsEmpty(row("Target")), row, "Target", "FadeBGM の Target は空欄です（鳴っている BGM が変わります）"
+            RequireAt VarType(v) = vbDouble, row, "Value", "FadeBGM の Value はミリ秒の数値です"
+            RequireAt v > 0 And v <= 60000, row, "Value", "FadeBGM の Value は 1〜60000 のミリ秒です"
+            RequireAt IsEmpty(row("X")) Or (Nz0(row("X")) >= 0 And Nz0(row("X")) <= 100), row, "X", "FadeBGM の X は行き先の音量（0〜100）です"
         Case "CameraShake"
             RequireAt VarType(v) = vbDouble, row, "Value", "CameraShake の Value は揺らすミリ秒の数値です"
             RequireAt v > 0, row, "Value", "CameraShake の Value は 1 以上のミリ秒です"
@@ -1077,7 +1131,7 @@ Private Sub CheckLeft(ByVal row As Object)
     Dim v As Variant
     v = row("Left")
     RequireAt VarType(v) = vbString, row, "Left", "Left に参照名を指定してください"
-    If IsOneOf(v, "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|" & BoolRefs & "|" & NumberRefs) Then Exit Sub
+    If IsOneOf(v, "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|Anim|" & BoolRefs & "|" & NumberRefs) Then Exit Sub
     If Left$(v, 4) = "Var." Then
         RequireAt Variables.Exists(Mid$(v, 5)), row, "Left", Mid$(v, 5) & " は Variables の GameVariables に宣言されていない変数です"
     ElseIf Left$(v, 10) = "Other.Var." Then
@@ -1092,7 +1146,7 @@ Private Sub CheckLeft(ByVal row As Object)
     ElseIf Left$(v, 6) = "Count." Then
         RequireAt IsIdentifier(Mid$(v, 7)), row, "Left", "Count. の後に Tag を指定してください"
     Else
-        RequireAt False, row, "Left", "Left は Self.Tag / Self.HP / Self.MaxHP / Self.X / Self.Y / Self.VX / Self.VY / Self.Invincible / Self.Grounded（Grounded 以外は Self を Other にしたものも）/ Var.<変数名> / Other.Var.<変数名> / Flag.<名前> / Count.<Tag> / Timer.<名前> / Self.Timer.<名前> / Action / Timer / Choice / Side / TileTag / Random のいずれかです"
+        RequireAt False, row, "Left", "Left は Self.Tag / Self.HP / Self.MaxHP / Self.X / Self.Y / Self.VX / Self.VY / Self.Invincible / Self.Grounded（Grounded 以外は Self を Other にしたものも）/ Var.<変数名> / Other.Var.<変数名> / Flag.<名前> / Count.<Tag> / Timer.<名前> / Self.Timer.<名前> / Action / Timer / Choice / Side / TileTag / Anim / Random のいずれかです"
     End If
 End Sub
 

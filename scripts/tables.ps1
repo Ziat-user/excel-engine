@@ -65,6 +65,9 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Sprite','FlipX','Bool','FALSE','','','','左右反転')
     ,@('Sprite','OffsetX','Number','0','-32','32','','絵を当たりの中心から右へずらす量（マス）。FlipX のときは左へ')
     ,@('Sprite','OffsetY','Number','0','-32','32','','絵を当たりの中心から下へずらす量（マス）')
+    ,@('Sprite','Angle','Number','0','-360','360','','絵の角度（度、画面の時計回り）。当たりは回らない')
+    ,@('Sprite','Spin','Number','0','-3600','3600','','毎秒この角度だけ絵が回り続ける（度）')
+    ,@('Sprite','Opacity','Integer','100','0','100','','絵の不透明度。0 で見えない、100 で透けない')
     ,@('Body','Type','Enum','Static','','','Static|Dynamic|Kinematic|Trigger','Static は動かない、Dynamic は重力と速度、Kinematic は速度だけ、Trigger は接触の通知だけ')
     ,@('Body','W','Number','1','0.1','64','','衝突矩形の幅（マス）')
     ,@('Body','H','Number','1','0.1','64','','衝突矩形の高さ（マス）')
@@ -88,6 +91,9 @@ $schema = Add-DefinitionTable $componentSheet Schema 2 'エンジンが対応す
     ,@('Health','MaxHP','Integer','0','0','999999','','Heal で回復できる上限。0 なら HP の初期値')
     ,@('Health','InvincibleMs','Integer','0','0','60000','','Damage を受けて生き残った後、このミリ秒は Damage を受けない（絵が点滅する）')
     ,@('Animator','AnimID','AnimID','','','','','再生するアニメーション。Animation の Clips の AnimID')
+    ,@('Camera','LeadX','Number','0','0','16','','カメラが追う個体のとき、向いている方へこの分だけ先を見せる（マス）')
+    ,@('Camera','DeadW','Number','0','0','64','','カメラが追う個体のとき、追う点がビューの中央のこの幅の中にいる間は横に動かない（マス）')
+    ,@('Camera','DeadH','Number','0','0','48','','同じく縦の高さ（マス）')
 )
 $componentSheet.Range('I:I').ColumnWidth = 60
 $componentSheet.Range('H:H').ColumnWidth = 30
@@ -138,10 +144,10 @@ $scriptSheet = $wb.Sheets.Item('Scripts')
 $rules = Add-DefinitionTable $scriptSheet Rules 2 '同じ RuleID の行を Order 順に実行' @(
     'RuleID|SceneID|Order|Event|Source|Action|Target|Value|X|Y'
 )
-Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy'
+Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy,OnAnimEnd'
 # A list written into the rule is limited to 255 characters, so the actions sit in a hidden
 # column of the same sheet (a range on another sheet would become a link once exported).
-$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,PlayAnim,SetSprite,CameraShake,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver' -split ','
+$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,SetVolume,FadeBGM,PlayAnim,PlayAnimOnce,SetSprite,Blink,SetAngle,SetOpacity,SetScale,PopText,Burst,CameraShake,SetCameraTarget,FadeOut,FadeIn,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver' -split ','
 $listColumn = 25
 for ($i = 0; $i -lt $actionNames.Count; $i++) { $scriptSheet.Cells.Item(5 + $i, $listColumn).Value2 = $actionNames[$i] }
 $scriptSheet.Columns.Item($listColumn).Hidden = $true

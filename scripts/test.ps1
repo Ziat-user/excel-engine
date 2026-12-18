@@ -235,8 +235,9 @@ $digit.Range.Value2 = @('Main','Fire',1)
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'digit key'
 $digit.Delete()
 Test-Cell Components D6 'Text' 'schema type is fixed'
-Test-Cell Components F13 0.01 'body size keeps a floor'
-Test-Cell Components G19 1.5 'bounce above 1'
+# Body.W and Body.Bounce, below the six Sprite rows of stage 8 and the three of stage 9.
+Test-Cell Components F16 0.01 'body size keeps a floor'
+Test-Cell Components G22 1.5 'bounce above 1'
 $settings.Range('J6').Formula = '=10+10'
 Assert-Rejected Settings J6 'formula in a value column'
 $settings.Range('J6').Value2 = 20
@@ -1348,10 +1349,11 @@ if ($fieldSteps -lt 20) { throw "the field ran only $fieldSteps steps after the 
 $null = Invoke-Macro StopGame
 $null = Invoke-With SetManualClock $true
 
-# Audio: the scene's BGM loops under ee_bgm, each SE has its own alias.
+# Audio: the scene's BGM loops under ee_bgm, each SE has its own aliases (three voices, stage 9).
 $null = Invoke-With PlayScene 'Band'
-Assert-Equal (Invoke-Macro OpenAudioAliases) 'ee_bgm|ee_se_Hit|ee_se_Ping' 'aliases opened'
-Assert-Equal (Invoke-Macro RememberedAudio) 'ee_bgm|ee_se_Hit|ee_se_Ping' 'aliases remembered'
+$seAliases = 'ee_bgm|ee_se_Hit|ee_se_Hit_2|ee_se_Hit_3|ee_se_Ping|ee_se_Ping_2|ee_se_Ping_3'
+Assert-Equal (Invoke-Macro OpenAudioAliases) $seAliases 'aliases opened'
+Assert-Equal (Invoke-Macro RememberedAudio) $seAliases 'aliases remembered'
 Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-With AudioState ee_se_Hit)|$(Invoke-With AudioState ee_se_Ping)" 'playing|playing|playing' 'BGM and two SE at once'
 Start-Sleep -Milliseconds 1000
 $before = [int](Invoke-With2 AudioStatus ee_bgm position)
@@ -1523,7 +1525,7 @@ function Get-Choices($column) {
     @($formula -split ',')
 }
 $listed = @(Get-Choices Event) + @(Get-Choices Action)
-Assert-Equal "$($listed.Count)" '48' 'every event and action has a drop-down entry'
+Assert-Equal "$($listed.Count)" '61' 'every event and action has a drop-down entry'
 $listed += 'SceneSettings','GameObjects','Types','Defaults','Schema','Overrides','Sprites','Audio','Tiles','Clips','Labels','HUD','Dialogues','Choices','Rules','Conditions','GameVariables','Bindings'
 foreach ($name in $listed) { if (-not $guideCells.ContainsKey($name)) { throw "CopilotGuide does not list $name" } }
 foreach ($row in $wb.Sheets.Item('Components').ListObjects.Item('Schema').DataBodyRange.Rows) {
@@ -1571,6 +1573,11 @@ Assert-Equal "$(Get-Dialogue)|$(Get-Flag HasKey)" '長老|気をつけてな。�
 Press Confirm
 foreach ($a in 'MoveDown','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight','MoveRight') { Press $a }
 Assert-Equal "$(Get-Scene)|$(Get-Dialogue)" 'Cave||洞くつに入った。スライムに体当たりすると倒せる。  ▼' 'into the cave'
+# The cave fades in from black (stage 9), under its dialogue too.
+$level = [double](Invoke-Macro CurrentFade)
+if ($level -le 0 -or $level -gt 1) { throw "the cave should be dark or fading in: $level" }
+$null = Invoke-With StepScene 30
+Assert-Equal (Invoke-Macro CurrentFade) '0' 'the cave lit while the dialogue is open'
 Press Confirm
 # Walk the shortest way to the chest; a slime in the way is beaten by walking into it.
 $cave = @((& (Join-Path $scriptDir 'templates/DungeonRPG.ps1')).Maps.Cave)
@@ -2583,3 +2590,352 @@ Set-Lab @() @() @() @() @()
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
 Write-Output 'Stage 8 tests passed'
+
+# --- Stage 9: one-shot animations, effects, floating text and particles, tile pictures, camera, audio
+# docs/段階9計画.md. The Lab and Grid scenes of stage 7; Wide (a Follow scene) for the camera.
+$null = Invoke-With SetManualClock $true
+$null = Invoke-Macro ClearInjectedActions
+$fxDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$null = New-Item -ItemType Directory $fxDir
+$tilePng = Join-Path $fxDir 'tile.png'
+Write-Png $tilePng 8
+Write-Wav (Join-Path $fxDir 'tune.wav') 5000
+Write-Wav (Join-Path $fxDir 'pop.wav') 3000
+$fxSprites = @(
+    @('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,''), @('Spark','','Oval',250,200,40,'')
+    ,@('TilePic',$tilePng,'Rect',90,60,30,'')
+)
+Set-TableRows $spriteTable $fxSprites
+function Get-Fade { [double](Invoke-Macro CurrentFade) }
+function Get-Camera([string]$field) { [double](Invoke-With CameraValue $field) }
+function Get-Count([string]$joined) { if ($joined) { @($joined -split '\|').Count } else { 0 } }
+
+# A one-shot clip: 100 + 100 + 60 ms. The spawned explosion ends 13 steps after its first one and
+# removes itself in OnAnimEnd; the bomb's own clip holds its last frame, restarts when played
+# again, and does not end once another picture replaced it.
+Set-TableRows $clipTable @(@('Boom',1,'Box',100), @('Boom',2,'Wall',100), @('Boom',3,'Box',60))
+Set-TableRows $typesTable @(,@('Boom','Boom',5,2))
+Set-TableRows $defaultsTable @(,@('Boom','Sprite','SpriteID','Box'))
+$animRules = @(
+    @('Go','Lab',1,'OnActionDown','Bomb','Spawn','Boom','',2,0), @('Go','Lab',2,'OnActionDown','Bomb','PlayAnimOnce','Spawned','Boom','','')
+    @('End','Lab',1,'OnAnimEnd','Boom','AddVariable','Ends',1,'',''), @('End','Lab',2,'OnAnimEnd','Boom','Destroy','Self','','','')
+    @('Swing','Lab',1,'OnActionDown','Bomb','PlayAnimOnce','Self','Boom','',''), @('Swung','Lab',1,'OnAnimEnd','Bomb','AddVariable','Swings',1,'','')
+    ,@('Stop','Lab',1,'OnActionDown','Bomb','SetSprite','Self','Wall','','')
+)
+$animConds = @(@('Go','Action','EQ','Fire'), @('End','Anim','EQ','Boom'), @('Swing','Action','EQ','Jump'), @('Swung','Anim','EQ','Boom'), @('Stop','Action','EQ','MoveLeft'))
+Set-Lab @(,@('Bomb','Lab','','','',$true,'Bomb',3,3,0)) @(,@('Bomb','Sprite','SpriteID','Box')) @(@('Ends','Number',0,'Scene'), @('Swings','Number',0,'Scene')) $animRules $animConds
+Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 5' 'one-shot clips validate'
+$null = Invoke-With PlayScene 'Lab'
+Set-Held @('Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 12
+Assert-Equal "$(Get-Var Ends)|$(Get-Actor 'Boom#1' Alive)|$(Get-Actor 'Boom#1' AnimFrame)|$(Get-Actor 'Boom#1' SpriteID)" '0|True|3|Box' 'the explosion on its last frame'
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var Ends)|$(Get-Actor 'Boom#1' Alive)" '1|False' 'it ended once and removed itself'
+Press Jump
+$null = Invoke-With StepScene 11
+Assert-Equal "$(Get-Var Swings)|$(Get-Actor Bomb AnimFrame)" '0|3' 'the bomb on its last frame'
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-Var Swings) '1' 'the bomb ends its clip'
+$null = Invoke-With StepScene 20
+Assert-Equal "$(Get-Var Swings)|$(Get-Actor Bomb AnimFrame)|$(Get-Actor Bomb SpriteID)|$(Get-Actor Bomb AnimID)" '1|3|Box|Boom' 'held on the last frame, ended once'
+Press Jump
+$null = Invoke-With StepScene 5
+Press Jump
+$null = Invoke-With StepScene 11
+Assert-Equal "$(Get-Var Swings)|$(Get-Actor Bomb AnimFrame)" '1|3' 'played again from the first frame'
+$null = Invoke-With StepScene 1
+Assert-Equal (Get-Var Swings) '2' 'and ended 260 ms after the restart'
+Press Jump
+$null = Invoke-With StepScene 3
+Press MoveLeft
+$null = Invoke-With StepScene 20
+Assert-Equal "$(Get-Var Swings)|$(Get-Actor Bomb SpriteID)|$(Get-Actor Bomb AnimID)" '2|Wall|' 'SetSprite cut the clip short: no end'
+$null = Invoke-Macro StopGame
+$cell = Get-RuleCell 3 5
+$cell.Value2 = ''
+Assert-Rejected Scripts $cell.Address(0,0) 'OnAnimEnd without Source'
+$cell.Value2 = 'Boom'
+$left = $condTable.DataBodyRange.Cells.Item(1, 2)
+$left.Value2 = 'Anim'
+Assert-Rejected Scripts $left.Address(0,0) 'Anim outside OnAnimEnd'
+$left.Value2 = 'Action'
+Clear-TableRows $typesTable
+Clear-TableRows $defaultsTable
+
+# Picture effects: Spin 90 turns the star 1.8 degrees a step; SetAngle, Blink, SetOpacity and
+# SetScale change only the picture; Opacity 0 hides it.
+$fxRules = @(
+    @('Flash','Lab',1,'OnActionDown','Star','Blink','Self',300,'',''), @('Turn','Lab',1,'OnActionDown','Star','SetAngle','Self',45,'','')
+    @('Dim','Lab',1,'OnActionDown','Star','SetOpacity','Self',40,'',''), @('Grow','Lab',1,'OnActionDown','Star','SetScale','Self','',2,0.5)
+    ,@('Gone','Lab',1,'OnActionDown','Star','SetOpacity','Self',0,'','')
+)
+$fxConds = @(@('Flash','Action','EQ','Fire'), @('Turn','Action','EQ','Jump'), @('Dim','Action','EQ','MoveLeft'), @('Grow','Action','EQ','MoveRight'), @('Gone','Action','EQ','MoveDown'))
+Set-Lab @(@('Star','Lab','','','',$true,'Star',5,5,0), @('Pad','Lab','','','',$true,'Pad',9,5,0)) @(@('Star','Sprite','Spin',90), @('Pad','Sprite','SpriteID','Box')) @() $fxRules $fxConds
+Assert-Valid 'シーン 2 ・オブジェクト 2 ・ルール 5' 'picture effects validate'
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-With StepScene 10
+$star = Get-Shape 'Actor_Star'
+Assert-Close (Get-Actor Star Angle) 18 'Spin turns the star'
+Assert-Close $star.Rotation 18 'and its shape'
+Press Jump
+Assert-Close (Get-Actor Star Angle) 46.8 'SetAngle, then Spin goes on'
+Assert-Close $star.Rotation 46.8 'the shape turned with it'
+Press Fire
+Assert-Equal "$($star.Visible)|$(Get-Actor Star Blinking)" '-1|True' 'blinking, shown in its first 100 ms'
+$null = Invoke-With StepScene 5
+Assert-Equal $star.Visible 0 'hidden in the next 100 ms'
+$null = Invoke-With StepScene 10
+Assert-Equal "$($star.Visible)|$(Get-Actor Star Blinking)" '-1|False' 'shown again once Blink is over'
+Press MoveLeft
+Assert-Close $star.Fill.Transparency 0.6 'SetOpacity 40'
+Press MoveRight
+$pad = Get-Shape 'Actor_Pad'
+Assert-Close ($star.Width / $pad.Width) 2 'SetScale doubles the width'
+Assert-Close ($star.Height / $pad.Height) 0.5 'and halves the height'
+Assert-Equal "$(Get-Actor Star ScaleX)|$(Get-Actor Star ScaleY)" '2|0.5' 'kept on the actor'
+Press MoveDown
+Assert-Equal $star.Visible 0 'Opacity 0 hides the picture'
+$null = Invoke-Macro StopGame
+$cell = Get-RuleCell 3 8
+$cell.Value2 = 101
+Assert-Rejected Scripts $cell.Address(0,0) 'an opacity above 100'
+$cell.Value2 = 40
+$cell = Get-RuleCell 4 9
+$cell.Value2 = 0
+Assert-Rejected Scripts $cell.Address(0,0) 'a scale of 0'
+$cell.Value2 = 2
+
+# Floating text and particles. The text rises 1.5 cells in 800 ms and goes; the 17th takes the
+# oldest one's place. Particles fly at 5 to 10 cells a second, the same way again after Retry.
+$popRules = @(
+    @('Pop','Lab',1,'OnActionDown','Hitter','PopText','Self','Var.Dmg','',-1), @('Pop','Lab',2,'OnActionDown','Hitter','AddVariable','Dmg',1,'','')
+    ,@('Spray','Lab',1,'OnActionDown','Hitter','Burst','Self','Spark',5,10)
+)
+Set-Lab @(,@('Hit','Lab','','','',$true,'Hitter',5,6,0)) @() @(,@('Dmg','Number',7,'Scene')) $popRules @(@('Pop','Action','EQ','Fire'), @('Spray','Action','EQ','Jump'))
+Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 2' 'text and particles validate'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+$null = Invoke-With StepScene 3
+Assert-Equal (Invoke-Macro PopsShown) '7@5,4.85' 'the text 80 ms after it popped'
+$pop = Get-Shape 'Pop_1'
+Assert-Equal "$($pop.Visible)|$($pop.TextFrame2.TextRange.Text)" '-1|7' 'drawn'
+$null = Invoke-With StepScene 36
+Assert-Equal "$(Invoke-Macro PopsShown)|$($pop.Visible)" '|0' 'gone after 800 ms'
+$null = Invoke-Macro Retry
+for ($k = 1; $k -le 17; $k++) { Press Fire }
+$shown = Invoke-Macro PopsShown
+Assert-Equal "$(Get-Count $shown)|$(($shown -split '\|')[0] -replace '@.*', '')|$(($shown -split '\|')[1] -replace '@.*', '')" '16|23|8' 'the 17th replaced the oldest'
+$null = Invoke-Macro Retry
+Press Jump
+$sparks = Invoke-Macro SparksShown
+Assert-Equal (Get-Count $sparks) 5 'five particles'
+foreach ($p in $sparks -split '\|') {
+    $xy = $p -split ','
+    $d = [Math]::Sqrt([Math]::Pow([double]$xy[0] - 5, 2) + [Math]::Pow([double]$xy[1] - 6, 2))
+    if ($d -lt 0.099 -or $d -gt 0.201) { throw "a particle 20 ms out is $d cells away" }
+}
+$spark = Get-Shape 'Spark_1'
+Assert-Equal "$($spark.Visible)|$($spark.AutoShapeType)|$($spark.Fill.ForeColor.RGB)|$((Get-Shape 'Spark_6').Visible)" "-1|9|$(Rgb 250 200 40)|0" 'drawn with the sprite shape and color'
+$null = Invoke-Macro Retry
+Press Jump
+Assert-Equal (Invoke-Macro SparksShown) $sparks 'the same seed, the same burst'
+$null = Invoke-With StepScene 24
+# Retry made the shapes anew.
+Assert-Equal "$(Invoke-Macro SparksShown)|$((Get-Shape 'Spark_1').Visible)" '|0' 'gone after 500 ms'
+$null = Invoke-Macro StopGame
+$cell = Get-RuleCell 3 9
+$cell.Value2 = 33
+Assert-Rejected Scripts $cell.Address(0,0) 'more than 32 particles'
+$cell.Value2 = 5
+$cell = Get-RuleCell 3 8
+$cell.Value2 = 'Nope'
+Assert-Rejected Scripts $cell.Address(0,0) 'particles of an unknown sprite'
+$cell.Value2 = 'Spark'
+
+# Damage numbers and particles when a foe is beaten, from the tables alone.
+$foeRules = @(
+    @('Hurt','Lab',1,'OnActionDown','Enemy','Damage','Self',1,'',''), @('Hurt','Lab',2,'OnActionDown','Enemy','PopText','Self',1,'',-1)
+    ,@('Bang','Lab',1,'OnDestroy','Enemy','Burst','Self','Spark',12,6)
+)
+Set-Lab @(,@('Foe','Lab','','','',$true,'Enemy',8,5,0)) @(@('Foe','Health','HP',3), @('Foe','Sprite','SpriteID','Box')) @() $foeRules @(,@('Hurt','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 2' 'a foe validates'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+Press Fire
+Assert-Equal "$(Get-Actor Foe Alive)|$(Get-Count (Invoke-Macro PopsShown))|$(Get-Count (Invoke-Macro SparksShown))" 'True|2|0' 'two hits, two numbers'
+Press Fire
+Assert-Equal "$(Get-Actor Foe Alive)|$(Get-Count (Invoke-Macro PopsShown))|$(Get-Count (Invoke-Macro SparksShown))" 'False|3|12' 'beaten: a third number and a burst'
+$null = Invoke-Macro StopGame
+
+# Tile pictures: the floor's sprite is a picture, the spikes' and the water's are not.
+Set-TableRows $tileTable @(
+    ,@('#','床',$true,'TilePic','')
+    ,@('x','とげ',$true,'Wall','Spike')
+    ,@('~','水',$false,'Box','Water')
+)
+Set-Lab @() @() @() @() @()
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 0' 'tile pictures validate'
+$null = Invoke-With PlayScene 'Lab'
+Assert-Equal "$(Invoke-With2 ViewTilePicture 12 1)|$(Invoke-With2 ViewTilePicture 12 14)|$(Invoke-With2 ViewTilePicture 11 4)|$(Invoke-Macro TilePictureCount)" '#|||18' 'the floor drawn with its picture'
+$tile = Get-Shape 'Tile_1'
+Assert-Equal "$($tile.Visible)|$([int]$tile.Width)|$([int]$tile.Height)" "-1|$([int]$game.Cells.Item(4,2).Width)|$([int]$game.Cells.Item(4,2).Height)" 'one picture a cell'
+Assert-Equal (Invoke-With2 ViewTile 12 1) 1 'the cell keeps its color underneath'
+$null = Invoke-Macro StopGame
+
+# The fade covers the view: FadeOut 200 from clear, FadeIn 100 from black.
+$fadeRules = @(@('Dark','Lab',1,'OnActionDown','','FadeOut','',200,'',''), @('Light','Lab',1,'OnActionDown','','FadeIn','',100,'',''))
+Set-Lab @() @() @() $fadeRules @(@('Dark','Action','EQ','MoveDown'), @('Light','Action','EQ','Fire'))
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 2' 'fades validate'
+$null = Invoke-With PlayScene 'Lab'
+$cover = Get-Shape 'Fade'
+Assert-Equal "$(Get-Fade)|$($cover.Visible)" '0|0' 'clear at the start'
+Press MoveDown
+$null = Invoke-With StepScene 4
+Assert-Close (Get-Fade) 0.5 'half dark after 100 ms'
+Assert-Close $cover.Fill.Transparency 0.5 'the cover half see-through'
+Assert-Equal $cover.Visible -1 'and shown'
+$null = Invoke-With StepScene 10
+Assert-Close (Get-Fade) 1 'black, and it stays'
+Press Fire
+Assert-Close (Get-Fade) 0.8 'FadeIn starts from black'
+$null = Invoke-With StepScene 4
+Assert-Equal "$(Get-Fade)|$($cover.Visible)" '0|0' 'clear again'
+$null = Invoke-Macro StopGame
+$cell = Get-RuleCell 1 8
+$cell.Value2 = 0
+Assert-Rejected Scripts $cell.Address(0,0) 'a fade of 0 ms'
+$cell.Value2 = 200
+
+# Dark, then on to Grid, which starts uncovered and opens with a slow FadeIn from black.
+$moveRules = @(
+    @('Exit','Lab',1,'OnActionDown','','FadeOut','',100,'',''), @('Exit','Lab',2,'OnActionDown','','SetTimer','Go',100,'','')
+    @('Go','Lab',1,'OnTimer','','LoadScene','Grid','','',''), @('In','Grid',1,'OnStart','','FadeIn','',1000,'','')
+)
+Set-Lab @() @() @() $moveRules @(@('Exit','Action','EQ','Fire'), @('Go','Timer','EQ','Go'))
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 3' 'a dark scene change validates'
+$null = Invoke-With PlayScene 'Lab'
+Press Fire
+Assert-Close (Get-Fade) 0.2 'going dark'
+# StepScene stops at the scene change; Grid's OnStart has made it black.
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Get-Scene)|$(Get-Fade)" 'Grid|1' 'on to Grid, black'
+$null = Invoke-With StepScene 5
+Assert-Close (Get-Fade) 0.9 'Grid fading in'
+$null = Invoke-With StepScene 50
+Assert-Equal "$(Get-Fade)|$((Get-Shape 'Fade').Visible)" '0|0' 'Grid fades in'
+$null = Invoke-Macro StopGame
+
+# Camera: Wide is 30 x 6 with a 10 x 6 view and floor pictures in its left half. The runner
+# looks 3 cells ahead and the camera keeps still while its focus is within 2 of the center.
+$wideRow = $sceneTable.ListRows.Add()
+$wideRow.Range.Value2 = @('Wide','Realtime',30,6,10,6,'Follow','Runner',0,20,5,1,'',$false,22,24,28)
+$wideMap = New-Map Wide 30 6
+for ($c = 1; $c -le 30; $c++) { $wideMap.Cells.Item(7, $c).Value2 = $(if ($c -le 15) { '#' } else { 'x' }) }
+Set-TableRows $bindTable @(
+    @('Lab','MoveLeft','Left'), @('Lab','MoveRight','Right'), @('Lab','MoveDown','Down'), @('Lab','Jump','Space'), @('Lab','Fire','Z')
+    @('Grid','MoveLeft','Left'), @('Grid','MoveRight','Right'), @('Grid','MoveUp','Up'), @('Grid','MoveDown','Down'), @('Grid','Wait','Space')
+    @('Wide','Fire','Z'), @('Wide','Jump','Space'), @('Wide','MoveLeft','Left')
+)
+$camRules = @(
+    @('Near','Wide',1,'OnActionDown','Runner','MoveTo','Self','',6.5,3), @('Far','Wide',1,'OnActionDown','Runner','MoveTo','Self','',12,3)
+    ,@('Look','Wide',1,'OnActionDown','','SetCameraTarget','Post','','','')
+)
+Set-Lab @(@('Runner','Wide','','','',$true,'Runner',5,3,0), @('Post','Wide','','','',$true,'Post',25,3,0)) @(@('Runner','Camera','LeadX',3), @('Runner','Camera','DeadW',4)) @() $camRules @(
+    @('Near','Action','EQ','Fire'), @('Far','Action','EQ','Jump'), @('Look','Action','EQ','MoveLeft'))
+Assert-Valid 'シーン 3 ・オブジェクト 2 ・ルール 3' 'camera rules validate'
+$null = Invoke-With PlayScene 'Wide'
+Assert-Equal "$(Get-Camera Left)|$(Invoke-With2 ViewTilePicture 6 1)|$(Invoke-Macro TilePictureCount)" '3|#|10' 'centered on the point 3 ahead'
+Press Fire
+$null = Invoke-With StepScene 30
+Assert-Equal (Get-Camera Left) 3 'still while the focus stays in the box'
+Press Jump
+$null = Invoke-With StepScene 60
+Assert-Equal "$(Get-Camera Left)|$(Invoke-With2 ViewTilePicture 6 7)|$(Invoke-With2 ViewTilePicture 6 8)" '8|#|' 'out of the box: the box edge on the focus'
+Press MoveLeft
+$null = Invoke-With StepScene 60
+# The post has no Camera component: centered on it, no lead, no box.
+Assert-Equal "$(Get-Camera Left)|$(Invoke-With2 ViewTilePicture 6 1)|$(Invoke-Macro TilePictureCount)|$((Get-Shape 'Tile_1').Visible)" '20||10|0' 'SetCameraTarget: on to the post; pictures hidden'
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Camera Left) 3 'Retry follows the runner again'
+$null = Invoke-Macro StopGame
+$wideRow.Range.Cells.Item(1, 7).Value2 = 'Fixed'
+$wideRow.Range.Cells.Item(1, 8).Value2 = ''
+$null = Invoke-With PlayScene 'Wide'
+Assert-Equal (Get-Camera Left) 0.5 'a Fixed camera'
+Press MoveLeft
+$null = Invoke-With StepScene 60
+Assert-Equal (Get-Camera Left) 20 'SetCameraTarget makes it follow'
+$null = Invoke-Macro StopGame
+$cell = Get-RuleCell 3 7
+$cell.Value2 = 'Nobody'
+Assert-Rejected Scripts $cell.Address(0,0) 'SetCameraTarget of an unknown object'
+$cell.Value2 = 'Post'
+Set-Lab @() @() @() @() @()
+$wideRow.Delete()
+$excel.DisplayAlerts = $false
+$wideMap.Delete()
+Set-TableRows $bindTable @(
+    @('Lab','MoveLeft','Left'), @('Lab','MoveRight','Right'), @('Lab','MoveDown','Down'), @('Lab','Jump','Space'), @('Lab','Fire','Z')
+    @('Grid','MoveLeft','Left'), @('Grid','MoveRight','Right'), @('Grid','MoveUp','Up'), @('Grid','MoveDown','Down'), @('Grid','Wait','Space')
+)
+
+# Audio: three voices of one SE, SetVolume until Retry, FadeBGM to silence, and PlayBGM
+# taking over from a fade. Volumes are tiny, MCI's are ten times the table's.
+$labRow = $sceneTable.DataBodyRange.Rows.Item(1)
+$labRow.Cells.Item(1, 13).Value2 = 'Tune'
+$labRow.Cells.Item(1, 14).Value2 = $true
+Set-TableRows $audioTable @(@('Tune','BGM',(Join-Path $fxDir 'tune.wav'),2,$true), @('Pop','SE',(Join-Path $fxDir 'pop.wav'),2,$false))
+$soundRules = @(
+    @('Shot','Lab',1,'OnActionDown','','PlaySE','Pop','','',''), @('Quiet','Lab',1,'OnActionDown','','SetVolume','Tune',1,'','')
+    @('Soft','Lab',1,'OnActionDown','','SetVolume','Pop',1,'',''), @('Fade','Lab',1,'OnActionDown','','FadeBGM','',200,'','')
+    ,@('Again','Lab',1,'OnActionDown','','PlayBGM','Tune','','','')
+)
+$soundConds = @(@('Shot','Action','EQ','Fire'), @('Quiet','Action','EQ','Jump'), @('Soft','Action','EQ','MoveLeft'), @('Fade','Action','EQ','MoveDown'), @('Again','Action','EQ','MoveRight'))
+Set-Lab @() @() @() $soundRules $soundConds
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 5' 'audio rules validate'
+function Get-Volume([string]$alias) { Invoke-With2 AudioStatus $alias volume }
+$null = Invoke-With PlayScene 'Lab'
+Assert-Equal (Invoke-Macro OpenAudioAliases) 'ee_bgm|ee_se_Pop|ee_se_Pop_2|ee_se_Pop_3' 'three voices'
+Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop_3)" '20|20' 'at the table volume'
+Press Fire
+Press Fire
+Press Fire
+Assert-Equal "$(Invoke-With AudioState ee_se_Pop)|$(Invoke-With AudioState ee_se_Pop_2)|$(Invoke-With AudioState ee_se_Pop_3)" 'playing|playing|playing' 'the same SE three times over'
+Start-Sleep -Milliseconds 400
+Press Fire
+if ([int](Invoke-With2 AudioStatus ee_se_Pop position) -ge [int](Invoke-With2 AudioStatus ee_se_Pop_2 position)) { throw 'the fourth play did not restart the first voice' }
+Press Jump
+Press MoveLeft
+Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop)|$(Get-Volume ee_se_Pop_3)" '10|10|10' 'SetVolume'
+$null = Invoke-Macro Retry
+Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop)" '20|20' 'Retry goes back to the table'
+Press MoveDown
+Assert-Equal (Get-Volume ee_bgm) 18 'fading'
+$null = Invoke-With StepScene 4
+Assert-Equal (Get-Volume ee_bgm) 10 'half way'
+$null = Invoke-With StepScene 5
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-Macro OpenAudioAliases)" '|ee_se_Pop|ee_se_Pop_2|ee_se_Pop_3' 'faded out and stopped'
+$null = Invoke-Macro Retry
+Press MoveDown
+Press MoveRight
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Get-Volume ee_bgm)" 'playing|20' 'PlayBGM took over from the fade'
+$null = Invoke-Macro StopGame
+$labRow.Cells.Item(1, 13).Value2 = ''
+$labRow.Cells.Item(1, 14).Value2 = $false
+Clear-TableRows $audioTable
+
+Set-Lab @() @() @() @() @()
+Clear-TableRows $clipTable
+Set-TableRows $spriteTable @(@('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,''))
+Set-TableRows $tileTable @(
+    ,@('#','床',$true,'Wall','')
+    ,@('x','とげ',$true,'Wall','Spike')
+    ,@('~','水',$false,'Box','Water')
+)
+Remove-Item -LiteralPath $fxDir -Recurse -Force
+$null = Invoke-With SetManualClock $false
+$homeTab.Activate()
+Write-Output 'Stage 9 tests passed'

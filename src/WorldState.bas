@@ -46,6 +46,16 @@ Public Type ActorState
     SortOrder As Long
     OffsetX As Double       ' the picture's shift from the body's center
     OffsetY As Double
+    Angle As Double         ' degrees clockwise, kept in 0 to 360
+    Spin As Double          ' degrees a second
+    Opacity As Double       ' 0 to 100
+    ScaleX As Double        ' the picture's size is SW * ScaleX by SH * ScaleY
+    ScaleY As Double
+    BlinkLeft As Double     ' Blink: hidden every other 100 ms while this lasts
+    ' Camera, read when this actor is the camera target.
+    LeadX As Double
+    DeadW As Double
+    DeadH As Double
     ' Controller
     Control As Long
     Speed As Double
@@ -84,7 +94,45 @@ Public Type ActorState
     AnimID As String        ' the clip playing, "" for none
     AnimFrame As Long
     AnimMs As Double        ' time spent in the current frame
+    AnimMode As Long        ' AnimLoop, or AnimOnce until the last frame ends, then AnimHeld
 End Type
+
+Public Const AnimLoop As Long = 0
+Public Const AnimOnce As Long = 1
+Public Const AnimHeld As Long = 2
+
+' Floating text (PopText) and particles (Burst) live in the world, so a Retry replays them.
+' Each is a ring: with one lifetime for all, the next slot is always the oldest.
+Public Const PopSlots As Long = 16
+Public Const PopMs As Double = 800
+Public Const PopRise As Double = 1.5
+Public Const SparkSlots As Long = 64
+Public Const SparkMs As Double = 500
+Public Const SparkSize As Double = 0.3
+Public Type PopState
+    Live As Boolean
+    Text As String
+    X As Double
+    Y As Double
+    AgeMs As Double
+End Type
+Public Type SparkState
+    Live As Boolean
+    SpriteID As String
+    X As Double
+    Y As Double
+    VX As Double
+    VY As Double
+    AgeMs As Double
+End Type
+Public Pops(1 To PopSlots) As PopState
+Public Sparks(1 To SparkSlots) As SparkState
+Private popNext As Long, sparkNext As Long
+' One-shot clips that ended at the start of this step: "index|AnimID", in actor order.
+Public AnimEnded As Collection
+' The view's cover: 0 clear to 1 black, moving toward fadeGoal by fadeRate a millisecond.
+Public FadeLevel As Double
+Private fadeGoal As Double, fadeRate As Double
 
 Public Actors() As ActorState
 Public ActorCount As Long
@@ -221,6 +269,10 @@ Public Sub StepActorClocks(ByVal dt As Double)
             Actors(i).InvincibleLeft = Actors(i).InvincibleLeft - dt * 1000
             If Actors(i).InvincibleLeft < 0.000001 Then Actors(i).InvincibleLeft = 0
         End If
+        If Actors(i).BlinkLeft > 0 Then
+            Actors(i).BlinkLeft = Actors(i).BlinkLeft - dt * 1000
+            If Actors(i).BlinkLeft < 0.000001 Then Actors(i).BlinkLeft = 0
+        End If
     Next
 End Sub
 
@@ -290,6 +342,11 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
             .FlipX = ComponentValue(id, prefab, "Sprite.FlipX")
             .OffsetX = ComponentValue(id, prefab, "Sprite.OffsetX")
             .OffsetY = ComponentValue(id, prefab, "Sprite.OffsetY")
+            .Angle = NormalAngle(ComponentValue(id, prefab, "Sprite.Angle"))
+            .Spin = ComponentValue(id, prefab, "Sprite.Spin")
+            .Opacity = ComponentValue(id, prefab, "Sprite.Opacity")
+            .ScaleX = 1
+            .ScaleY = 1
             If HasComponent(id, prefab, "Animator") Then
                 .AnimID = CStr(ComponentValue(id, prefab, "Animator.AnimID"))
                 If Len(.AnimID) > 0 Then
@@ -300,6 +357,11 @@ Public Sub FillActor(ByVal n As Long, ByVal id As String, ByVal prefab As String
         End If
         .Facing = IIf(.FlipX, -1, 1)
         .HomeX = .X
+        If HasComponent(id, prefab, "Camera") Then
+            .LeadX = ComponentValue(id, prefab, "Camera.LeadX")
+            .DeadW = ComponentValue(id, prefab, "Camera.DeadW")
+            .DeadH = ComponentValue(id, prefab, "Camera.DeadH")
+        End If
         If HasComponent(id, prefab, "Controller") Then
             .Control = IndexOf(ComponentValue(id, prefab, "Controller.Type"), ControlTypes)
             .Speed = ComponentValue(id, prefab, "Controller.Speed")
@@ -372,6 +434,12 @@ Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
         Case "Tag": ActorValue = Actors(i).Tag
         Case "SpriteID": ActorValue = Actors(i).SpriteID
         Case "AnimID": ActorValue = Actors(i).AnimID
+        Case "AnimFrame": ActorValue = Actors(i).AnimFrame
+        Case "Angle": ActorValue = Actors(i).Angle
+        Case "Opacity": ActorValue = Actors(i).Opacity
+        Case "ScaleX": ActorValue = Actors(i).ScaleX
+        Case "ScaleY": ActorValue = Actors(i).ScaleY
+        Case "Blinking": ActorValue = (Actors(i).BlinkLeft > 0)
         Case Else: Require False, field & " は読めません"
     End Select
 End Function
@@ -412,14 +480,24 @@ End Function
 ' --- Animation ---------------------------------------------------------------------------------
 
 ' Frames advance by the step length, so a Retry shows the same picture at the same step.
+' A one-shot clip stops on its last frame once that frame's time is up and is listed in
+' AnimEnded for OnAnimEnd. Spin turns the picture here too.
 Public Sub AdvanceAnimations(ByVal dt As Double)
     Dim i As Long, clip As Collection
+    Set AnimEnded = New Collection
     For i = 1 To ActorCount
-        If Actors(i).Alive And Len(Actors(i).AnimID) > 0 Then
+        If Actors(i).Alive And Actors(i).Spin <> 0 Then Actors(i).Angle = NormalAngle(Actors(i).Angle + Actors(i).Spin * dt)
+        If Actors(i).Alive And Len(Actors(i).AnimID) > 0 And Actors(i).AnimMode <> AnimHeld Then
             Set clip = AnimClips(Actors(i).AnimID)
             With Actors(i)
                 .AnimMs = .AnimMs + dt * 1000
                 Do While .AnimMs >= clip(.AnimFrame)("DurationMs") - 0.000001
+                    If .AnimMode = AnimOnce And .AnimFrame = clip.Count Then
+                        .AnimMs = clip(.AnimFrame)("DurationMs")
+                        .AnimMode = AnimHeld
+                        AnimEnded.Add i & "|" & .AnimID
+                        Exit Do
+                    End If
                     .AnimMs = .AnimMs - clip(.AnimFrame)("DurationMs")
                     .AnimFrame = .AnimFrame Mod clip.Count + 1
                 Loop
@@ -432,8 +510,19 @@ End Sub
 ' The same clip keeps playing; another one starts from its first frame.
 Public Sub PlayAnimation(ByVal i As Long, ByVal animID As String)
     If Not Actors(i).HasSprite Then Exit Sub
-    If Actors(i).AnimID = animID Then Exit Sub
+    If Actors(i).AnimID = animID And Actors(i).AnimMode = AnimLoop Then Exit Sub
+    StartClip i, animID, AnimLoop
+End Sub
+
+' Once from the first frame, even if the clip is the one playing.
+Public Sub PlayAnimationOnce(ByVal i As Long, ByVal animID As String)
+    If Not Actors(i).HasSprite Then Exit Sub
+    StartClip i, animID, AnimOnce
+End Sub
+
+Private Sub StartClip(ByVal i As Long, ByVal animID As String, ByVal mode As Long)
     Actors(i).AnimID = animID
+    Actors(i).AnimMode = mode
     Actors(i).AnimFrame = 1
     Actors(i).AnimMs = 0
     Actors(i).SpriteID = AnimClips(animID)(1)("SpriteID")
@@ -442,14 +531,138 @@ End Sub
 Public Sub ShowSprite(ByVal i As Long, ByVal spriteID As String)
     If Not Actors(i).HasSprite Then Exit Sub
     Actors(i).AnimID = ""
+    Actors(i).AnimMode = AnimLoop
     Actors(i).SpriteID = spriteID
 End Sub
 
+Public Function NormalAngle(ByVal degrees As Double) As Double
+    NormalAngle = degrees - 360 * Int(degrees / 360)
+    If NormalAngle >= 360 Then NormalAngle = 0
+End Function
+
+' --- Floating text, particles and the fade -------------------------------------------------------
+
+' Before OnStart, like the shake.
+Public Sub ResetEffects()
+    Dim k As Long, noPop As PopState, noSpark As SparkState
+    For k = 1 To PopSlots
+        Pops(k) = noPop
+    Next
+    For k = 1 To SparkSlots
+        Sparks(k) = noSpark
+    Next
+    popNext = 1
+    sparkNext = 1
+    FadeLevel = 0
+    fadeGoal = 0
+    fadeRate = 0
+    Set AnimEnded = New Collection
+End Sub
+
+Public Sub AddPop(ByVal text As String, ByVal x As Double, ByVal y As Double)
+    With Pops(popNext)
+        .Live = True
+        .Text = text
+        .X = x
+        .Y = y
+        .AgeMs = 0
+    End With
+    popNext = popNext Mod PopSlots + 1
+End Sub
+
+' count particles from (x, y), each in a random direction at half to full speed.
+Public Sub AddBurst(ByVal spriteID As String, ByVal x As Double, ByVal y As Double, ByVal count As Long, ByVal speed As Double)
+    Const TwoPi As Double = 6.28318530717959
+    Dim k As Long, angle As Double, v As Double
+    For k = 1 To count
+        angle = NextRandom() * TwoPi
+        v = speed * (0.5 + NextRandom() / 2)
+        With Sparks(sparkNext)
+            .Live = True
+            .SpriteID = spriteID
+            .X = x
+            .Y = y
+            .VX = v * Cos(angle)
+            .VY = v * Sin(angle)
+            .AgeMs = 0
+        End With
+        sparkNext = sparkNext Mod SparkSlots + 1
+    Next
+End Sub
+
+' FadeOut covers the view from where it is; FadeIn starts black.
+Public Sub StartFade(ByVal toBlack As Boolean, ByVal ms As Double)
+    If toBlack Then
+        fadeGoal = 1
+    Else
+        FadeLevel = 1
+        fadeGoal = 0
+    End If
+    fadeRate = 1 / ms
+End Sub
+
+' Time passes for text, particles and the fade with the animations, at the start of a step.
+Public Sub StepEffects(ByVal dt As Double)
+    Dim k As Long, ms As Double
+    ms = dt * 1000
+    For k = 1 To PopSlots
+        If Pops(k).Live Then
+            Pops(k).AgeMs = Pops(k).AgeMs + ms
+            If Pops(k).AgeMs >= PopMs - 0.000001 Then Pops(k).Live = False
+        End If
+    Next
+    For k = 1 To SparkSlots
+        With Sparks(k)
+            If .Live Then
+                .AgeMs = .AgeMs + ms
+                If .AgeMs >= SparkMs - 0.000001 Then
+                    .Live = False
+                Else
+                    .X = .X + .VX * dt
+                    .Y = .Y + .VY * dt
+                End If
+            End If
+        End With
+    Next
+    If FadeLevel < fadeGoal Then
+        FadeLevel = FadeLevel + fadeRate * ms
+        If FadeLevel > fadeGoal - 0.000001 Then FadeLevel = fadeGoal
+    ElseIf FadeLevel > fadeGoal Then
+        FadeLevel = FadeLevel - fadeRate * ms
+        If FadeLevel < fadeGoal + 0.000001 Then FadeLevel = fadeGoal
+    End If
+End Sub
+
+' Where a pop is drawn: it rises PopRise cells over its life.
+Public Function PopY(ByVal k As Long) As Double
+    PopY = Pops(k).Y - PopRise * Pops(k).AgeMs / PopMs
+End Function
+
+' For tests: the live pops as "text@x,y" and the live particles as "x,y", joined by "|", in slot
+' order, rounded to 3 places.
+Public Function PopsShown() As String
+    Dim k As Long
+    For k = 1 To PopSlots
+        If Pops(k).Live Then PopsShown = PopsShown & IIf(Len(PopsShown) > 0, "|", "") & Pops(k).Text & "@" & Round(Pops(k).X, 3) & "," & Round(PopY(k), 3)
+    Next
+End Function
+
+Public Function SparksShown() As String
+    Dim k As Long
+    For k = 1 To SparkSlots
+        If Sparks(k).Live Then SparksShown = SparksShown & IIf(Len(SparksShown) > 0, "|", "") & Round(Sparks(k).X, 3) & "," & Round(Sparks(k).Y, 3)
+    Next
+End Function
+
+Public Function CurrentFade() As Double
+    CurrentFade = FadeLevel
+End Function
+
 ' --- Camera ------------------------------------------------------------------------------------
 
-' Called by BeginRun after OnStart: a Follow camera starts on its target.
+' Called by BeginRun before OnStart, so SetCameraTarget there holds: the target of the scene.
 Public Sub ResetCamera(ByVal sceneID As String)
-    Dim s As Object, l As Double, t As Double
+    Dim s As Object
     Set s = Scenes(sceneID)
     viewCols = s("ViewW")
     viewRows = s("ViewH")
@@ -458,19 +671,54 @@ Public Sub ResetCamera(ByVal sceneID As String)
     If follow Then camTarget = ActorIndex(CStr(s("CameraTarget")))
     CamLeft = 0.5
     CamTop = 0.5
-    If DesiredCamera(l, t) Then
+End Sub
+
+' After OnStart: the camera starts where it is headed, with the target's focus in the middle.
+Public Sub SnapCamera()
+    Dim l As Double, t As Double
+    If DesiredCamera(l, t, True) Then
         CamLeft = l
         CamTop = t
     End If
 End Sub
 
-' Centered on the target, but never past the edges of the world. False without a live target.
-Private Function DesiredCamera(ByRef l As Double, ByRef t As Double) As Boolean
+' SetCameraTarget: follow this actor from now on, in a Fixed scene too.
+Public Sub FollowActor(ByVal i As Long)
+    follow = True
+    camTarget = i
+End Sub
+
+' The focus is the target's X shifted by LeadX the way it faces. While it stays in the box of
+' DeadW by DeadH around the view's center the camera stays; once out, the camera heads to
+' where the box's edge meets it. Never past the edges of the world. False without a live target.
+Private Function DesiredCamera(ByRef l As Double, ByRef t As Double, Optional ByVal centered As Boolean) As Boolean
+    Dim fx As Double, fy As Double, cx As Double, cy As Double
     If camTarget = 0 Then Exit Function
     If Not Actors(camTarget).Alive Then Exit Function
-    l = Within(Actors(camTarget).X - viewCols / 2, 0.5, WorldW + 0.5 - viewCols)
-    t = Within(Actors(camTarget).Y - viewRows / 2, 0.5, WorldH + 0.5 - viewRows)
+    With Actors(camTarget)
+        fx = .X + .Facing * .LeadX
+        fy = .Y
+        If centered Then
+            cx = fx
+            cy = fy
+        Else
+            cx = Toward(CamLeft + viewCols / 2, fx, .DeadW / 2)
+            cy = Toward(CamTop + viewRows / 2, fy, .DeadH / 2)
+        End If
+    End With
+    l = Within(cx - viewCols / 2, 0.5, WorldW + 0.5 - viewCols)
+    t = Within(cy - viewRows / 2, 0.5, WorldH + 0.5 - viewRows)
     DesiredCamera = True
+End Function
+
+' The center moved just enough to have focus within half of it.
+Private Function Toward(ByVal center As Double, ByVal focus As Double, ByVal half As Double) As Double
+    Toward = center
+    If focus > center + half Then
+        Toward = focus - half
+    ElseIf focus < center - half Then
+        Toward = focus + half
+    End If
 End Function
 
 Private Function Within(ByVal v As Double, ByVal low As Double, ByVal high As Double) As Double
