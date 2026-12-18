@@ -2,7 +2,7 @@
 
 Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 から書き直しています。2.0 はタグ `v2.0` で完成しました。2.0 の計画は [v2 実装計画](docs/v2実装計画.md)、その後の拡張は [拡張計画](docs/拡張計画.md) にまとめています。図書館の迷路とブロック崩しを遊べる 1.0 は、タグ `v1.0` から取り出せます。
 
-## 現在の状態（段階 8）
+## 現在の状態（段階 9）
 
 [ExcelEngine.xlsm](ExcelEngine.xlsm) を Windows デスクトップ版 Excel で開くと Home が表示されます。Home には次のものがあります。
 
@@ -53,6 +53,16 @@ Excel の表だけで 2D ゲームを組めるエンジンとして、VBA を 0 
 - **個体ごとの状態** — Variables の Scope Actor の変数と、`Self.<名前>` のタイマー（撃つ間隔など）。`Other.Var.` で相手の値を読めます。
 - **Turn の AI** — Wander（ランダムに歩く）と Seek（最短の道で追い、隣ならぶつかる）。
 - **物理の高速化** — 2 マスの格子で近くの個体だけを調べるので、128 個の Dynamic でも 1 ステップの物理が約 3 ミリ秒です。
+
+段階 9（[計画](docs/段階9計画.md)）で、描画・演出・音声を増やしました。
+
+- **一度だけのアニメ** — PlayAnimOnce で 1 回だけ流し、終わると OnAnimEnd が起きます（条件 `Anim`）。爆発を出して、終わったら消せます。
+- **絵の効果** — Sprite.Angle・Spin・Opacity と、命令の SetAngle・SetOpacity・SetScale・Blink。当たりは変わりません。
+- **浮かぶ文字と粒** — PopText（ダメージの数字や得点）と Burst（Sprite の色と形の粒が飛び散る）。
+- **タイルの画像** — Tiles の SpriteID が画像なら、タイルを画像で描きます。
+- **カメラ** — Camera 部品の LeadX（向いている側を先に見せる）と DeadW・DeadH（小さく動く間は止まる）、SetCameraTarget、FadeOut・FadeIn の暗転。
+- **音声** — 同じ SE を 3 つまで重ねて鳴らし、SetVolume と FadeBGM で音量を変えます。
+- テンプレートに、爆発と粒と得点の文字（TopDownShooter）、先を見るカメラと回るコインと被弾の点滅（Platformer）、洞くつに入るときの暗転（DungeonRPG）が入りました。
 
 1 シーンに置ける個体は、Spawn の枠と合わせて 128 個までです。表の書き方は [表の仕様](docs/TABLES.md) にまとめています。1.0 の表とは互換がありません。
 
