@@ -481,6 +481,10 @@ Public Sub SettleRestored()
             End If
         End If
     Next
+    ' A follower moved by a rule before the save keeps that offset, as after MoveTo.
+    For i = 1 To ActorCount
+        If Not Actors(i).Pooled Then Refollow i
+    Next
 End Sub
 
 ' For tests: the state of one actor.
