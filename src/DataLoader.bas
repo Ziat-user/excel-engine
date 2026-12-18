@@ -649,13 +649,40 @@ Public Function FunctionSheet() As Worksheet
     If FunctionSheet Is Nothing Then Set FunctionSheet = ThisWorkbook.Worksheets("Functions")
 End Function
 
+' True for a formula with a sheet reference (Sheet!A1) to a sheet other than Functions. A "!"
+' inside a quoted text counts too.
+Private Function OtherSheetFormula(ByVal formula As String) As Boolean
+    Dim p As Long, before As String, ch As String
+    If Left$(formula, 1) <> "=" Then Exit Function
+    p = InStr(formula, "!")
+    Do While p > 0
+        before = Left$(formula, p - 1)
+        If Right$(before, 11) = "'Functions'" Then
+            ' Quoted: the name is whole.
+        ElseIf Right$(before, 9) = "Functions" Then
+            ch = Mid$(before, Len(before) - 9, 1)
+            If ch Like "[A-Za-z0-9_.]" Or ch = "]" Then
+                OtherSheetFormula = True
+                Exit Function
+            End If
+        Else
+            OtherSheetFormula = True
+            Exit Function
+        End If
+        p = InStr(p + 1, formula, "!")
+    Loop
+End Function
+
 Private Function FunctionTable(ByVal tbl As ListObject) As Object
     Dim entry As Object, names() As String, c As Long, r As Long, n As Long, head As Range, body As Range
     Dim data As Variant, kept As Variant, kinds As Object, index As Object, keys As Object, v As Variant, kind As String, weight As Long, sum As Double
+    Dim formulas As Variant
     Set head = tbl.HeaderRowRange
     RequireCell tbl.ShowHeaders, tbl.Range.Cells(1, 1), "Functions の表 " & tbl.Name & " は見出し行を表示してください"
     RequireCell IsIdentifier(tbl.Name), head.Cells(1, 1), "Functions の表の名前 " & tbl.Name & " は、英字で始まる半角英数字と _ にしてください（テーブル デザインのテーブル名で変えられます）"
     RequireCell head.Row >= FunctionsTop, head.Cells(1, 1), "Functions の表は " & FunctionsTop & " 行目から下に置いてください"
+    RequireCell StrComp(tbl.Name, "Var", vbTextCompare) <> 0, head.Cells(1, 1), "Functions の表の名前に Var は使えません（Var. は変数を指します）"
+    RequireCell Not tbl.ShowTotals, head.Cells(1, 1), "Functions の表 " & tbl.Name & " の集計行を消してください"
     RequireCell tbl.ListColumns.Count >= 2, head.Cells(1, 1), "Functions の表 " & tbl.Name & " には、鍵の列と値の列が要ります（2 列以上）"
     ReDim names(0 To tbl.ListColumns.Count - 1)
     Set kinds = Dict()
@@ -675,6 +702,18 @@ Private Function FunctionTable(ByVal tbl As ListObject) As Object
         Else
             data = body.Value2
         End If
+        ' The export carries this sheet alone, so a formula may only look at this sheet.
+        If body.Cells.Count = 1 Then
+            ReDim formulas(1 To 1, 1 To 1)
+            formulas(1, 1) = body.Formula
+        Else
+            formulas = body.Formula
+        End If
+        For r = 1 To UBound(formulas, 1)
+            For c = 1 To UBound(formulas, 2)
+                RequireCell Not OtherSheetFormula(CStr(formulas(r, c))), body.Cells(r, c), "Functions の数式は Functions シートのセルだけを参照してください（ほかのシートやブックは書き出すと切れます）"
+            Next
+        Next
         ReDim kept(1 To UBound(data, 1), 1 To UBound(data, 2))
         For r = 1 To UBound(data, 1)
             v = data(r, 1)

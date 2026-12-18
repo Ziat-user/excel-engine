@@ -884,6 +884,7 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
     Dim sh As Worksheet, data() As Variant, i As Long, c As Long, area As Range, updating As Boolean
     If debugColumn = 0 Then Exit Sub
     updating = Application.ScreenUpdating
+    On Error GoTo failed
     Application.ScreenUpdating = False
     ClearDebugPanel
     Set sh = GameSheet()
@@ -910,6 +911,10 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
     Next
     debugRows = lines.Count
     Application.ScreenUpdating = updating
+    Exit Sub
+failed:
+    Application.ScreenUpdating = updating
+    Err.Raise Err.Number, , Err.Description
 End Sub
 
 Public Sub ClearDebugPanel()

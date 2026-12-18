@@ -10,6 +10,9 @@ Public Const DefinitionTables As String = "Settings SceneSettings|Hierarchy Game
 Private Const DefinitionSheets As String = "Settings|Hierarchy|Prefabs|Components|Assets|Animation|UI|Scripts|Variables|Input"
 
 Private importFault As Long        ' tests: fail after writing this many tables, 0 = never
+' While a part is imported: the maps ("map_<scene>") and "functions" that may be written.
+' Nothing writes them all. The rest of the workbook is left as it is, even when restoring.
+Private writeScope As Object
 ' Tables whose rows belong to a scene, by the column that says which.
 Private Const SceneTables As String = "Settings SceneSettings|UI Labels|UI HUD|Input Bindings|Scripts Rules|Hierarchy GameObjects|Scripts Conditions|Components Overrides"
 ' The tables a table part is made of.
@@ -74,12 +77,16 @@ Private Sub ImportWith(ByVal path As String, ByVal units As String)
     Set book = Nothing
     phase = 2
     Set saved = ReadImages(ThisWorkbook, False)
-    If Len(units) > 0 Then Set incoming = MergeImages(saved, incoming, units)
+    If Len(units) > 0 Then
+        Set incoming = MergeImages(saved, incoming, units)
+        Set writeScope = PartScope(units)
+    End If
     CheckMapSheets incoming
     backup = BackupPath()
     SaveDefinitions backup
     phase = 3
     WriteImages incoming, True
+    Set writeScope = Nothing
     LoadProject
     Application.EnableEvents = events
     ' What the Inspector showed belongs to the old definitions.
@@ -102,12 +109,14 @@ recover:
     If Not book Is Nothing Then CloseSource book
     If phase = 1 Then reason = "読み込むブックの " & reason
     If phase = 3 Then
+        ' The restore writes back what the import wrote, under the same scope.
         If RestoreImages(saved) Then
             reason = "読み込みに失敗したので元に戻しました：" & reason
         Else
             reason = "読み込みに失敗し、元にも戻せませんでした。バックアップ（" & backup & "）を読み込んでください：" & reason
         End If
     End If
+    Set writeScope = Nothing
     ' The dictionaries may hold the source's tables: load this workbook's again.
     LoadProject
     Application.EnableEvents = events
@@ -138,9 +147,10 @@ Private Function ColumnOf(ByVal image As Variant, ByVal name As String) As Long
     Next
 End Function
 
-' The IDs (column idColumn) of the rows of an image whose SceneID is one of scenes.
+' The IDs (column idColumn) of the rows of an image whose SceneID is one of scenes, each
+' with its scene.
 Private Function IdsOfScenes(ByVal image As Variant, ByVal idColumn As String, ByVal scenes As Object) As Object
-    Dim r As Long, sc As Long, ic As Long, ids As Object
+    Dim r As Long, sc As Long, ic As Long, ids As Object, scene As String
     ' A function's own name with arguments would call it again, so the set is built aside.
     Set ids = Dict()
     Set IdsOfScenes = ids
@@ -149,11 +159,12 @@ Private Function IdsOfScenes(ByVal image As Variant, ByVal idColumn As String, B
     sc = ColumnOf(image, "SceneID")
     ic = ColumnOf(image, idColumn)
     For r = 1 To UBound(image(4), 1)
-        If scenes.Exists(CStr(image(4)(r, sc))) Then ids(CStr(image(4)(r, ic))) = True
+        scene = CStr(image(4)(r, sc))
+        If scenes.Exists(scene) Then ids(CStr(image(4)(r, ic))) = scene
     Next
 End Function
 
-' Which rows of a table image belong to the scenes: Array(key column, set of keys).
+' Which rows of a table image belong to the scenes: Array(key column, key -> scene).
 Private Function SceneKeys(ByVal images As Collection, ByVal entry As String, ByVal scenes As Object) As Variant
     Select Case entry
         Case "Scripts Conditions": SceneKeys = Array("RuleID", IdsOfScenes(FindImage(images, "Scripts", "Rules"), "RuleID", scenes))
@@ -172,19 +183,23 @@ Private Function PartOfTable(ByVal entry As String) As String
     Next
 End Function
 
-' The current images with the chosen parts taken from incoming. A scene's rows go where its
-' first row was, or at the end; its map is replaced; a scene the source lacks loses its rows.
+' The current images with the chosen parts taken from incoming. Each scene's rows go where
+' that scene's first row was (a new scene's at the end); its map is replaced; a scene the
+' source lacks loses its rows. A scene must be in one of the two books as written.
 Private Function MergeImages(ByVal current As Collection, ByVal incoming As Collection, ByVal units As String) As Collection
     Dim scenes As Object, mapScenes As Object, tables As Object, unit As Variant, parts As Variant, image As Variant, entry As String
-    Dim fromNow As Variant, fromSource As Variant, other As Variant, part As String
+    Dim inNow As Object, inSource As Object, other As Variant, part As String
     Set scenes = Dict()
     Set mapScenes = Dict()
     Set tables = Dict()
+    Set inNow = ScenesOf(current)
+    Set inSource = ScenesOf(incoming)
     For Each unit In Split(units, "|")
         parts = Split(unit, ":")
         Require UBound(parts) = 1, "取り込む単位は Scene:<SceneID> か Table:<表> です：" & unit
         If parts(0) = "Scene" Then
-            scenes(parts(1)) = True
+            Require inNow.Exists(parts(1)) Or inSource.Exists(parts(1)), "シーン " & parts(1) & " は、このブックにも読み込むブックにもありません（大文字・小文字も同じに書いてください）"
+            scenes(parts(1)) = parts(1)
             mapScenes(LCase$(parts(1))) = True
         Else
             Require parts(0) = "Table" And InStr("|" & TableParts, "|" & parts(1) & "=") > 0, "取り込む単位は Scene:<SceneID> か Table:<表> です：" & unit
@@ -195,11 +210,10 @@ Private Function MergeImages(ByVal current As Collection, ByVal incoming As Coll
     For Each image In current
         entry = image(0) & " " & image(1)
         If image(0) = "Functions" Then
-            ' Left out unless chosen, so the sheet is not written again.
-            If tables.Exists("Functions") Then
-                other = FindImage(incoming, "Functions", "Functions")
-                If Not IsEmpty(other) Then MergeImages.Add other
-            End If
+            ' Written only when chosen (see writeScope).
+            other = Empty
+            If tables.Exists("Functions") Then other = FindImage(incoming, "Functions", "Functions")
+            If IsEmpty(other) Then MergeImages.Add image Else MergeImages.Add other
         ElseIf IsMapSheet(image(0)) Then
             If Not mapScenes.Exists(LCase$(Mid$(image(0), 5))) Then MergeImages.Add image
         Else
@@ -207,9 +221,7 @@ Private Function MergeImages(ByVal current As Collection, ByVal incoming As Coll
             If Len(part) > 0 And tables.Exists(part) Then
                 MergeImages.Add FindImage(incoming, image(0), image(1))
             ElseIf InStr("|" & SceneTables & "|", "|" & entry & "|") > 0 And scenes.Count > 0 Then
-                fromNow = SceneKeys(current, entry, scenes)
-                fromSource = SceneKeys(incoming, entry, scenes)
-                MergeImages.Add MergedRows(image, FindImage(incoming, image(0), image(1)), fromNow, fromSource)
+                MergeImages.Add MergedRows(image, FindImage(incoming, image(0), image(1)), SceneKeys(current, entry, scenes), SceneKeys(incoming, entry, scenes))
             Else
                 MergeImages.Add image
             End If
@@ -222,48 +234,62 @@ Private Function MergeImages(ByVal current As Collection, ByVal incoming As Coll
     Next
 End Function
 
-' The rows of now outside fromNow's keys, with the rows of source inside fromSource's keys
-' put where the first removed row was.
+' The rows of now outside fromNow's keys; each scene's rows from source (inside fromSource's
+' keys) go where that scene's first row in now was, and a scene now lacks goes at the end.
 Private Function MergedRows(ByVal now As Variant, ByVal source As Variant, ByVal fromNow As Variant, ByVal fromSource As Variant) As Variant
-    Dim rows As Collection, added As Collection, r As Long, c As Long, at As Long, kc As Long, values As Variant, item As Variant, n As Long
+    Dim rows As Collection, groups As Object, order As Collection, done As Object, r As Long, c As Long, kc As Long
+    Dim values As Variant, item As Variant, n As Long, scene As String, key As String
     Set rows = New Collection
-    Set added = New Collection
+    Set groups = Dict()
+    Set order = New Collection
+    Set done = Dict()
     If Not IsEmpty(source(4)) Then
         kc = ColumnOf(source, fromSource(0))
         For r = 1 To UBound(source(4), 1)
-            If fromSource(1).Exists(CStr(source(4)(r, kc))) Then added.Add RowOf(source(4), r)
+            key = CStr(source(4)(r, kc))
+            If fromSource(1).Exists(key) Then
+                scene = fromSource(1)(key)
+                If Not groups.Exists(scene) Then
+                    groups.Add scene, New Collection
+                    order.Add scene
+                End If
+                groups(scene).Add RowOf(source(4), r)
+            End If
         Next
     End If
     If Not IsEmpty(now(4)) Then
         kc = ColumnOf(now, fromNow(0))
         For r = 1 To UBound(now(4), 1)
-            If fromNow(1).Exists(CStr(now(4)(r, kc))) Then
-                If at = 0 Then at = rows.Count + 1
+            key = CStr(now(4)(r, kc))
+            If fromNow(1).Exists(key) Then
+                scene = fromNow(1)(key)
+                If Not done.Exists(scene) Then
+                    done.Add scene, True
+                    If groups.Exists(scene) Then
+                        For Each item In groups(scene)
+                            rows.Add item
+                        Next
+                    End If
+                End If
             Else
                 rows.Add RowOf(now(4), r)
             End If
         Next
     End If
-    If at = 0 Then at = rows.Count + 1
-    n = rows.Count + added.Count
-    If n > 0 Then
-        ReDim values(1 To n, 1 To UBound(now(3)) + 1)
-        n = 0
-        For r = 1 To rows.Count + 1
-            If r = at Then
-                For Each item In added
-                    n = n + 1
-                    For c = 1 To UBound(values, 2)
-                        values(n, c) = item(c)
-                    Next
-                Next
-            End If
-            If r <= rows.Count Then
-                n = n + 1
-                For c = 1 To UBound(values, 2)
-                    values(n, c) = rows(r)(c)
-                Next
-            End If
+    For Each item In order
+        If Not done.Exists(item) Then
+            For Each values In groups(item)
+                rows.Add values
+            Next
+        End If
+    Next
+    values = Empty
+    If rows.Count > 0 Then
+        ReDim values(1 To rows.Count, 1 To UBound(now(3)) + 1)
+        For n = 1 To rows.Count
+            For c = 1 To UBound(values, 2)
+                values(n, c) = rows(n)(c)
+            Next
         Next
     End If
     MergedRows = Array(now(0), now(1), now(2), now(3), values)
@@ -321,6 +347,13 @@ Private Sub AddRowTexts(ByVal out As Collection, ByVal image As Variant, ByVal k
     Next
 End Sub
 
+Private Function JoinRows(ByVal rows As Collection) As String
+    Dim item As Variant
+    For Each item In rows
+        JoinRows = JoinRows & item & vbLf
+    Next
+End Function
+
 ' Rows in one and not the other, counted both ways.
 Private Function RowsDiffer(ByVal a As Collection, ByVal b As Collection) As Long
     Dim counts As Object, item As Variant
@@ -348,7 +381,7 @@ End Function
 Public Sub ListParts(ByVal path As String)
     Dim book As Workbook, incoming As Collection, current As Collection, units As Collection, unit As Variant
     Dim inNow As Object, inSource As Object, image As Variant, r As Long, sc As Long, key As Variant, home As Worksheet
-    Dim status As String, take As Boolean, diff As Long, lines As Collection, data() As Variant, i As Long, reason As String, events As Boolean
+    Dim status As String, take As Boolean, diff As Long, lines As Collection, data() As Variant, i As Long, reason As String, events As Boolean, mine As Collection, theirs As Collection
     events = Application.EnableEvents
     On Error GoTo problem
     Require Not playing, "プレイ中は読み込めません。Stop してから読み込んでください"
@@ -382,23 +415,33 @@ Public Sub ListParts(ByVal path As String)
     Set lines = New Collection
     For Each unit In units
         key = Split(unit, ":")(1)
-        diff = RowsDiffer(PartRows(current, CStr(unit)), PartRows(incoming, CStr(unit)))
+        Set mine = PartRows(current, CStr(unit))
+        Set theirs = PartRows(incoming, CStr(unit))
+        diff = RowsDiffer(mine, theirs)
         If Left$(unit, 6) = "Scene:" And Not inNow.Exists(key) Then
             status = "新規"
             take = True
         ElseIf Left$(unit, 6) = "Scene:" And Not inSource.Exists(key) Then
             status = "削除"
             take = False
-        ElseIf diff = 0 Then
+        ElseIf diff = 0 And JoinRows(mine) = JoinRows(theirs) Then
             status = "同じ"
             take = False
+        ElseIf diff = 0 Then
+            ' Order matters: the first row of equal keys wins a lookup, and the first scene starts the game.
+            status = "変更あり（並び順）"
+            take = True
         Else
             status = "変更あり（" & diff & " 行）"
             take = True
         End If
         lines.Add Array(IIf(Left$(unit, 6) = "Scene:", "シーン", "表"), key, status, take)
     Next
+    ' This workbook may be broken where the source is to mend it: the list is made anyway.
+    On Error Resume Next
     LoadProject
+    FailAddress = ""
+    On Error GoTo problem
     WritePartsList path, lines
     Application.EnableEvents = events
     ShowStatus "一部を読み込む：取り込む行を TRUE にして「選んだ分を取り込む」を押してください（" & Dir$(path) & "）"
@@ -665,8 +708,9 @@ End Function
 Private Sub DropReferences(ByVal book As Workbook)
     Dim i As Long, links As Variant, link As Variant
     On Error Resume Next
+    ' A name for cells of Functions stays: its formulas may use it.
     For i = book.Names.Count To 1 Step -1
-        book.Names(i).Delete
+        If Not FunctionsName(book.Names(i).RefersTo) Then book.Names(i).Delete
     Next
     links = book.LinkSources(1)
     If Not IsEmpty(links) Then
@@ -677,6 +721,11 @@ Private Sub DropReferences(ByVal book As Workbook)
     On Error GoTo 0
     Require IsEmpty(book.LinkSources(1)), "書き出すブックから、ほかのブックへのリンクを外せませんでした"
 End Sub
+
+Private Function FunctionsName(ByVal refersTo As String) As Boolean
+    If InStr(refersTo, "[") > 0 Or InStr(refersTo, "#REF") > 0 Then Exit Function
+    FunctionsName = Left$(refersTo, 11) = "=Functions!" Or Left$(refersTo, 13) = "='Functions'!"
+End Function
 
 Private Sub FreezeFormulas(ByVal sh As Worksheet)
     Dim cells As Range, cell As Range, v As Variant, whole As Range
@@ -840,9 +889,11 @@ Private Sub WriteImages(ByVal images As Collection, ByVal faulty As Boolean)
     Dim image As Variant, written As Long, sh As Worksheet, i As Long, alerts As Boolean
     For Each image In images
         If image(0) = "Functions" Then
-            WriteFunctions image
-            written = written + 1
-            If faulty Then CheckFault written
+            If InScope("functions") Then
+                WriteFunctions image
+                written = written + 1
+                If faulty Then CheckFault written
+            End If
         ElseIf Not IsMapSheet(image(0)) Then
             WriteTable ThisWorkbook.Worksheets(image(0)).ListObjects(image(1)), image(4)
             written = written + 1
@@ -853,19 +904,34 @@ Private Sub WriteImages(ByVal images As Collection, ByVal faulty As Boolean)
     Application.DisplayAlerts = False
     For i = ThisWorkbook.Worksheets.Count To 1 Step -1
         Set sh = ThisWorkbook.Worksheets(i)
-        If IsMapSheet(sh.Name) Then
+        If IsMapSheet(sh.Name) And InScope(LCase$(sh.Name)) Then
             If HasOwnTable(sh) Then sh.Delete
         End If
     Next
     Application.DisplayAlerts = alerts
     For Each image In images
-        If IsMapSheet(image(0)) Then
+        If IsMapSheet(image(0)) And InScope(LCase$(image(0))) Then
             AddMap image
             written = written + 1
             If faulty Then CheckFault written
         End If
     Next
 End Sub
+
+Private Function InScope(ByVal key As String) As Boolean
+    If writeScope Is Nothing Then InScope = True Else InScope = writeScope.Exists(key)
+End Function
+
+Private Function PartScope(ByVal units As String) As Object
+    Dim unit As Variant, parts As Variant, scope As Object
+    Set scope = Dict()
+    For Each unit In Split(units, "|")
+        parts = Split(unit, ":")
+        If parts(0) = "Scene" Then scope("map_" & LCase$(parts(1))) = True
+        If unit = "Table:Functions" Then scope("functions") = True
+    Next
+    Set PartScope = scope
+End Function
 
 Private Sub CheckFault(ByVal written As Long)
     If importFault > 0 And written >= importFault Then Err.Raise vbObjectError + 120, , "テスト用の書き込みの失敗"
@@ -908,7 +974,7 @@ End Sub
 ' when the book has no Functions sheet.
 Private Function FunctionsImage(ByVal book As Workbook) As Variant
     Dim sh As Worksheet, area As Range, formulas As Variant, formats As Variant, specs As String
-    Dim tbl As ListObject, lastRow As Long, lastColumn As Long, r As Long, c As Long
+    Dim tbl As ListObject, lastRow As Long, lastColumn As Long, r As Long, c As Long, values As Variant
     On Error Resume Next
     Set sh = book.Worksheets("Functions")
     On Error GoTo 0
@@ -922,14 +988,25 @@ Private Function FunctionsImage(ByVal book As Workbook) As Variant
         If area.Cells.Count = 1 Then
             ReDim formulas(1 To 1, 1 To 1)
             formulas(1, 1) = area.Formula
+            ReDim values(1 To 1, 1 To 1)
+            values(1, 1) = area.Value2
         Else
             formulas = area.Formula
+            values = area.Value2
         End If
         ReDim formats(1 To UBound(formulas, 1), 1 To UBound(formulas, 2))
         For r = 1 To UBound(formulas, 1)
             For c = 1 To UBound(formulas, 2)
                 If Len(formulas(r, c)) > 0 Then
-                    If area.Cells(r, c).NumberFormat = "@" Then formats(r, c) = "@"
+                    ' Text that is not a formula stays text ("001", "TRUE"), whatever its format.
+                    If Left$(formulas(r, c), 1) <> "=" And VarType(values(r, c)) = vbString Then
+                        formats(r, c) = "@"
+                    ElseIf VarType(values(r, c)) = vbString And Not area.Cells(r, c).HasFormula Then
+                        ' Text that only looks like a formula ('=abc).
+                        formats(r, c) = "@"
+                    ElseIf area.Cells(r, c).NumberFormat = "@" Then
+                        formats(r, c) = "@"
+                    End If
                 Else
                     formulas(r, c) = Empty
                 End If
@@ -1005,15 +1082,10 @@ Public Sub WriteSceneMap(ByVal sceneID As String, ByVal values As Variant)
     top = "B2"
     If Not sh Is Nothing Then
         Require HasOwnTable(sh), "このブックの " & sh.Name & " シートには同じ名前の表がないので、地図を書けません。シートの名前を変えるか消してください"
-        If sh.ListObjects(name).ListColumns.Count = UBound(values, 2) Then
-            WriteTable sh.ListObjects(name), values
-            Exit Sub
-        End If
-        top = sh.ListObjects(name).HeaderRowRange.Cells(1, 1).Address(False, False)
-        alerts = Application.DisplayAlerts
-        Application.DisplayAlerts = False
-        sh.Delete
-        Application.DisplayAlerts = alerts
+        ' The sheet is never deleted here: what else is on it stays.
+        Require sh.ListObjects(name).ListColumns.Count = UBound(values, 2), name & " の列の数が WorldW と違います。先に直してください"
+        WriteTable sh.ListObjects(name), values
+        Exit Sub
     End If
     Set incoming = New Collection
     incoming.Add Array(name, name, top, names, values)

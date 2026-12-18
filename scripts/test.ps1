@@ -3286,6 +3286,7 @@ Test-Formula B8 '1' 'a repeated key'
 Test-Formula D9 '=1/0' 'an error value'
 Test-Formula D8 'many' 'a column of mixed kinds'
 Test-Formula G8 '-1' 'a negative weight'
+Test-Formula D9 '=Settings!B6' 'a formula that looks at another sheet'
 Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 4' 'lookups restored'
 
 # The debug halt: the world, keys and clicks wait; one step at a time.
@@ -3320,10 +3321,27 @@ $null = Invoke-Macro DebugResume
 Assert-Equal "$(Invoke-Macro MessageText)|$(Invoke-With DebugPanelText 'フラグ')" 'プレイ中|' 'resumed, the panel cleared'
 $null = Invoke-Macro DebugHalt
 for ($n = 0; $n -lt 12 -and (Get-LastLog) -ne 'Lab|Win'; $n++) { $null = Invoke-Macro DebugStepOnce }
-Assert-Equal "$(Get-LastLog)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" 'Lab|Win|True|調べ中' 'a step that wins stays halted'
+Assert-Equal "$(Get-LastLog)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" 'Lab|Win|True|調べ中' 'a step that wins, waiting for Confirm, stays halted'
 $null = Invoke-Macro DebugResume
 if ((Invoke-Macro MessageText) -notlike 'クリア！*') { throw "the end shows again: $(Invoke-Macro MessageText)" }
 $null = Invoke-Macro StopGame
+# Without a Confirm key nothing waits after the win: the halt ends with the run.
+$confirmRows = @()
+for ($i = $bindTable.ListRows.Count; $i -ge 1; $i--) {
+    $cells = $bindTable.DataBodyRange.Rows.Item($i)
+    if ($cells.Cells.Item(1, 1).Text -eq 'Lab' -and $cells.Cells.Item(1, 2).Text -eq 'Confirm') {
+        $confirmRows += ,@(1..3 | ForEach-Object { $cells.Cells.Item(1, $_).Text })
+        $null = $bindTable.ListRows.Item($i).Delete()
+    }
+}
+if ($confirmRows.Count -eq 0) { throw 'Lab has no Confirm key to take away' }
+$null = Invoke-With PlayScene 'Lab'
+$null = Invoke-Macro DebugHalt
+$logged = $log.ListRows.Count
+for ($n = 0; $n -lt 12 -and $log.ListRows.Count -eq $logged; $n++) { $null = Invoke-Macro DebugStepOnce }
+Assert-Equal "$(Get-LastLog)|$(Invoke-Macro IsHalted)|$(Invoke-With DebugPanelText 'フラグ')" 'Lab|Win|False|' 'a step that ends the run ends the halt'
+if ((Invoke-Macro MessageText) -notlike 'クリア！*') { throw "the end shows: $(Invoke-Macro MessageText)" }
+foreach ($row in $confirmRows) { Set-Row $bindTable.ListRows.Add().Range $row }
 $null = Invoke-With PlayScene 'Grid'
 $null = Invoke-Macro DebugHalt
 $null = Invoke-Macro DebugStepOnce
@@ -3353,6 +3371,10 @@ Assert-Equal (Invoke-Run PlaceObject @('Lab','Crate',8,3)) 'Crate_1' 'a new obje
 Assert-Equal "$($objectTable.ListRows.Count)|$(Invoke-With EditorShapeCell Crate_1)|$(Invoke-Macro SceneEditorState)" '4|8|3|Lab|True' 'its row and its shape'
 $null = Invoke-With DeleteObject 'Ball'
 if ((Get-Status) -notlike '*から指されているので消せません*') { throw "a parent is kept: $(Get-Status)" }
+$sceneSheet.Activate()
+$null = (Invoke-With2 EditorCell 6 4).Select()
+$null = Invoke-Macro DeleteSelectedObject
+if ((Get-Status) -notlike '*図形を選んでください*') { throw "消す needs a shape: $(Get-Status)" }
 $null = Invoke-With DeleteObject 'Ghost'
 $null = Invoke-With DeleteObject 'Crate_1'
 Assert-Equal "$($objectTable.ListRows.Count)|$($overrideTable.ListRows.Count)|$($overrideTable.DataBodyRange.Cells.Item(1,1).Text)" '2|1|Ball' 'deleted with their overrides'
@@ -3432,10 +3454,15 @@ $fireKey.Value2 = 'Y'
 $null = Invoke-Macro ImportCheckedParts
 if ((Get-Status) -notlike '*もう一度*') { throw "a stale list: $(Get-Status)" }
 $fireKey.Value2 = 'X'
-$null = Invoke-Run ImportParts @($partPath, 'Scene:Room|Table:Functions')
+$null = Invoke-Run ImportParts @($partPath, 'Scene:LAB')
+if ((Get-Status) -notlike '*大文字・小文字*') { throw "a scene in neither book: $(Get-Status)" }
+# A map sheet of a scene not chosen is not touched, notes outside its table included.
+$wb.Worksheets.Item('Map_Grid').Cells.Item(1, 12).Value2 = 'メモ'
+$null = Invoke-Run ImportParts @($partPath, 'Scene:Lab|Scene:Room|Table:Functions')
 if ((Get-Status) -notlike '検証 OK    /    一部を読み込みました*') { throw "a part import: $(Get-Status)" }
-Assert-Equal "$($fireKey.Text)|$($labelTable.DataBodyRange.Cells.Item(1,2).Text)|$($typesTable.DataBodyRange.Cells.Item(1,3).Text)|$($funcSheet.Range('D7').Text)|$($funcSheet.Range('C8').HasFormula)|$((Invoke-Macro PartsListText))" 'X|へや|0|12|True|' 'only Room and Functions change'
-$fireKey.Value2 = 'Z'
+Assert-Equal "$($wb.Worksheets.Item('Map_Grid').Cells.Item(1, 12).Text)|$(@($sceneTable.DataBodyRange.Columns.Item(1).Value2) -join ',')" 'メモ|Lab,Grid,Room' 'other maps kept; each scene in its place'
+$fireKey = $bindTable.DataBodyRange.Cells.Item(4, 3)
+Assert-Equal "$($fireKey.Text)|$($labelTable.DataBodyRange.Cells.Item(1,2).Text)|$($typesTable.DataBodyRange.Cells.Item(1,3).Text)|$($funcSheet.Range('D7').Text)|$($funcSheet.Range('C8').HasFormula)|$((Invoke-Macro PartsListText))" 'Z|へや|0|12|True|' 'only Lab, Room and Functions change'
 Assert-Equal "$(Invoke-Macro ProjectSummary)" 'シーン 3 ・オブジェクト 3 ・ルール 0' 'Zed arrives with Room'
 Remove-Item -LiteralPath $partDir -Recurse -Force
 

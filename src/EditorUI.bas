@@ -178,13 +178,16 @@ End Function
 ' A blank Realtime scene with a Labels row, then its launcher and the Scene sheet. Failures
 ' are reported, not raised.
 Public Sub NewScene(ByVal sceneID As String)
-    Dim events As Boolean, values As Variant, c As Long
+    Dim events As Boolean, values As Variant, c As Long, reason As String, written As Boolean
     events = Application.EnableEvents
     On Error GoTo failed
     Require Not (playing Or awaiting), "プレイ中はシーンを足せません。Stop してから足してください"
     Require IsIdentifier(sceneID), "SceneID は英字で始まる半角英数字と _ で指定してください：" & sceneID
+    ' Map_<SceneID> must fit Excel's 31 characters for a sheet name.
+    Require Len(sceneID) <= 27, "SceneID は 27 文字までにしてください（Map_ シートの名前が 31 文字を超えます）：" & sceneID
     Require Not SceneIDsInTable().Exists(LCase$(sceneID)), sceneID & " はもうあります（大文字・小文字だけの違いも不可）"
     Application.EnableEvents = False
+    written = True
     values = Array(sceneID, "Realtime", 20, 15, 20, 15, "Fixed", Empty, 0, 20, 5, Empty, Empty, True, 22, 24, 28)
     With AppendRow(TableOf("Settings", "SceneSettings", "SceneID Mode WorldW WorldH ViewW ViewH CameraMode CameraTarget Gravity StepMs MaxSteps Seed BGM AudioEnabled BGRed BGGreen BGBlue"))
         For c = 0 To UBound(values)
@@ -206,8 +209,20 @@ Public Sub NewScene(ByVal sceneID As String)
     ShowScene sceneID
     Exit Sub
 failed:
+    reason = Err.Description
+    Resume undo
+undo:
+    ' Half a scene is taken away again: a retry would find its SceneID taken.
+    On Error Resume Next
+    If written Then
+        Application.EnableEvents = False
+        RemoveIDRows TableOf("Settings", "SceneSettings", "SceneID Mode WorldW WorldH ViewW ViewH CameraMode CameraTarget Gravity StepMs MaxSteps Seed BGM AudioEnabled BGRed BGGreen BGBlue"), sceneID
+        RemoveIDRows TableOf("UI", "Labels", "SceneID Title Goal"), sceneID
+        RefreshHome
+    End If
     Application.EnableEvents = events
-    ReportError Err.Description
+    On Error GoTo 0
+    ReportError reason
 End Sub
 
 ' --- Importing a part (docs/段階11計画.md section 4) -------------------------------------------

@@ -122,8 +122,10 @@ End Sub
 Public Sub StepWorld()
     Dim t As Double, frozen As Boolean, wasPaused As Boolean
     ' Halted for debugging: nothing moves, no key or click counts.
+    ' Presses and releases are dropped and held time does not grow, so a key held through
+    ' the halt neither repeats at once nor fires OnActionUp after it.
     If halted Then
-        EndInputStep stepMs
+        EndInputStep 0
         Exit Sub
     End If
     ' After Win or GameOver, only Confirm: on to the next scene or again.
@@ -232,9 +234,12 @@ End Sub
 ' Input events fire every step; the rest of the world moves only when a GridTurn body
 ' stepped or Wait was pressed (docs/v2段階5計画.md section 5.3). Physics does not run.
 Private Sub TurnStep()
+    Dim took As Boolean
     FireActionDowns
     FireInputEvents
-    If forceTurn Or StepGridTurn() Then
+    ' Or does not short-circuit: a forced turn must not move a GridTurn body as well.
+    If forceTurn Then took = True Else took = StepGridTurn()
+    If took Then
         CommitChanges
         ' Then the AI, then the children of whatever moved, before overlaps count.
         StepGridAI

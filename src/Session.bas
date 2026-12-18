@@ -113,7 +113,10 @@ Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Opt
     UpdateKeySuppression
     ' OnStart can already end the game. Its LoadScene waits for the end of the first step.
     If Len(GameResult) > 0 Then FinishRun
-    If halted Then ShowHalt
+    If halted Then
+        ' A run that ended without waiting for Confirm cannot be halted.
+        If playing Or awaiting Then ShowHalt Else EndHalt
+    End If
 End Sub
 
 ' The scene's Seed, or one from the clock when it is blank, so each play differs.
@@ -285,7 +288,7 @@ End Sub
 Public Sub StopGame()
     Dim reason As String
     On Error GoTo problem
-    halted = False
+    EndHalt
     EndRun "Stop"
     CloseAudio
     ReleaseSheet
@@ -328,7 +331,7 @@ Public Sub LeaveGame()
     Dim reason As String
     On Error GoTo problem
     If launching Then Exit Sub
-    halted = False
+    EndHalt
     EndRun "Stop"
     CloseAudio
     ReleaseSheet
@@ -371,7 +374,7 @@ Public Sub Fail(ByVal reason As String)
     On Error Resume Next
     CancelClock
     launching = False
-    halted = False
+    EndHalt
     EndRun "Error"
     playing = False
     CloseAudio
@@ -421,15 +424,29 @@ End Sub
 Public Sub DebugStepOnce()
     Dim serial As Long
     If Not halted Or Not (playing Or awaiting) Then Exit Sub
-    ResetInputState
+    QuietInput
     serial = RunSerial
     halted = False
     StepHalted
-    halted = True
     CarryHeldKeys
+    DropLooseLatches
+    ' A step that ended the run with nothing to wait for leaves its message and no halt.
+    halted = True
+    If Not (playing Or awaiting) Then
+        EndHalt
+        Exit Sub
+    End If
     ' A new run (a retry, a load, another scene) has drawn its first frame already.
     If RunSerial = serial And playing Then DrawFrame
     ShowHalt
+End Sub
+
+' The halt and its panel go; the message stays.
+Private Sub EndHalt()
+    If Not halted Then Exit Sub
+    halted = False
+    On Error Resume Next
+    ClearDebugPanel
 End Sub
 
 ' The message under the halt is kept for the resume; the panel is drawn again.

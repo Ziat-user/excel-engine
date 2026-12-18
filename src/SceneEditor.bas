@@ -75,27 +75,41 @@ End Sub
 ' The drop-downs of SceneID, PrefabID and the tile cells, from the tables as they are now.
 ' A broken table only leaves its list short.
 Public Sub RefreshLists()
-    Dim sh As Worksheet
+    Dim sh As Worksheet, events As Boolean
+    events = Application.EnableEvents
     On Error Resume Next
+    Application.EnableEvents = False
     Set sh = EditorSheet()
     WriteList sh, 1, "Settings", "SceneSettings", "SceneID Mode WorldW WorldH ViewW ViewH CameraMode CameraTarget Gravity StepMs MaxSteps Seed BGM AudioEnabled BGRed BGGreen BGBlue", "SceneID", sh.Range(SceneCell)
     WriteList sh, 2, "Prefabs", "Types", "PrefabID Tag SortOrder PoolSize", "PrefabID", sh.Range(PrefabCell)
     WriteList sh, 3, "Assets", "Tiles", "TileCode Name Solid SpriteID Tag", "TileCode", Nothing
+    Application.EnableEvents = events
 End Sub
 
+' The column's values, or none when the table cannot be read (a broken table lists nothing;
+' the check reports it).
+Private Function ListValues(ByVal sheetName As String, ByVal tableName As String, ByVal headers As String, ByVal column As String) As Collection
+    Dim row As Object, found As Collection
+    Set found = New Collection
+    Set ListValues = found
+    On Error GoTo broken
+    For Each row In RowsOf(sheetName, tableName, headers)
+        If Not IsEmpty(row(column)) Then found.Add row(column)
+    Next
+    Exit Function
+broken:
+    FailAddress = ""
+    Set ListValues = New Collection
+End Function
+
 Private Sub WriteList(ByVal sh As Worksheet, ByVal offset As Long, ByVal sheetName As String, ByVal tableName As String, ByVal headers As String, ByVal column As String, ByVal target As Range)
-    Dim row As Object, n As Long, col As Range
+    Dim item As Variant, n As Long, col As Range
     Set col = sh.Columns(StoreColumn + offset)
     col.ClearContents
-    On Error Resume Next
-    For Each row In RowsOf(sheetName, tableName, headers)
-        If Not IsEmpty(row(column)) Then
-            n = n + 1
-            WriteText col.Cells(n, 1), CStr(row(column))
-        End If
+    For Each item In ListValues(sheetName, tableName, headers, column)
+        n = n + 1
+        WriteText col.Cells(n, 1), CStr(item)
     Next
-    FailAddress = ""
-    On Error GoTo 0
     If target Is Nothing Then Exit Sub
     target.Validation.Delete
     If n > 0 Then target.Validation.Add 3, 1, 1, "=" & col.Cells(1, 1).Resize(n, 1).Address
@@ -116,8 +130,9 @@ End Sub
 
 Public Sub ShowScene(ByVal sceneID As String)
     Dim sh As Worksheet, s As Object, w As Long, h As Long, grid As Variant, r As Long, c As Long
-    Dim area As Range, data() As Variant, key As Variant, events As Boolean, tiles As Range
+    Dim area As Range, data() As Variant, key As Variant, events As Boolean, tiles As Range, updating As Boolean
     events = Application.EnableEvents
+    updating = Application.ScreenUpdating
     On Error GoTo problem
     Require Not (playing Or awaiting), "プレイ中は Scene シートを使えません。Stop してから使ってください"
     Require Len(sceneID) > 0, "Scene の SceneID の欄（" & SceneCell & "）にシーンの SceneID を書いてください"
@@ -167,13 +182,13 @@ Public Sub ShowScene(ByVal sceneID As String)
     WriteText sh.Cells(1, StoreColumn), sceneID
     WriteText sh.Cells(2, StoreColumn), SceneStamp(sceneID)
     WriteText sh.Range(NoteCell), "表示中：" & sceneID & "（" & w & " × " & h & "）    セルの TileCode を書き換え、個体の図形をドラッグして「配置を反映」。置くときは PrefabID を選び、マスのセルを選んで「ここに置く」"
-    Application.ScreenUpdating = True
+    Application.ScreenUpdating = updating
     Application.EnableEvents = events
     sh.Activate
     ShowStatus "検証 OK    /    Scene：" & sceneID & "    /    " & ProjectSummary()
     Exit Sub
 problem:
-    Application.ScreenUpdating = True
+    Application.ScreenUpdating = updating
     Application.EnableEvents = events
     ReportError Err.Description
 End Sub
@@ -467,6 +482,8 @@ Private Function TryPlace(ByVal sceneID As String, ByVal prefab As String, ByVal
     events = Application.EnableEvents
     Require Len(FreshScene()) > 0, ""
     id = NewObjectID(prefab)
+    ' From here a failure takes the row away again and restores the events.
+    On Error GoTo undo
     Application.EnableEvents = False
     With AppendRow(TableOf("Hierarchy", "GameObjects", HierarchyColumns))
         WriteText .Cells(1, 1), id
@@ -480,11 +497,10 @@ Private Function TryPlace(ByVal sceneID As String, ByVal prefab As String, ByVal
         .Cells(1, 9).Value2 = r
     End With
     Application.EnableEvents = events
-    On Error GoTo undo
     LoadProject
-    On Error GoTo 0
     Set sh = EditorSheet()
     DrawObject sh, id
+    On Error GoTo 0
     WriteText sh.Cells(2, StoreColumn), SceneStamp(sceneID)
     ShowStatus "検証 OK    /    " & id & " を置きました    /    " & ProjectSummary()
     TryPlace = id
@@ -495,7 +511,7 @@ undo:
 undoing:
     On Error Resume Next
     Application.EnableEvents = False
-    RemoveRows TableOf("Hierarchy", "GameObjects", HierarchyColumns), id
+    RemoveIDRows TableOf("Hierarchy", "GameObjects", HierarchyColumns), id
     Application.EnableEvents = events
     LoadProject
     On Error GoTo 0
@@ -513,12 +529,13 @@ Private Function NewObjectID(ByVal prefab As String) As String
     Next
     Do
         n = n + 1
-        NewObjectID = prefab & "_" & n
+        ' IDs are at most 64 characters: a long PrefabID is cut short.
+        NewObjectID = Left$(prefab, 63 - Len(CStr(n))) & "_" & n
     Loop While used.Exists(LCase$(NewObjectID))
 End Function
 
 ' Every row whose first cell is id; the last row of a table is emptied instead.
-Private Sub RemoveRows(ByVal tbl As ListObject, ByVal id As String)
+Public Sub RemoveIDRows(ByVal tbl As ListObject, ByVal id As String)
     Dim r As Long
     If tbl.DataBodyRange Is Nothing Then Exit Sub
     For r = tbl.DataBodyRange.Rows.Count To 1 Step -1
@@ -538,7 +555,7 @@ Public Sub DeleteSelectedObject()
     events = Application.EnableEvents
     On Error GoTo problem
     FreshScene
-    RemoveObject SelectedObject()
+    RemoveObject SelectedShape()
     Exit Sub
 problem:
     Application.EnableEvents = events
@@ -568,13 +585,15 @@ Private Sub RemoveObject(ByVal id As String)
     Require Len(refs) = 0, id & " は " & refs & " から指されているので消せません。先にそこを直してください"
     events = Application.EnableEvents
     Application.EnableEvents = False
-    RemoveRows TableOf("Components", "Overrides", "ObjectID Component Property Value"), id
-    RemoveRows TableOf("Hierarchy", "GameObjects", HierarchyColumns), id
+    RemoveIDRows TableOf("Components", "Overrides", "ObjectID Component Property Value"), id
+    RemoveIDRows TableOf("Hierarchy", "GameObjects", HierarchyColumns), id
     Application.EnableEvents = events
     LoadProject
     Set sh = EditorSheet()
     On Error Resume Next
     sh.Shapes(ObjectPrefix & id).Delete
+    ' An Inspector still showing it would write its overrides back.
+    If CStr(ThisWorkbook.Worksheets("Inspector").Range("B6").Value2) = "表示中の個体：" & id Then ClearInspectorView
     On Error GoTo 0
     WriteText sh.Cells(2, StoreColumn), SceneStamp(sceneID)
     ShowStatus "検証 OK    /    " & id & " を消しました    /    " & ProjectSummary()
@@ -603,6 +622,16 @@ Private Function ReferencesTo(ByVal id As String) As String
         End If
         ReferencesTo = ReferencesTo & IIf(i > 1, "・", "") & found(i)
     Next
+End Function
+
+' 消す goes by the shape only: a cell may hold several objects, or be selected for a tile.
+Private Function SelectedShape() As String
+    Dim name As String
+    On Error Resume Next
+    name = Selection.ShapeRange(1).Name
+    On Error GoTo 0
+    Require Left$(name, Len(ObjectPrefix)) = ObjectPrefix And Len(name) > Len(ObjectPrefix), "消す個体の図形を選んでください"
+    SelectedShape = Mid$(name, Len(ObjectPrefix) + 1)
 End Function
 
 ' The selected object shape, or the first object on the selected cell.
