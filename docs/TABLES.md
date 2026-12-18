@@ -42,11 +42,12 @@
 
 | Component | Property |
 |---|---|
-| Sprite | SpriteID, W, H, FlipX, OffsetX, OffsetY（絵だけを当たりの中心からずらす。FlipX で左右が入れ替わる） |
+| Sprite | SpriteID, W, H, FlipX, OffsetX, OffsetY（絵だけを当たりの中心からずらす。FlipX で左右が入れ替わる）, Angle（絵の角度、度、時計回り）, Spin（1 秒に回る度数）, Opacity（0〜100、0 で見えない） |
 | Body | Type（Static / Dynamic / Kinematic / Trigger）, W, H, VX, VY, GravityScale, Drag, Bounce, Bounds（None / Clamp / Bounce / Destroy）, Ignore（当たらない相手の Tag を空白区切りで）, OneWay（一方通行の床） |
 | Controller | Type（None / Platformer / TopDown / GridTurn / Paddle / Patrol / Chase / Projectile / Wander / Seek）, Speed, JumpSpeed, Range, TargetTag, LifetimeMs, CoyoteMs, BufferMs |
 | Health | HP, MaxHP（Heal で回復できる上限。0 なら HP の初期値）, InvincibleMs（Damage の後の無敵の時間） |
 | Animator | AnimID |
+| Camera | LeadX（向いている側へ先を見るマス数）, DeadW, DeadH（この幅と高さの枠の中で動く間はカメラが止まる） |
 
 - **値の決まり方**：値は Schema の Default、Prefabs の Defaults、Components の Overrides の順に上書きされます。Inspector シートで、実効値と出所を確かめ、上書きを編集できます。
 - **持つ部品**：個体が持つ部品は、ひな型の Defaults か、自身の Overrides に 1 行以上ある部品だけです。
@@ -60,6 +61,8 @@
 - **親子**：Hierarchy の ParentID の子のうち、Body がないか Static・Trigger の個体は、親が動いた後に、開始時の差を保って付いていきます。親が開始時と逆を向くと、差の X と子の向きが反転します。ルールの MoveTo で子を動かすと、その位置で差を取り直します。付いていく子はほかの個体を押しません。
 - **手触り**：Platformer の CoyoteMs は床から歩いて落ちてからまだ跳べる時間（跳んだ後と、まだ床に立っていない間は除く）、BufferMs は着地の前に押した Jump を覚えておく時間です（ミリ秒、0 で無効）。Health の InvincibleMs は、Damage を受けて生き残った後に Damage を受けない時間で、その間は絵が 100 ミリ秒ごとに点滅します。Turn のシーンでも実時間で数えます。
 - **Controller の条件**：Controller には Dynamic か Kinematic の Body が必要です。Platformer は Dynamic、Wander と Seek は Kinematic に限ります。GridTurn・Wander・Seek は Turn のシーンだけ、ほかは Realtime のシーンだけで使えます。これらの個体は、X・Y を整数（マスの中心）にし、Body の W・H を 1 以下にします。Chase と Seek には TargetTag が必要です。
+- **絵の効果**：Angle・Spin・Opacity と、命令の SetScale・Blink は絵だけを変え、当たりは変えません。
+- **カメラ**：Camera 部品は、カメラが追う個体が持つときだけ効きます。向きは最後に左右へ動いた向き（FlipX の向き）です。
 - **Turn の AI**：Wander と Seek の個体は、プレイヤーの 1 ターンの後に表の順に 1 マス動きます。Wander は、その場と空いた上下左右から乱数で選びます。Seek は、Range 歩以内で最も近い TargetTag の個体（Ignore の組は除く）への最短の道の 1 歩目へ進み、隣にいればぶつかって OnInteract（Self は相手、Other は AI）を起こします。見つからなければ Wander と同じに動きます。壁、固いタイル、Trigger 以外の個体のマスには入りません。
 
 ## 4. ルール
@@ -88,6 +91,7 @@
 | OnChoice | 会話の選択肢を選んだとき（Source は空欄） | 条件 `Choice` で ChoiceID を見る |
 | OnTimer | SetTimer のタイマーが満了したとき | 条件 `Timer` でタイマー名を見る |
 | OnDestroy | Source の個体が消える直前 | |
+| OnAnimEnd | Source の個体の PlayAnimOnce のクリップが最後のコマを見せ終えたとき（Source が要る。ステップの初め、ほかのイベントより前） | 条件 `Anim` で AnimID を見る |
 
 - **Exit**：離れた時点で 2 つとも生きているときだけ起きます。消えたことで離れたときは OnDestroy を使います。OnCollisionEnter・OnCollisionExit は Turn のシーンでは使えません。
 - **タイルに触れる**：Realtime では、固くないタイルはマスに重なったとき、固いタイルは面に接したとき（上に立つ、横や下から当たる。跳ね返ってステップの終わりに離れていても数える）です。Trigger のように固いタイルに重なれる個体は、重なっていれば触れています。Turn では、個体の中心があるマスです。同じ Tag のタイルが並んでいても、そこを歩く間に OnTileEnter は 1 回だけ起きます。
@@ -113,8 +117,17 @@
 | Damage | Self / Other | 減らす HP（0 以下で消える） | |
 | Heal | Self / Other | 増やす HP（MaxHP で止まる） | |
 | PlaySE / PlayBGM / StopBGM | AudioID（StopBGM は空欄） | | |
-| PlayAnim / SetSprite | Self / Other / Spawned | AnimID / SpriteID | |
+| SetVolume | AudioID | 音量 0〜100 | |
+| FadeBGM | | ミリ秒（1〜60000） | X が行き先の音量（空欄・0 なら消えたら止まる） |
+| PlayAnim / PlayAnimOnce / SetSprite | Self / Other / Spawned | AnimID / AnimID / SpriteID | |
+| Blink | Self / Other / Spawned | 点滅するミリ秒（1〜60000） | |
+| SetAngle / SetOpacity | Self / Other / Spawned | 角度（度、-3600〜3600） / 不透明度 0〜100 | |
+| SetScale | Self / Other / Spawned | | X, Y が絵の倍率（0.1〜10） |
+| PopText | Self / Other / Spawned | 表示する文 | X, Y が個体からのずれ |
+| Burst | Self / Other / Spawned | SpriteID（粒の色と形） | X が粒の数（1〜32）、Y が速さ（マス毎秒、100 まで） |
 | CameraShake | | 継続ミリ秒 | 揺れ幅 |
+| SetCameraTarget | Self / Other / Spawned / ObjectID | | |
+| FadeOut / FadeIn | | ミリ秒（1〜60000） | |
 | ShowText | | 表示する文 | |
 | ShowDialogue | | LineID | |
 | SetTimer / CancelTimer | タイマー名、または `Self.<名前>`（Self のタイマー。Source が要る） | Realtime はミリ秒、Turn はターン数 / 空欄 | |
@@ -122,8 +135,13 @@
 | Win / GameOver | | | |
 
 - **Spawned**：同じルールの、それより前の行で Spawn した個体です。Spawn の行がないルールでは使えません。枠がなく Spawn できなかったときは、何もしません。
-- **Var.<変数名>**：SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText の Value と、条件の Right に書くと、その時点の変数の値を使います。数値が要る場所には Number の変数、SetVariable には Target と同じ型の変数を書きます。Damage・Heal・Jump・SetTimer は、値が 0 以下なら何もしません。
+- **Var.<変数名>**：SetVariable・AddVariable・MulVariable・DivVariable・Damage・Heal・Jump・SetTimer・ShowText・PopText の Value と、条件の Right に書くと、その時点の変数の値を使います。数値が要る場所には Number の変数、SetVariable には Target と同じ型の変数を書きます。Damage・Heal・Jump・SetTimer は、値が 0 以下なら何もしません。
 - **Launch と Aim** は物理の命令なので、Turn のシーンでは使えません。
+- **一度だけのアニメ**：PlayAnimOnce はクリップを 1 回だけ流して最後のコマで止め、OnAnimEnd を起こします。途中で PlayAnim・SetSprite を使うと OnAnimEnd は起きません。同じクリップの PlayAnim は流れているループを最初に戻しませんが、PlayAnimOnce は毎回最初から流します。
+- **点滅と浮かぶ文字**：Blink は無敵の点滅と同じ 100 ミリ秒ごとの点滅です。PopText の文字は 800 ミリ秒で 1.5 マス上がって消え、同時に 16 個まで（17 個目は最も古いものと入れ替わる）出せます。
+- **粒**：Burst の粒は乱数の向きへ、Y の半分から Y の速さで 500 ミリ秒飛んで消えます。同時に 64 個までです。シーンの乱数を使うので、Seed を決めれば毎回同じに飛びます。
+- **カメラの命令**：SetCameraTarget は CameraMode が Fixed のシーンでも、その個体を追わせます。Retry と LoadScene で表の設定に戻ります。追う個体が消えると、カメラはその場で止まります（同じ枠にまた Spawn しても追いません）。FadeOut は今の明るさから黒へ（途中からでも Value のミリ秒かけて）、FadeIn は黒から明るさへ、ビューだけを覆います。暗転、浮かぶ文字、粒、BGM のフェードは、会話の間も進みます。新しいシーンは覆いなしで始まるので、暗転から移った先では OnStart に FadeIn を書きます。
+- **音量**：SetVolume の音量は LoadScene では続き、Play・Retry で Audio の表の値に戻ります。同じ SE は 3 つまで重ねて鳴り、4 つ目は最も古い音を鳴らし直します。FadeBGM の途中で PlayBGM・StopBGM・FadeBGM、またはその BGM の SetVolume があると、そちらが勝ちます。FadeBGM が変えるのは鳴っている BGM の音量だけで、鳴らし直すと表（または SetVolume）の音量に戻ります。鳴り終えた BGM には何もしません。
 - **個体のタイマー**：`Self.<名前>` のタイマーは個体ごとに数え、満了すると、その個体を Self として OnTimer を起こします（条件は `Timer EQ Self.<名前>`）。個体が消えると、そのタイマーも消えます。
 
 ### 4.3 条件
@@ -132,7 +150,7 @@
   - 個体：`Self.Tag` `Self.HP` `Self.MaxHP` `Self.X` `Self.Y` `Self.VX` `Self.VY` `Self.Invincible` `Self.Grounded`（Grounded 以外は `Other.` も）
   - 状態：`Var.<変数名>` `Other.Var.<変数名>`（Other の Actor の変数）`Flag.<名前>` `Count.<Tag>`（生きている個体の数）
   - タイマーの残り：`Timer.<名前>` `Self.Timer.<名前>`（ミリ秒、Turn はターン。動いていなければ 0）
-  - イベント：`Action` `Timer` `Choice` `TileTag`、`Side`（Self のどの面が Other に触れたか：Top / Bottom / Left / Right。OnCollisionEnter・OnTriggerEnter・OnInteract）
+  - イベント：`Action` `Timer` `Choice` `TileTag` `Anim`（OnAnimEnd だけ）、`Side`（Self のどの面が Other に触れたか：Top / Bottom / Left / Right。OnCollisionEnter・OnTriggerEnter・OnInteract）
   - 乱数：`Random`（評価するたびに 1〜100 の整数。`Random LE 30` は 30%）
 - **Op**：`EQ` `NE` `LT` `LE` `GT` `GE`
 - **Right**：比べる値です。`Var.<変数名>` で、Left と同じ型の変数と比べられます。接触のイベントでは `Other.Var.<変数名>` も書けます。

@@ -11,6 +11,22 @@ Private panelColumn As Long, viewW As Long, viewH As Long
 Private actorShapes() As Shape
 Private drawnLeft() As Double, drawnTop() As Double, drawnVisible() As Boolean, drawnFlip() As Boolean
 Private drawnSprite() As String
+' The picture's size in cells, its rotation and opacity as last written (-1: write it again).
+Private drawnW() As Double, drawnH() As Double, drawnAngle() As Double, drawnOpacity() As Double
+' PopText and Burst draw from pools made at the start of a run, only for a scene whose rules
+' use them; the fade is one rectangle over the view. All sit above the actors.
+Private popShapes() As Shape, popText() As String, popOn() As Boolean, popLeft() As Double, popTop() As Double
+Private sparkShapes() As Shape, sparkSprite() As String, sparkOn() As Boolean, sparkLeft() As Double, sparkTop() As Double
+Private hasPops As Boolean, hasSparks As Boolean
+Private fadeShape As Shape, fadeShown As Double
+Private Const PopWidth As Double = 6
+' Tile pictures (docs/段階9計画.md section 5): one picture shape per tile kind and view cell,
+' made when first needed and kept; a view cell shows the one of the tile under it.
+Private tilePictures As Object     ' TileCode -> True when its sprite is a picture
+Private tileShapes As Object       ' "TileCode|row|column" -> Shape
+Private tileShown() As String      ' per view cell: the TileCode whose picture shows, "" for none
+Private tileShapeCount As Long, tileWarned As Boolean
+Private Const MaxTileShapes As Long = 2048
 Private masters As Object          ' SpriteID -> its master shape on the Game sheet
 Private imageMasters As Object     ' SpriteID -> True when its master is a picture
 ' The view edges the tiles were last written for.
@@ -126,27 +142,34 @@ Public Sub CreateActorShapes()
     ReDim drawnVisible(1 To slots)
     ReDim drawnFlip(1 To slots)
     ReDim drawnSprite(1 To slots)
+    ReDim drawnW(1 To slots)
+    ReDim drawnH(1 To slots)
+    ReDim drawnAngle(1 To slots)
+    ReDim drawnOpacity(1 To slots)
     With GameSheet()
         originX = .Cells(ViewTop, ViewLeft).Left
         originY = .Cells(ViewTop, ViewLeft).Top
         unitX = (.Cells(ViewTop, ViewLeft + viewW).Left - originX) / viewW
         unitY = (.Cells(ViewTop + viewH, ViewLeft).Top - originY) / viewH
     End With
-    If ActorCount = 0 Then Exit Sub
-    ReDim order(1 To ActorCount)
-    For i = 1 To ActorCount
-        k = i
-        Do While k > 1
-            If Actors(order(k - 1)).SortOrder <= Actors(i).SortOrder Then Exit Do
-            order(k) = order(k - 1)
-            k = k - 1
-        Loop
-        order(k) = i
-    Next
-    For j = 1 To ActorCount
-        i = order(j)
-        If Actors(i).HasSprite Then Set actorShapes(i) = MakeActorShape(i)
-    Next
+    PrepareTilePictures
+    If ActorCount > 0 Then
+        ReDim order(1 To ActorCount)
+        For i = 1 To ActorCount
+            k = i
+            Do While k > 1
+                If Actors(order(k - 1)).SortOrder <= Actors(i).SortOrder Then Exit Do
+                order(k) = order(k - 1)
+                k = k - 1
+            Loop
+            order(k) = i
+        Next
+        For j = 1 To ActorCount
+            i = order(j)
+            If Actors(i).HasSprite Then Set actorShapes(i) = MakeActorShape(i)
+        Next
+    End If
+    PrepareEffects
 End Sub
 
 ' A copy of the sprite's master, sized to the actor.
@@ -158,11 +181,16 @@ Private Function MakeActorShape(ByVal i As Long) As Shape
     shp.LockAspectRatio = 0
     shp.Width = Actors(i).SW * unitX
     shp.Height = Actors(i).SH * unitY
+    drawnW(i) = Actors(i).SW
+    drawnH(i) = Actors(i).SH
     SizeGlyph i, shp
     shp.Visible = False
     If Actors(i).FlipX Then shp.Flip 0
     drawnFlip(i) = Actors(i).FlipX
     drawnSprite(i) = Actors(i).SpriteID
+    ' The master is upright and opaque; a flip is followed by writing the angle again.
+    drawnAngle(i) = IIf(Actors(i).FlipX, -1, 0)
+    drawnOpacity(i) = 100
     ' Far from any real position, so the first frame always places the shape.
     drawnLeft(i) = -1E+30
     drawnTop(i) = -1E+30
@@ -170,7 +198,7 @@ Private Function MakeActorShape(ByVal i As Long) As Shape
 End Function
 
 Private Sub SizeGlyph(ByVal i As Long, ByVal shp As Shape)
-    If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * Actors(i).SH * 0.6)
+    If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * Actors(i).SH * Actors(i).ScaleY * 0.6)
 End Sub
 
 ' Another picture. Between two shapes only what differs is written, which is cheap. A picture
@@ -186,9 +214,10 @@ Private Sub ApplySprite(ByVal i As Long)
         m.PickUp
         shp.Apply
         If shp.AutoShapeType <> m.AutoShapeType Then shp.AutoShapeType = m.AutoShapeType
-        ' Apply also copies the master's font size.
+        ' Apply also copies the master's font size, and its fill's transparency.
         SetGlyph shp, m.TextFrame2.TextRange.Text
         SizeGlyph i, shp
+        drawnOpacity(i) = -1
     Else
         If RgbOf(fresh, "") <> RgbOf(was, "") Then shp.Fill.ForeColor.RGB = RgbOf(fresh, "")
         If fresh("Shape") <> was("Shape") Then shp.AutoShapeType = ShapeType(fresh("Shape"))
@@ -197,6 +226,8 @@ Private Sub ApplySprite(ByVal i As Long)
             shp.TextFrame2.TextRange.Text = CStr(fresh("Glyph"))
             SizeGlyph i, shp
         End If
+        ' A new color or glyph is drawn opaque: the opacity is written again.
+        drawnOpacity(i) = -1
     End If
     drawnSprite(i) = Actors(i).SpriteID
 End Sub
@@ -358,6 +389,7 @@ End Function
 ' Y 0.5 to ViewH + 0.5; actors wholly outside are hidden.
 Public Sub RenderFrame()
     Dim i As Long, l As Double, t As Double, seen As Boolean, cx As Double, cy As Double, edgeL As Double, edgeT As Double
+    Dim w As Double, h As Double, blink As Double, hw As Double, hh As Double
     UpdateHud
     If DialogueDirty Then DrawDialogue
     edgeL = DrawLeft()
@@ -365,20 +397,44 @@ Public Sub RenderFrame()
     If HasTiles Then
         If edgeL <> tilesLeft Or edgeT <> tilesTop Then WriteTiles edgeL, edgeT
     End If
-    If ActorCount = 0 Then Exit Sub
     For i = 1 To ActorCount
         If Not actorShapes(i) Is Nothing Then
             ' The picture's center: the body's, shifted by the Sprite offset (mirrored with FlipX).
             cx = Actors(i).X + IIf(Actors(i).FlipX, -Actors(i).OffsetX, Actors(i).OffsetX)
             cy = Actors(i).Y + Actors(i).OffsetY
-            seen = Actors(i).Alive And cx + Actors(i).SW / 2 > edgeL And cx - Actors(i).SW / 2 < edgeL + viewW _
-                And cy + Actors(i).SH / 2 > edgeT And cy - Actors(i).SH / 2 < edgeT + viewH
-            ' Invincible after a hit: hidden every other 100 ms.
-            If seen And Actors(i).InvincibleLeft > 0 Then seen = (Int(Actors(i).InvincibleLeft / 100) Mod 2 = 0)
+            w = Actors(i).SW * Actors(i).ScaleX
+            h = Actors(i).SH * Actors(i).ScaleY
+            ' A turned picture is seen by the circle around it.
+            If Actors(i).Angle = 0 Then
+                hw = w / 2
+                hh = h / 2
+            Else
+                hw = Sqr((w * unitX) ^ 2 + (h * unitY) ^ 2) / 2
+                hh = hw / unitY
+                hw = hw / unitX
+            End If
+            seen = Actors(i).Alive And Actors(i).Opacity > 0 And cx + hw > edgeL And cx - hw < edgeL + viewW _
+                And cy + hh > edgeT And cy - hh < edgeT + viewH
+            ' Invincible after a hit, or Blink: hidden every other 100 ms of the longer of the two.
+            blink = Actors(i).InvincibleLeft
+            If Actors(i).BlinkLeft > blink Then blink = Actors(i).BlinkLeft
+            If seen And blink > 0 Then seen = (Int(blink / 100) Mod 2 = 0)
             If seen Then
                 If Actors(i).SpriteID <> drawnSprite(i) Then ApplySprite i
-                l = originX + (cx - Actors(i).SW / 2 - edgeL) * unitX
-                t = originY + (cy - Actors(i).SH / 2 - edgeT) * unitY
+                If w <> drawnW(i) Or h <> drawnH(i) Then
+                    ' Excel turns a rotated shape about its center when resized; the angle is
+                    ' written again after, and the place below.
+                    actorShapes(i).Width = w * unitX
+                    actorShapes(i).Height = h * unitY
+                    If h <> drawnH(i) Then SizeGlyph i, actorShapes(i)
+                    drawnW(i) = w
+                    drawnH(i) = h
+                    drawnLeft(i) = -1E+30
+                    drawnTop(i) = -1E+30
+                    drawnAngle(i) = -1
+                End If
+                l = originX + (cx - w / 2 - edgeL) * unitX
+                t = originY + (cy - h / 2 - edgeT) * unitY
                 If Abs(l - drawnLeft(i)) > 0.05 Then
                     actorShapes(i).Left = l
                     drawnLeft(i) = l
@@ -390,12 +446,170 @@ Public Sub RenderFrame()
                 If Actors(i).FlipX <> drawnFlip(i) Then
                     actorShapes(i).Flip 0
                     drawnFlip(i) = Actors(i).FlipX
+                    ' A flip mirrors the rotation too.
+                    drawnAngle(i) = -1
+                End If
+                If Actors(i).Angle <> drawnAngle(i) Then
+                    actorShapes(i).Rotation = Actors(i).Angle
+                    drawnAngle(i) = Actors(i).Angle
+                End If
+                If Actors(i).Opacity <> drawnOpacity(i) Then
+                    SetOpacity actorShapes(i), Actors(i).Opacity
+                    drawnOpacity(i) = Actors(i).Opacity
                 End If
             End If
             If seen <> drawnVisible(i) Then
                 actorShapes(i).Visible = seen
                 drawnVisible(i) = seen
             End If
+        End If
+    Next
+    If hasSparks Then DrawSparks edgeL, edgeT
+    If hasPops Then DrawPops edgeL, edgeT
+    If Not fadeShape Is Nothing Then
+        If FadeLevel <> fadeShown Then
+            If FadeLevel > 0 Then fadeShape.Fill.Transparency = 1 - FadeLevel
+            If (FadeLevel > 0) <> (fadeShown > 0) Then fadeShape.Visible = (FadeLevel > 0)
+            fadeShown = FadeLevel
+        End If
+    End If
+End Sub
+
+' The fill and the glyph, 100 opaque to 0 clear (0 is drawn by hiding the shape instead).
+Private Sub SetOpacity(ByVal shp As Shape, ByVal opacity As Double)
+    shp.Fill.Transparency = 1 - opacity / 100
+    If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Fill.Transparency = 1 - opacity / 100
+End Sub
+
+' --- Floating text, particles and the fade -----------------------------------------------------
+
+Private Sub PrepareEffects()
+    Dim sh As Worksheet, k As Long, shp As Shape
+    Set sh = GameSheet()
+    hasSparks = SceneUses(sceneNow, "Burst")
+    hasPops = SceneUses(sceneNow, "PopText")
+    Set fadeShape = Nothing
+    If hasSparks Then
+        ReDim sparkShapes(1 To SparkSlots)
+        ReDim sparkSprite(1 To SparkSlots)
+        ReDim sparkOn(1 To SparkSlots)
+        ReDim sparkLeft(1 To SparkSlots)
+        ReDim sparkTop(1 To SparkSlots)
+        For k = 1 To SparkSlots
+            Set shp = sh.Shapes.AddShape(1, 0, 0, SparkSize * unitX, SparkSize * unitY)
+            shp.Name = "Spark_" & k
+            shp.Line.Visible = False
+            shp.Visible = False
+            sparkLeft(k) = -1E+30
+            sparkTop(k) = -1E+30
+            Set sparkShapes(k) = shp
+        Next
+    End If
+    If hasPops Then
+        ReDim popShapes(1 To PopSlots)
+        ReDim popText(1 To PopSlots)
+        ReDim popOn(1 To PopSlots)
+        ReDim popLeft(1 To PopSlots)
+        ReDim popTop(1 To PopSlots)
+        For k = 1 To PopSlots
+            ' Horizontal text, centered in a box PopWidth cells wide and one cell high.
+            Set shp = sh.Shapes.AddTextbox(1, 0, 0, PopWidth * unitX, unitY)
+            shp.Name = "Pop_" & k
+            shp.Fill.Visible = False
+            shp.Line.Visible = False
+            With shp.TextFrame2
+                .MarginLeft = 0
+                .MarginRight = 0
+                .MarginTop = 0
+                .MarginBottom = 0
+                .WordWrap = False
+                .AutoSize = 0
+                .VerticalAnchor = 3
+                .TextRange.ParagraphFormat.Alignment = 2
+                With .TextRange.Font
+                    .Bold = True
+                    .Size = Application.WorksheetFunction.Max(6, unitY * 0.6)
+                    .Fill.ForeColor.RGB = RGB(255, 255, 255)
+                    .Line.Visible = True
+                    .Line.ForeColor.RGB = RGB(0, 0, 0)
+                    .Line.Weight = 0.75
+                End With
+            End With
+            shp.Visible = False
+            popLeft(k) = -1E+30
+            popTop(k) = -1E+30
+            Set popShapes(k) = shp
+        Next
+    End If
+    If SceneUses(sceneNow, "FadeOut") Or SceneUses(sceneNow, "FadeIn") Then
+        Set fadeShape = sh.Shapes.AddShape(1, originX, originY, viewW * unitX, viewH * unitY)
+        fadeShape.Name = "Fade"
+        fadeShape.Fill.ForeColor.RGB = RGB(0, 0, 0)
+        fadeShape.Line.Visible = False
+        fadeShape.Visible = False
+        fadeShown = 0
+    End If
+End Sub
+
+Private Sub DrawSparks(ByVal edgeL As Double, ByVal edgeT As Double)
+    Dim k As Long, seen As Boolean, l As Double, t As Double, sprite As Object
+    For k = 1 To SparkSlots
+        With Sparks(k)
+            seen = .Live And .X >= edgeL And .X <= edgeL + viewW And .Y >= edgeT And .Y <= edgeT + viewH
+            If seen Then
+                If .SpriteID <> sparkSprite(k) Then
+                    Set sprite = Sprites(.SpriteID)
+                    sparkShapes(k).AutoShapeType = ShapeType(sprite("Shape"))
+                    sparkShapes(k).Fill.ForeColor.RGB = RgbOf(sprite, "")
+                    sparkSprite(k) = .SpriteID
+                End If
+                l = originX + (.X - SparkSize / 2 - edgeL) * unitX
+                t = originY + (.Y - SparkSize / 2 - edgeT) * unitY
+                If Abs(l - sparkLeft(k)) > 0.05 Then
+                    sparkShapes(k).Left = l
+                    sparkLeft(k) = l
+                End If
+                If Abs(t - sparkTop(k)) > 0.05 Then
+                    sparkShapes(k).Top = t
+                    sparkTop(k) = t
+                End If
+            End If
+        End With
+        If seen <> sparkOn(k) Then
+            sparkShapes(k).Visible = seen
+            sparkOn(k) = seen
+        End If
+    Next
+End Sub
+
+Private Sub DrawPops(ByVal edgeL As Double, ByVal edgeT As Double)
+    Dim k As Long, seen As Boolean, l As Double, t As Double, y As Double
+    For k = 1 To PopSlots
+        y = PopY(k)
+        seen = Pops(k).Live And Pops(k).X >= edgeL And Pops(k).X <= edgeL + viewW And y >= edgeT And y <= edgeT + viewH
+        If seen Then
+            If Pops(k).Text <> popText(k) Or Not popOn(k) Then
+                popShapes(k).TextFrame2.TextRange.Text = Pops(k).Text
+                popText(k) = Pops(k).Text
+            End If
+            ' Kept inside the view near its edges.
+            l = Pops(k).X - PopWidth / 2
+            If l > edgeL + viewW - PopWidth Then l = edgeL + viewW - PopWidth
+            If l < edgeL Then l = edgeL
+            l = originX + (l - edgeL) * unitX
+            t = originY + (y - 0.5 - edgeT) * unitY
+            If Abs(l - popLeft(k)) > 0.05 Then
+                popShapes(k).Left = l
+                popLeft(k) = l
+            End If
+            If Abs(t - popTop(k)) > 0.05 Then
+                popShapes(k).Top = t
+                popTop(k) = t
+            End If
+        End If
+        If seen <> popOn(k) Then
+            popShapes(k).Visible = seen
+            popOn(k) = seen
         End If
     Next
 End Sub
@@ -421,15 +635,19 @@ Private Sub PrepareTiles(ByVal sh As Worksheet, ByVal sceneID As String)
 End Sub
 
 Private Sub WriteTiles(ByVal edgeL As Double, ByVal edgeT As Double)
-    Dim grid As Variant, codes() As Variant, r As Long, c As Long, wr As Long, wc As Long
+    Dim grid As Variant, codes() As Variant, r As Long, c As Long, wr As Long, wc As Long, code As String
     grid = SceneMaps(sceneNow)
     ReDim codes(1 To viewH, 1 To viewW)
     For r = 1 To viewH
         wr = CLng(edgeT - 0.5) + r
         For c = 1 To viewW
             wc = CLng(edgeL - 0.5) + c
-            If wr >= 1 And wr <= WorldH And wc >= 1 And wc <= WorldW Then
-                If Len(grid(wr, wc)) > 0 Then codes(r, c) = TileIndex(grid(wr, wc))
+            code = ""
+            If wr >= 1 And wr <= WorldH And wc >= 1 And wc <= WorldW Then code = grid(wr, wc)
+            If Len(code) > 0 Then codes(r, c) = TileIndex(code)
+            If tilePictures.Count > 0 Then
+                If Not tilePictures.Exists(code) Then code = ""
+                If code <> tileShown(r, c) Then ShowTilePicture r, c, code
             End If
         Next
     Next
@@ -437,6 +655,66 @@ Private Sub WriteTiles(ByVal edgeL As Double, ByVal edgeT As Double)
     tilesLeft = edgeL
     tilesTop = edgeT
 End Sub
+
+' The tiles whose sprite is a picture; their shapes are made as the view comes to them.
+Private Sub PrepareTilePictures()
+    Dim key As Variant
+    Set tilePictures = Dict()
+    Set tileShapes = Dict()
+    tileShapeCount = 0
+    tileWarned = False
+    If Not HasTiles Then Exit Sub
+    ReDim tileShown(1 To viewH, 1 To viewW)
+    For Each key In TileKinds.Keys
+        If Not IsEmpty(TileKinds(key)("SpriteID")) Then
+            If imageMasters.Exists(TileKinds(key)("SpriteID")) Then tilePictures.Add key, True
+        End If
+    Next
+End Sub
+
+' View cell (r, c) shows the picture of tile code, or none for "". The cell keeps its color
+' underneath, which also stands in once MaxTileShapes pictures exist.
+Private Sub ShowTilePicture(ByVal r As Long, ByVal c As Long, ByVal code As String)
+    Dim key As String, shp As Shape
+    If Len(tileShown(r, c)) > 0 Then tileShapes(tileShown(r, c) & "|" & r & "|" & c).Visible = False
+    tileShown(r, c) = ""
+    If Len(code) = 0 Then Exit Sub
+    key = code & "|" & r & "|" & c
+    If Not tileShapes.Exists(key) Then
+        If tileShapeCount >= MaxTileShapes Then
+            If Not tileWarned Then ShowStatus "警告：タイルの画像が " & MaxTileShapes & " 個を超えたので、残りは色で表示します"
+            tileWarned = True
+            Exit Sub
+        End If
+        Set shp = masters(TileKinds(code)("SpriteID")).Duplicate
+        shp.Name = "Tile_" & tileShapeCount + 1
+        shp.AlternativeText = ""
+        shp.LockAspectRatio = 0
+        shp.Left = originX + (c - 1) * unitX
+        shp.Top = originY + (r - 1) * unitY
+        shp.Width = unitX
+        shp.Height = unitY
+        If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * 0.6)
+        ' Behind every actor; the cells are behind all shapes anyway.
+        shp.ZOrder 1
+        tileShapes.Add key, shp
+        tileShapeCount = tileShapeCount + 1
+    End If
+    tileShapes(key).Visible = True
+    tileShown(r, c) = code
+End Sub
+
+' For tests: the TileCode whose picture view cell (row, column) shows, "" for none; and how
+' many tile picture shapes exist.
+Public Function ViewTilePicture(ByVal r As Long, ByVal c As Long) As String
+    If tilePictures Is Nothing Then Exit Function
+    If tilePictures.Count = 0 Then Exit Function
+    ViewTilePicture = tileShown(r, c)
+End Function
+
+Public Function TilePictureCount() As Long
+    TilePictureCount = tileShapeCount
+End Function
 
 ' For tests: the tile number drawn in view cell (row, column), counted from 1.
 Public Function ViewTile(ByVal r As Long, ByVal c As Long) As Variant

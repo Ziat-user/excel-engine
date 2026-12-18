@@ -71,9 +71,11 @@ Private Sub BeginRun(ByVal how As String)
     ShowMessage "プレイ中"
     PrepareAudio sceneNow, how = "LoadScene"
     ResetShake
+    ResetEffects
+    ResetCamera sceneNow
     FireStart
     If sceneMode = "Turn" Then SenseTurnContacts
-    ResetCamera sceneNow
+    SnapCamera
     RenderFrame
     playing = True
     started = Now

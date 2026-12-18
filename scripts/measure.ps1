@@ -1,7 +1,11 @@
 ﻿# Measures the frame time with 1, 32, 64 and 128 moving boxes (stage 1 of docs/v2実装計画.md).
 # -Animate gives every box a four-frame clip that changes its picture every 100 ms (stage 4).
+# -Effects turns and fades every box, and an emitter bursts 8 particles and pops a text every
+# step (stage 9). -Tiles makes the world 80 wide, paved with four picture tiles that differ from
+# cell to cell, and the camera follows the first box across at 8 cells a second (stage 9). It
+# measures one box unless -Counts says otherwise.
 # Excel repaints only when visible, so this opens a visible Excel window for the run.
-param([string]$Path = "$PSScriptRoot/../ExcelEngine.xlsm", [int[]]$Counts = @(1,32,64,128), [int]$Frames = 150, [int]$LoopMs = 3000, [switch]$Animate)
+param([string]$Path = "$PSScriptRoot/../ExcelEngine.xlsm", [int[]]$Counts = @(1,32,64,128), [int]$Frames = 150, [int]$LoopMs = 3000, [switch]$Animate, [switch]$Effects, [switch]$Tiles)
 $ErrorActionPreference = 'Stop'
 $target = (Resolve-Path -LiteralPath $Path).Path
 
@@ -21,6 +25,7 @@ function Set-TableRows($table,$rows) {
     $null = $body.GetType().InvokeMember('Value2', [Reflection.BindingFlags]::SetProperty, $null, $body, (, $matrix))
 }
 
+if ($Tiles -and -not $PSBoundParameters.ContainsKey('Counts')) { $Counts = @(1) }
 $excel = New-Object -ComObject Excel.Application
 $results = @()
 try {
@@ -31,6 +36,37 @@ try {
     $objects = $wb.Sheets.Item('Hierarchy').ListObjects.Item('GameObjects')
     $overrides = $wb.Sheets.Item('Components').ListObjects.Item('Overrides')
     $null = $excel.Run("${book}SetManualClock", $true)
+    $sprites = $wb.Sheets.Item('Assets').ListObjects.Item('Sprites')
+    if ($Effects) {
+        Set-TableRows $sprites @(@('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,''), @('Spark','','Oval',250,200,40,''))
+        Set-TableRows $wb.Sheets.Item('Scripts').ListObjects.Item('Rules') @(
+            @('Emit','Main',1,'OnAfterUpdate','Emitter','Burst','Self','Spark',8,6), @('Emit','Main',2,'OnAfterUpdate','Emitter','PopText','Self','hit','',0)
+        )
+    }
+    if ($Tiles) {
+        $assets = (Resolve-Path -LiteralPath "$PSScriptRoot/../assets").Path
+        Set-TableRows $sprites @(
+            @('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,'')
+            @('T1',"$assets\ground.png",'Rect',130,90,60,''), @('T2',"$assets\grass.png",'Rect',70,140,80,'')
+            @('T3',"$assets\stone.png",'Rect',100,105,120,''), @('T4',"$assets\floor.png",'Rect',55,58,70,'')
+        )
+        Set-TableRows $wb.Sheets.Item('Assets').ListObjects.Item('Tiles') @(@('a','a',$false,'T1',''), @('b','b',$false,'T2',''), @('c','c',$false,'T3',''), @('d','d',$false,'T4',''))
+        $scene = $wb.Sheets.Item('Settings').ListObjects.Item('SceneSettings').DataBodyRange
+        $scene.Cells.Item(1,3).Value2 = 80
+        $scene.Cells.Item(1,7).Value2 = 'Follow'
+        $scene.Cells.Item(1,8).Value2 = 'Box0'
+        $map = $wb.Worksheets.Add([Type]::Missing, $wb.Sheets.Item($wb.Sheets.Count))
+        $map.Name = 'Map_Main'
+        $codes = [object[,]]::new(13, 80)
+        for ($c = 0; $c -lt 80; $c++) {
+            $codes[0,$c] = 'X{0:00}' -f ($c + 1)
+            for ($r = 1; $r -le 12; $r++) { $codes[$r,$c] = 'abcd'[($r + $c) % 4].ToString() }
+        }
+        $area = $map.Range($map.Cells.Item(1,1), $map.Cells.Item(13,80))
+        $null = $area.GetType().InvokeMember('Value2', [Reflection.BindingFlags]::SetProperty, $null, $area, (, $codes))
+        $table = $map.ListObjects.Add(1, $area, $null, 1)
+        $table.Name = 'Map_Main'
+    }
     if ($Animate) {
         Set-TableRows $wb.Sheets.Item('Assets').ListObjects.Item('Sprites') @(
             @('Box','','Rect',200,200,210,''), @('Wall','','Rect',88,98,118,'')
@@ -58,6 +94,18 @@ try {
             $overrideRows += ,@($id,'Body','Bounds','Bounce')
             $overrideRows += ,@($id,'Sprite','SpriteID','Box')
             if ($Animate) { $overrideRows += ,@($id,'Animator','AnimID','Spin') }
+            if ($Effects) {
+                $overrideRows += ,@($id,'Sprite','Spin',180)
+                $overrideRows += ,@($id,'Sprite','Opacity',60)
+            }
+        }
+        # The first box is the emitter, so the count stays within 128.
+        if ($Effects) { $objectRows[0][6] = 'Emitter' }
+        # The camera's target runs across the paved world and back.
+        if ($Tiles) {
+            $overrideRows = @($overrideRows | Where-Object { -not ($_[0] -eq 'Box0' -and $_[2] -in 'VX','VY') })
+            $overrideRows += ,@('Box0','Body','VX',8)
+            $overrideRows += ,@('Box0','Body','VY',0)
         }
         Set-TableRows $objects $objectRows
         Set-TableRows $overrides $overrideRows

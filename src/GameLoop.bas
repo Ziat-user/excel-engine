@@ -120,15 +120,21 @@ Public Sub StepWorld()
     If Not playing Then Exit Sub
     t = ClockSeconds()
     BeginScriptStep
+    ' Text, particles, the fade and the BGM's fade only show; they go on under a dialogue too,
+    ' so a scene that opens with FadeIn and a dialogue still lightens.
+    StepEffects stepSeconds
+    StepAudio stepSeconds
     If DialogueOpen() Then
         LatchHeldKeys
         StepDialogue
     Else
         ' Time passes for clips and shakes before any event, so one started in this step
-        ' shows its first frame in full.
+        ' shows its first frame in full; then the one-shot clips that ended fire OnAnimEnd,
+        ' before any other event.
         AdvanceAnimations stepSeconds
         StepShake stepSeconds
         StepActorClocks stepSeconds
+        FireAnimEnds
         If sceneMode = "Turn" Then
             TurnStep
         Else

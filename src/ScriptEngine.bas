@@ -15,6 +15,8 @@ Private actionCount As Long
 Private actionNow As String, timerNow As String, choiceNow As String
 ' The side of Self that touched Other, and the Tag of the tile, for the event being fired.
 Private sideNow As String, tileTagNow As String
+' The AnimID whose one-shot run ended, for OnAnimEnd.
+Private animNow As String
 ' The actor the last Spawn of the running rule made, 0 if none or if it failed.
 Private spawnedNow As Long
 Private lastWarning As String
@@ -169,6 +171,37 @@ Public Sub StepTimers(ByVal amount As Double)
     Set expiring = Nothing
     timerNow = ""
 End Sub
+
+' One-shot clips that ended at the start of this step, in actor order, each with that actor
+' as Self. Called right after the animations advance, before any other event of the step.
+Public Sub FireAnimEnds()
+    Dim item As Variant, cut As Long, i As Long
+    If AnimEnded Is Nothing Then Exit Sub
+    If AnimEnded.Count = 0 Or Not byEvent.Exists("OnAnimEnd") Then Exit Sub
+    For Each item In AnimEnded
+        cut = InStr(item, "|")
+        i = CLng(Left$(item, cut - 1))
+        animNow = Mid$(item, cut + 1)
+        ' A rule before this one may have started another clip on it.
+        If Live(i) And Actors(i).AnimID = animNow And Actors(i).AnimMode = AnimHeld Then FireFor "OnAnimEnd", i, 0
+    Next
+    animNow = ""
+End Sub
+
+' True if a rule of the scene uses the action, so the screen prepares only what is used.
+Public Function SceneUses(ByVal sceneID As String, ByVal action As String) As Boolean
+    Dim key As Variant, row As Variant
+    For Each key In Rules.Keys
+        If Rules(key)(1)("SceneID") = sceneID Then
+            For Each row In Rules(key)
+                If row("Action") = action Then
+                    SceneUses = True
+                    Exit Function
+                End If
+            Next
+        End If
+    Next
+End Function
 
 Public Sub FireInputEvents()
     Dim action As Variant
@@ -439,6 +472,7 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
         Case "Self.Invincible": Reference = (Actors(self).InvincibleLeft > 0)
         Case "Other.Invincible": Reference = (Actors(other).InvincibleLeft > 0)
         Case "TileTag": Reference = tileTagNow
+        Case "Anim": Reference = animNow
         ' A fresh draw at every evaluation, 1 to 100.
         Case "Random": Reference = CDbl(1 + Int(NextRandom() * 100))
         Case Else
@@ -589,9 +623,43 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
         Case "PlayAnim"
             t = Subject(row, self, other)
             If t > 0 Then PlayAnimation t, CStr(v)
+        Case "PlayAnimOnce"
+            t = Subject(row, self, other)
+            If t > 0 Then PlayAnimationOnce t, CStr(v)
         Case "SetSprite"
             t = Subject(row, self, other)
             If t > 0 Then ShowSprite t, CStr(v)
+        Case "Blink"
+            t = Subject(row, self, other)
+            If t > 0 Then Actors(t).BlinkLeft = v
+        Case "SetAngle"
+            t = Subject(row, self, other)
+            If t > 0 Then Actors(t).Angle = NormalAngle(v)
+        Case "SetOpacity"
+            t = Subject(row, self, other)
+            If t > 0 Then Actors(t).Opacity = v
+        Case "SetScale"
+            t = Subject(row, self, other)
+            If t > 0 Then
+                If Not IsEmpty(row("X")) Then Actors(t).ScaleX = row("X")
+                If Not IsEmpty(row("Y")) Then Actors(t).ScaleY = row("Y")
+            End If
+        Case "PopText"
+            t = Subject(row, self, other)
+            If t > 0 Then AddPop CStr(v), Actors(t).X + Nz(row("X")), Actors(t).Y + Nz(row("Y"))
+        Case "Burst"
+            t = Subject(row, self, other)
+            If t > 0 Then AddBurst CStr(v), Actors(t).X, Actors(t).Y, CLng(row("X")), CDbl(row("Y"))
+        Case "SetCameraTarget"
+            If IsOneOf(row("Target"), "Self|Other|Spawned") Then
+                t = Subject(row, self, other)
+            Else
+                t = ActorIndex(row("Target"))
+            End If
+            If t > 0 Then FollowActor t
+        Case "FadeOut", "FadeIn": StartFade row("Action") = "FadeOut", CDbl(v)
+        Case "SetVolume": SetClipVolume CStr(row("Target")), CDbl(v)
+        Case "FadeBGM": FadeMusic CDbl(v), Nz(row("X"))
         Case "CameraShake": StartShake CDbl(v), Nz(row("X")), Nz(row("Y"))
         Case "Spawn": Spawn row, self
         Case "ShowText": ShowMessage CStr(v)
@@ -655,6 +723,7 @@ Private Sub Remove(ByVal i As Long)
     Actors(i).Alive = False
     Actors(i).Destroyed = True
     Actors(i).DestroyedAt = StepCount + 1
+    UntrackCamera i
     RefreshChildren i
 End Sub
 
