@@ -35,7 +35,7 @@
 | Scripts・Conditions | RuleID, Left, Op, Right | 第 4 節 |
 | Variables・GameVariables | Name, Type, Initial, Scope | Type は Number / Text / Bool、Scope は Game / Scene / Actor / Persistent です（第 5 節）。 |
 | Input・Bindings | SceneID, Action, Key | 1 行に 1 キーを割り当てます。<br>操作名は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait・Pause などです。キーは Left・Right・Up・Down・Space・Enter・Escape・A〜Z・0〜9 などと、マウスの左ボタン `MouseLeft`（ビューの上で押したときだけ）です。 |
-| Functions・（表の名前は自由） | 1 列目が鍵、2 列目から値 | 任意で、レベル表やドロップ表です。Excel のテーブルを 5 行目から下に置き、テーブル名を ID の書き方で付けます。<br>1 列目の鍵（数値か文字列）は表の中で一意にします。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえます。<br>数式を使えます。エンジンは Play したときの計算結果を読みます。PickRow で引く表には Weight の列（0 以上の重み）を置きます。 |
+| Functions・（表の名前は自由） | 1 列目が鍵、2 列目から値 | 任意で、レベル表やドロップ表です。Excel のテーブルを 5 行目から下に置き、テーブル名を ID の書き方で付けます。<br>1 列目の鍵（数値か文字列）は表の中で一意にします。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえます。<br>数式を使えます。参照できるのは Functions シートのセルだけです（書き出すと、ほかのシートへの参照は切れるため）。エンジンは Play したときの計算結果を読みます。<br>表の名前に `Var` は使えません。集計行は付けません。PickRow で引く表には Weight の列（0 以上の重み）を置きます。 |
 | Map_&lt;SceneID&gt;・Map_&lt;SceneID&gt; | X01〜X&lt;WorldW&gt; | 任意で、シーンごとのタイルマップです。シート名と表の名前を同じにします。<br>行数は WorldH、列数は WorldW にそろえ、セルに TileCode を書きます。 |
 | Debug・PlayLog、Profiler・Measurements | | エンジンが書きます。書き出し・読み込みの対象外です。 |
 | SaveData・Saves | Slot, Kind, Name, Value | セーブと Persistent の変数です。エンジンが 1 行に 1 つの値を書きます（第 5 節）。書き出し・読み込みの対象外です。行を消すと、そのセーブや値は消えます。 |

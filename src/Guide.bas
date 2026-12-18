@@ -110,7 +110,7 @@ Private Sub AddTables()
         AddLine "body", parts(0), parts(1), names, TableText(CStr(entry))
     Next
     AddLine "body", "Map_<SceneID>", "Map_<SceneID>", "X01, X02, …", "任意。シーンごとのタイルマップ。シート名と表の名前を同じにし、列は X01 から WorldW 個、行は WorldH 行。セルに Assets の Tiles の TileCode を書く。空欄はタイルなし"
-    AddLine "body", "Functions", "（表の名前は自由）", "1 列目が鍵、2 列目から値", "任意。レベル表やドロップ表。Excel のテーブルを 5 行目から下に置き、テーブル名を英字で始まる ID にする。1 列目の鍵（数値か文字列）は表の中で一意。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえる。数式を使ってよく、エンジンは Play したときの計算結果を読む。ルールの Lookup・LookupFloor・PickRow で引く。PickRow で引く表には Weight の列（0 以上の重み）を置く"
+    AddLine "body", "Functions", "（表の名前は自由）", "1 列目が鍵、2 列目から値", "任意。レベル表やドロップ表。Excel のテーブルを 5 行目から下に置き、テーブル名を英字で始まる ID にする。1 列目の鍵（数値か文字列）は表の中で一意。列ごとに値の種類（数値・文字列・TRUE / FALSE）をそろえる。数式を使ってよく（参照は Functions シートのセルだけ）、エンジンは Play したときの計算結果を読む。表の名前に Var は使えない。集計行は付けない。ルールの Lookup・LookupFloor・PickRow で引く。PickRow で引く表には Weight の列（0 以上の重み）を置く"
     Gap
 End Sub
 
