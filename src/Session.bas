@@ -21,13 +21,13 @@ End Function
 ' The sheet Stop returns to. Sheet deactivation keeps it current, so opening the Game tab
 ' directly returns to the tab it was opened from.
 Public Sub RememberOrigin(ByVal sheetName As String)
-    If Not launching And Not playing Then origin = sheetName
+    If Not launching And Not playing And Not awaiting Then origin = sheetName
 End Sub
 
 ' Opening the Game tab directly starts the first SceneSettings row.
 Public Sub PlayFirstScene()
     On Error GoTo problem
-    If launching Or playing Then Exit Sub
+    If launching Or playing Or awaiting Then Exit Sub
     LoadProject
     PlayScene CStr(Scenes.Keys()(0))
     Exit Sub
@@ -39,7 +39,7 @@ Public Sub PlayScene(ByVal sceneID As String)
     On Error GoTo problem
     If launching Then Exit Sub
     launching = True
-    If playing Then EndRun "Stop"
+    If playing Or awaiting Then EndRun "Stop"
     CloseAudio
     If ActiveWorkbook Is ThisWorkbook Then
         If Not ActiveSheet Is GameSheet() Then origin = ActiveSheet.Name
@@ -65,7 +65,8 @@ End Sub
 ' Build the world from the loaded definitions and draw its first frame. how is "Play",
 ' "LoadScene" or "Retry" (docs/v2段階5計画.md section 6.2), or "Load" with the rows of a slot:
 ' those are written over the new world, and OnStart does not run (docs/段階10計画.md 4.3).
-Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Optional ByVal sameSeed As Boolean)
+' carry: started from inside the game (the Retry action, LoadGame, Confirm after the end).
+Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Optional ByVal sameSeed As Boolean, Optional ByVal carry As Boolean)
     RunSerial = RunSerial + 1
     paused = False
     awaiting = False
@@ -76,8 +77,6 @@ Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Opt
     End If
     PrepareClock sceneNow
     PrepareInput sceneNow
-    ' A key kept down through a LoadScene is not pressed again in the new scene.
-    If how = "LoadScene" Then CarryHeldKeys
     ' A Retry replays the run it retries, random numbers included.
     If (how <> "Retry" And Not sameSeed) Or RunSeed = 0 Then RunSeed = SeedFor(sceneNow)
     ResetWorld sceneNow
@@ -90,6 +89,12 @@ Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Opt
     ResetShake
     ResetEffects
     ResetCamera sceneNow
+    ' The camera where it starts, so the mouse reads in this scene's view from OnStart on.
+    SnapCamera
+    ' A key or button that started the new run from inside the game (LoadScene, the Retry
+    ' action, LoadGame, Confirm after the end) is held there, not pressed again. Play and the
+    ' Retry button read only where the pointer is: a key already down acts on the first step.
+    If how = "LoadScene" Or carry Then CarryHeldKeys Else SensePointer
     If how <> "Load" Then FireStart
     If sceneMode = "Turn" Then SenseTurnContacts
     SnapCamera
@@ -180,7 +185,7 @@ Public Sub ContinueAfterEnd()
         BeginRun "LoadScene"
     Else
         PrepareScreen sceneNow
-        BeginAgain
+        BeginAgain True
     End If
     StartClock
 End Sub
@@ -189,38 +194,43 @@ End Sub
 Public Sub RestartScene()
     EndRun "Retry"
     PrepareScreen sceneNow
-    BeginAgain
+    BeginAgain True
     StartClock
 End Sub
 
 ' A scene loaded from a slot is loaded again, with the same seed; any other starts as entered.
-Private Sub BeginAgain()
-    If loadedRows Is Nothing Then BeginRun "Retry" Else BeginRun "Load", loadedRows, True
+Private Sub BeginAgain(Optional ByVal carry As Boolean)
+    If loadedRows Is Nothing Then
+        BeginRun "Retry", Nothing, False, carry
+    Else
+        BeginRun "Load", loadedRows, True, carry
+    End If
 End Sub
 
-' LoadGame at the end of a step. A slot that is gone, or whose scene is, only warns.
-Public Sub LoadSlot(ByVal slot As String)
+' LoadGame at the end of a step. A slot that is gone, or whose scene is, only warns: False.
+Public Function LoadSlot(ByVal slot As String) As Boolean
     Dim rows As Collection, item As Variant, target As String
     PendingLoad = ""
     Set rows = SlotRows(slot)
     If rows Is Nothing Then
         ShowStatus "警告：セーブ " & slot & " がないのでロードしません"
-        Exit Sub
+        Exit Function
     End If
     For Each item In rows
         If item(0) = "Scene" Then target = item(1)
     Next
     If Not Scenes.Exists(target) Then
         ShowStatus "警告：セーブ " & slot & " のシーン " & target & " がないのでロードしません"
-        Exit Sub
+        Exit Function
     End If
     EndRun "LoadGame"
     sceneNow = target
     sceneMode = Scenes(target)("Mode")
     PrepareScreen target
-    BeginRun "Load", rows
+    BeginRun "Load", rows, False, True
     StartClock
-End Sub
+    LoadSlot = True
+End Function
 
 ' The Pause key or action: the world stops and OnPause may open a menu.
 Public Sub EnterPause()
@@ -277,6 +287,7 @@ problem:
     ' clears Err, so the reason is kept first.
     reason = Err.Description
     CloseAudio
+    ReleaseSheet
     ReportError reason
 End Sub
 
@@ -315,6 +326,7 @@ Public Sub LeaveGame()
 problem:
     reason = Err.Description
     CloseAudio
+    ReleaseSheet
     ReportError reason
 End Sub
 

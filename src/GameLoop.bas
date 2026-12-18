@@ -153,23 +153,37 @@ Public Sub StepWorld()
     EndInputStep stepMs
     physicsTime = physicsTime + ClockSeconds() - t
     StepCount = StepCount + 1
-    ' Rules asked for these during the step; the first that applies ends it.
-    If Len(GameResult) > 0 Then
-        FinishRun
-    ElseIf Len(PendingLoad) > 0 Then
-        LoadSlot PendingLoad
-    ElseIf PendingRetry Then
-        RestartScene
-    ElseIf Len(PendingScene) > 0 And Not DialogueOpen() Then
-        ChangeScene PendingScene
-    ElseIf Len(PauseRequest) > 0 Then
-        If PauseRequest = "Pause" And Not paused Then
+    SettleRequests
+End Sub
+
+' What rules asked for during the step. The end, a load and a retry each start something
+' new; a load that finds no slot lets the rest go on. OnPause can ask again (Resume, Win),
+' so the pause is taken before the others are looked at once more. A scene change waits for
+' the dialogue, also one that OnPause opened.
+Private Sub SettleRequests()
+    Dim request As String, n As Long
+    For n = 1 To 3
+        If Len(GameResult) > 0 Then
+            FinishRun
+            Exit Sub
+        End If
+        If Len(PendingLoad) > 0 Then
+            If LoadSlot(PendingLoad) Then Exit Sub
+        End If
+        If PendingRetry Then
+            RestartScene
+            Exit Sub
+        End If
+        If Len(PauseRequest) = 0 Then Exit For
+        request = PauseRequest
+        PauseRequest = ""
+        If request = "Pause" And Not paused Then
             EnterPause
-        ElseIf PauseRequest = "Resume" And paused Then
+        ElseIf request = "Resume" And paused Then
             LeavePause
         End If
-        PauseRequest = ""
-    End If
+    Next
+    If Len(PendingScene) > 0 And Not DialogueOpen() Then ChangeScene PendingScene
 End Sub
 
 Private Sub StepUnpaused()

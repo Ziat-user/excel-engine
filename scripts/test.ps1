@@ -3008,7 +3008,7 @@ Set-TableRows $choiceTable @(
 $saveVars = @(
     @('Gold','Number',5,'Game'), @('Starts','Number',0,'Game'), @('Name','Text','hero','Game'), @('Ticks','Number',0,'Scene')
     @('Seen','Bool',$false,'Scene'), @('Best','Number',0,'Persistent'), @('Mine','Number',0,'Actor'), @('Taps','Number',0,'Scene')
-    @('Pokes','Number',0,'Scene'), @('Over','Bool',$false,'Scene'), @('Shouts','Number',0,'Scene')
+    @('Pokes','Number',0,'Scene'), @('Over','Bool',$false,'Scene'), @('Shouts','Number',0,'Scene'), @('Title','Text','rookie','Persistent')
 )
 $saveRules = @(
     @('Tick','Lab',1,'OnAfterUpdate','','AddVariable','Ticks',1,'',''), @('Begin','Lab',1,'OnStart','','AddVariable','Starts',1,'','')
@@ -3040,7 +3040,7 @@ Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 23' 'stage 10 rul
 # The real pointer is wherever it is; the tests place it.
 Set-Mouse 50 50 $false
 $null = Invoke-With PlayScene 'Lab'
-Assert-Equal "$(Get-Var Starts)|$(Get-Var Gold)|$(Get-Var Ticks)|$(Invoke-Macro SheetGuarded)" '1|5|0|True' 'Lab starts; it reads the mouse, so the sheet is protected'
+Assert-Equal "$(Get-Var Starts)|$(Get-Var Gold)|$(Get-Var Ticks)|$(Invoke-Macro SheetGuarded)|$(Get-Var Title)" '1|5|0|True|rookie' 'Lab starts; it reads the mouse, so the sheet is protected'
 
 # Pause: the world stops, OnPause opens the menu, the dialogue works.
 $null = Invoke-With StepScene 3
@@ -3116,7 +3116,14 @@ $null = Invoke-With StepScene 1
 Assert-Equal "$(Get-Var Taps)|$(Get-Var Pokes)" '2|1' 'a click beside the rock'
 Set-Mouse 50 5 $true
 $null = Invoke-With StepScene 1
-Assert-Equal "$(Invoke-Macro MouseState)|$(Get-Var Over)|$(Get-Var Taps)" '3|5|False|False|False|2' 'off the view: no click, the last cell stays'
+Assert-Equal "$(Invoke-Macro MouseState)|$(Get-Var Over)|$(Get-Var Taps)" '3|5|False|True|False|2' 'off the view: no click, the last cell stays, the press goes on'
+Set-Mouse 50 5 $false
+$null = Invoke-With StepScene 1
+Set-Mouse 50 5 $true
+$null = Invoke-With StepScene 1
+Set-Mouse 10 5 $true
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var Taps)|$(Get-Var Shouts)|$(Invoke-Macro MouseState)" '2|2|10|5|True|False' 'a press dragged in from outside is no click'
 Set-Mouse 8 9 $false
 Press Go
 Assert-Equal (Get-Pos Hero) '8|9' 'MoveTo the cell under the mouse'
@@ -3138,6 +3145,16 @@ if ($pane) {
 } else { Write-Output 'CellAtPixel skipped: no window' }
 Assert-Equal (Invoke-With2 CellAtPixel -100000 -100000) '' 'a pixel off the view'
 $null = Invoke-Macro ClearInjectedMouse
+# A key held into the Retry action is held there, not pressed again.
+Press Pause
+Press MoveDown
+Press MoveDown
+Set-Held @('Confirm','Fire')
+$null = Invoke-With StepScene 1
+$null = Invoke-With StepScene 2
+Assert-Equal "$(Get-Var Gold)|$(Get-Pos Hero)" '6|4|5' 'Retry loads the slot again; the held Fire does not fire'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
 
 # The Pause key waits while a dialogue of the world is open; the Pause action pauses.
 Press Talk

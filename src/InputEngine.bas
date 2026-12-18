@@ -22,6 +22,8 @@ Private droppedCount As Long
 ' units, whether it is over the view, the cell it was last over, and the left button.
 Private mouseOn As Boolean, ptrX As Double, ptrY As Double, pointerIn As Boolean
 Private cellX As Long, cellY As Long, buttonHeld As Boolean, clickPending As Boolean
+' The button as last read anywhere: a press is its change from up to down.
+Private buttonDown As Boolean
 ' Tests place the pointer and press the button instead of the real mouse.
 Private injectedMouse As Boolean, injectedX As Double, injectedY As Double, injectedButton As Boolean
 
@@ -43,6 +45,7 @@ Public Sub PrepareInput(ByVal sceneID As String)
     cellX = 0
     cellY = 0
     buttonHeld = False
+    buttonDown = False
     clickPending = False
     If Not KeyBindings.Exists(sceneID) Then Exit Sub
     For Each key In KeyBindings(sceneID).Keys
@@ -95,7 +98,9 @@ Private Function KeyDown(ByVal code As Long, ByVal keyboard As Boolean) As Boole
 End Function
 
 ' Once a frame in a scene that reads the mouse: where the pointer is and the left button.
-' A press over the view is a click until the end of the next step, like ActionDown.
+' A press that starts over the view is a click until the end of the next step, like
+' ActionDown, and MouseLeft stays held until the button comes up, wherever the pointer goes.
+' A press that starts elsewhere (a button, a cell) is nothing, also when it is dragged in.
 Private Sub ReadMouse(ByVal keyboard As Boolean)
     Dim point As WinPoint, wx As Double, wy As Double, down As Boolean, over As Boolean
     If Not mouseOn Then Exit Sub
@@ -115,14 +120,27 @@ Private Sub ReadMouse(ByVal keyboard As Boolean)
         cellX = Int(wx + 0.5)
         cellY = Int(wy + 0.5)
     End If
-    down = down And over
-    If down And Not buttonHeld Then clickPending = True
-    buttonHeld = down
+    If down And Not buttonDown Then
+        If over Then
+            clickPending = True
+            buttonHeld = True
+        End If
+    ElseIf Not down Then
+        buttonHeld = False
+    End If
+    buttonDown = down
+End Sub
+
+' Play: where the pointer is for OnStart, and a button already down is no click.
+Public Sub SensePointer()
+    ReadMouse KeyboardFocused()
+    clickPending = False
 End Sub
 
 ' Stop and Error forget what was held, so nothing carries into the next run.
 Public Sub ResetInputState()
     buttonHeld = False
+    buttonDown = False
     clickPending = False
     If Not heldNow Is Nothing Then heldNow.RemoveAll
     If Not downPending Is Nothing Then downPending.RemoveAll

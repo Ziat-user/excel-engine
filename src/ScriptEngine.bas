@@ -99,7 +99,9 @@ End Sub
 Private Function KeptOrInitial(ByVal row As Object, ByVal name As String) As Variant
     Dim v As Variant
     v = KeptValue(name)
-    If Fits(row, v) Then
+    If IsEmpty(v) Then
+        KeptOrInitial = InitialValue(row)
+    ElseIf Fits(row, v) Then
         KeptOrInitial = v
         If row("Type") = "Text" Then KeptOrInitial = CStr(v)
     Else
