@@ -32,11 +32,19 @@ Public PendingScene As String
 Public GameResult As String
 ' Set when a variable changes, so the HUD is redrawn only then.
 Public HudDirty As Boolean
+' Asked by rules, done at the end of the step (docs/段階10計画.md): "Pause" or "Resume", a
+' Retry, a LoadGame of this slot, and the scene Confirm goes on to after Win or GameOver.
+Public PauseRequest As String
+Public PendingRetry As Boolean
+Public PendingLoad As String
+Public ResultNext As String
 
 ' Called by BeginRun after ResetWorld. how is "Play" (a fresh game), "LoadScene" (Game-scope
-' variables and flags carry over) or "Retry" (back to how this scene was entered).
+' variables and flags carry over), "Retry" (back to how this scene was entered) or "Load"
+' (as LoadScene; ApplySaved then writes the slot over it). Persistent variables are never
+' put back: Play starts them from SaveData, and they keep their values after that.
 Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
-    Dim key As Variant, row As Object, ev As String
+    Dim key As Variant, row As Object, ev As String, before As Object
     Set byEvent = Dict()
     For Each key In Rules.Keys
         Set row = Rules(key)(1)
@@ -47,10 +55,14 @@ Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
         End If
     Next
     If how = "Retry" And Not entryValues Is Nothing Then
+        Set before = values
         Set values = Copied(entryValues)
         Set flags = Copied(entryFlags)
+        For Each key In DataLoader.Variables.Keys
+            If DataLoader.Variables(key)("Scope") = "Persistent" And before.Exists(key) Then values(key) = before(key)
+        Next
     Else
-        If how <> "LoadScene" Or values Is Nothing Then
+        If (how <> "LoadScene" And how <> "Load") Or values Is Nothing Then
             Set values = Dict()
             Set flags = Dict()
         End If
@@ -58,7 +70,11 @@ Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
         For Each key In DataLoader.Variables.Keys
             Set row = DataLoader.Variables(key)
             ' Actor-scope variables live on each actor (NewLocals).
-            If row("Scope") = "Scene" Or (row("Scope") = "Game" And Not values.Exists(key)) Then values(key) = InitialValue(row)
+            Select Case row("Scope")
+                Case "Scene": values(key) = InitialValue(row)
+                Case "Game": If Not values.Exists(key) Then values(key) = InitialValue(row)
+                Case "Persistent": If Not values.Exists(key) Then values(key) = KeptOrInitial(row, CStr(key))
+            End Select
         Next
         Set entryValues = Copied(values)
         Set entryFlags = Copied(flags)
@@ -73,7 +89,32 @@ Public Sub ResetScripts(ByVal sceneID As String, ByVal how As String)
     lastWarning = ""
     HudDirty = True
     actionCount = 0
+    PauseRequest = ""
+    PendingRetry = False
+    PendingLoad = ""
+    ResultNext = ""
 End Sub
+
+' A Persistent variable starts from SaveData when its stored value has its type.
+Private Function KeptOrInitial(ByVal row As Object, ByVal name As String) As Variant
+    Dim v As Variant
+    v = KeptValue(name)
+    If Fits(row, v) Then
+        KeptOrInitial = v
+        If row("Type") = "Text" Then KeptOrInitial = CStr(v)
+    Else
+        KeptOrInitial = InitialValue(row)
+    End If
+End Function
+
+' A value read back from SaveData has the variable's type (a blank Text reads back Empty).
+Private Function Fits(ByVal row As Object, ByVal v As Variant) As Boolean
+    Select Case row("Type")
+        Case "Number": Fits = (VarType(v) = vbDouble)
+        Case "Bool": Fits = (VarType(v) = vbBoolean)
+        Case Else: Fits = (VarType(v) = vbString Or IsEmpty(v))
+    End Select
+End Function
 
 ' A new actor's own copies of the Actor-scope variables, at their Initial values.
 Public Function NewLocals() As Object
@@ -224,6 +265,136 @@ Public Sub FireInputEvents()
         End If
     Next
     actionNow = ""
+    If MouseClicked() Then FireClicks
+End Sub
+
+' A click over the view: once for a rule without Source, else for every live actor of the
+' Tag whose picture (its body, without a Sprite) is under the pointer.
+Private Sub FireClicks()
+    Dim id As Variant, source As String, i As Long
+    If Not byEvent.Exists("OnClick") Then Exit Sub
+    For Each id In byEvent("OnClick")
+        source = CStr(Rules(id)(1)("Source"))
+        If Len(source) = 0 Then
+            RunRule CStr(id), 0, 0
+        Else
+            For i = 1 To ActorCount
+                If Live(i) Then
+                    If Actors(i).Tag = source Then
+                        If UnderPointer(i) Then RunRule CStr(id), i, 0
+                    End If
+                End If
+            Next
+        End If
+    Next
+End Sub
+
+Private Function UnderPointer(ByVal i As Long) As Boolean
+    Dim cx As Double, cy As Double, w As Double, h As Double
+    With Actors(i)
+        If .HasSprite Then
+            cx = .X + IIf(.FlipX, -.OffsetX, .OffsetX)
+            cy = .Y + .OffsetY
+            w = .SW * .ScaleX
+            h = .SH * .ScaleY
+        ElseIf .HasBody Then
+            cx = .X
+            cy = .Y
+            w = .BW
+            h = .BH
+        Else
+            cx = .X
+            cy = .Y
+            w = 1
+            h = 1
+        End If
+    End With
+    UnderPointer = Abs(PointerX() - cx) <= w / 2 And Abs(PointerY() - cy) <= h / 2
+End Function
+
+' Pause: OnPause opens the menu, in a step of its own after the world stopped.
+Public Sub FirePause()
+    FireAll "OnPause"
+    CommitChanges
+End Sub
+
+' Resume closes whatever the pause opened.
+Public Sub CloseDialogue()
+    If Len(lineNow) > 0 Then OpenLine ""
+End Sub
+
+' --- Save and load (docs/段階10計画.md section 4) ----------------------------------------------
+
+' The scene, its Game and Scene variables, flags, timers, and every placed actor.
+Private Sub SaveSlot(ByVal slot As String)
+    Dim rows As Collection, key As Variant, i As Long, state As Object, field As Variant, scope As String
+    Set rows = New Collection
+    rows.Add Array("Scene", sceneNow, Format$(Now, "yyyy/mm/dd hh:nn:ss"))
+    For Each key In values.Keys
+        scope = DataLoader.Variables(key)("Scope")
+        If scope = "Game" Or scope = "Scene" Then rows.Add Array("Var", CStr(key), values(key))
+    Next
+    For Each key In flags.Keys
+        rows.Add Array("Flag", CStr(key), True)
+    Next
+    For Each key In timers.Keys
+        rows.Add Array("Timer", CStr(key), timers(key))
+    Next
+    For i = 1 To ActorCount
+        If Not Actors(i).Pooled Then
+            Set state = ActorSnapshot(i)
+            For Each field In state.Keys
+                rows.Add Array("Actor", Actors(i).ID & "." & field, state(field))
+            Next
+        End If
+    Next
+    WriteSlot slot, rows
+End Sub
+
+' After ResetWorld and ResetScripts "Load": the slot's values over the new scene. What the
+' tables no longer have, or has another type now, starts from its Initial value.
+Public Sub ApplySaved(ByVal rows As Collection)
+    Dim item As Variant, saved As Object, states As Object, key As Variant, row As Object, id As String, cut As Long, i As Long
+    Set saved = Dict()
+    Set states = Dict()
+    Set flags = Dict()
+    Set timers = Dict()
+    For Each item In rows
+        Select Case item(0)
+            Case "Var": saved(item(1)) = item(2)
+            Case "Flag": flags(item(1)) = True
+            Case "Timer": If VarType(item(2)) = vbDouble Then If item(2) > 0 Then timers(item(1)) = item(2)
+            Case "Actor"
+                cut = InStr(item(1), ".")
+                If cut > 0 Then
+                    id = Left$(item(1), cut - 1)
+                    If Not states.Exists(id) Then states.Add id, Dict()
+                    states(id)(Mid$(item(1), cut + 1)) = item(2)
+                End If
+        End Select
+    Next
+    For Each key In DataLoader.Variables.Keys
+        Set row = DataLoader.Variables(key)
+        If row("Scope") = "Game" Or row("Scope") = "Scene" Then
+            values(key) = InitialValue(row)
+            If saved.Exists(key) Then
+                If Fits(row, saved(key)) Then
+                    values(key) = saved(key)
+                    If row("Type") = "Text" Then values(key) = CStr(saved(key))
+                End If
+            End If
+        End If
+    Next
+    For Each key In states.Keys
+        If ActorIndex.Exists(key) Then
+            i = ActorIndex(key)
+            If Not Actors(i).Pooled Then RestoreActor i, states(key)
+        End If
+    Next
+    SettleRestored
+    Set entryValues = Copied(values)
+    Set entryFlags = Copied(flags)
+    HudDirty = True
 End Sub
 
 ' Pairs that touch this step and did not last step, then pairs that touched and no longer
@@ -475,6 +646,9 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
         Case "Anim": Reference = animNow
         ' A fresh draw at every evaluation, 1 to 100.
         Case "Random": Reference = CDbl(1 + Int(NextRandom() * 100))
+        Case "Mouse.X": Reference = CDbl(MouseCellX())
+        Case "Mouse.Y": Reference = CDbl(MouseCellY())
+        Case "Mouse.InView": Reference = MouseInView()
         Case Else
             If Left$(ref, 4) = "Var." Then
                 Reference = VarStore(Mid$(ref, 5), self)(Mid$(ref, 5))
@@ -488,6 +662,8 @@ Private Function Reference(ByVal ref As String, ByVal self As Long, ByVal other 
                 Reference = flags.Exists(Mid$(ref, 6))
             ElseIf Left$(ref, 6) = "Count." Then
                 Reference = CDbl(CountTag(Mid$(ref, 7)))
+            ElseIf Left$(ref, 6) = "Saved." Then
+                Reference = SlotExists(Mid$(ref, 7))
             End If
     End Select
 End Function
@@ -541,6 +717,7 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
                     high = row("Y")
                     store(name) = low + Int(NextRandom() * (high - low + 1))
             End Select
+            If DataLoader.Variables(name)("Scope") = "Persistent" Then KeepValue name, store(name)
             HudDirty = True
         Case "SetFlag": flags(row("Target")) = True
         Case "ClearFlag": If flags.Exists(row("Target")) Then flags.Remove row("Target")
@@ -579,8 +756,8 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
             End If
         Case "MoveTo"
             t = Subject(row, self, other)
-            Actors(t).X = row("X")
-            Actors(t).Y = row("Y")
+            Actors(t).X = Place(row, "X", self)
+            Actors(t).Y = Place(row, "Y", self)
             Refollow t
         Case "Jump"
             If v > 0 Then
@@ -669,9 +846,35 @@ Private Sub Perform(ByVal row As Object, ByVal self As Long, ByVal other As Long
         Case "StopBGM": StopMusic
         ' The first LoadScene of a step wins, as Win and GameOver do.
         Case "LoadScene": If Len(PendingScene) = 0 Then PendingScene = row("Target")
-        Case "Win", "GameOver": If Len(GameResult) = 0 Then GameResult = row("Action")
+        Case "Win", "GameOver"
+            If Len(GameResult) = 0 Then
+                GameResult = row("Action")
+                ResultNext = CStr(row("Target"))
+            End If
+        Case "Pause", "Resume": PauseRequest = row("Action")
+        Case "Retry": PendingRetry = True
+        Case "SaveGame": SaveSlot CStr(row("Target"))
+        Case "LoadGame": If Len(PendingLoad) = 0 Then PendingLoad = row("Target")
+        Case "DeleteSave": DeleteSlot CStr(row("Target"))
     End Select
 End Sub
+
+' X or Y of MoveTo and Spawn: a number, or the cell under the mouse, or a Number variable.
+' A place read from the mouse or a variable is a world coordinate, a cell center in Turn.
+Private Function Place(ByVal row As Object, ByVal column As String, ByVal self As Long) As Double
+    Dim v As Variant
+    v = row(column)
+    If VarType(v) <> vbString Then
+        Place = Nz(v)
+        Exit Function
+    End If
+    Select Case v
+        Case "Mouse.X": Place = MouseCellX()
+        Case "Mouse.Y": Place = MouseCellY()
+        Case Else: Place = VarStore(Mid$(v, 5), self)(Mid$(v, 5))
+    End Select
+    If sceneMode = "Turn" Then Place = Int(Place + 0.5)
+End Function
 
 Private Function Subject(ByVal row As Object, ByVal self As Long, ByVal other As Long) As Long
     Select Case row("Target")
@@ -781,13 +984,9 @@ Private Sub Spawn(ByVal row As Object, ByVal self As Long)
         If self > 0 Then facing = Actors(self).Facing
         .Facing = facing
         .FlipX = (facing < 0)
-        If self > 0 Then
-            .X = Actors(self).X + facing * Nz(row("X"))
-            .Y = Actors(self).Y + Nz(row("Y"))
-        Else
-            .X = row("X")
-            .Y = row("Y")
-        End If
+        ' Relative to Self, unless the place comes from the mouse or a variable.
+        If self > 0 And VarType(row("X")) <> vbString Then .X = Actors(self).X + facing * Nz(row("X")) Else .X = Place(row, "X", self)
+        If self > 0 And VarType(row("Y")) <> vbString Then .Y = Actors(self).Y + Nz(row("Y")) Else .Y = Place(row, "Y", self)
         ' Relative to a Self off the grid, a Turn scene still places it on a cell center.
         If sceneMode = "Turn" Then
             .X = Int(.X + 0.5)
@@ -825,6 +1024,16 @@ Public Function VariableValue(ByVal name As String) As Variant
     Require Not values Is Nothing, "プレイしたシーンがありません"
     Require values.Exists(name), name & " は Variables の GameVariables にありません"
     VariableValue = values(name)
+End Function
+
+' For tests: the time left on a timer of the scene, 0 when it is not running.
+Public Function SceneTimer(ByVal name As String) As Double
+    If timers Is Nothing Then Exit Function
+    SceneTimer = TimeLeft(timers, name)
+End Function
+
+Public Function IsPaused() As Boolean
+    IsPaused = paused
 End Function
 
 Public Function FlagValue(ByVal name As String) As Boolean

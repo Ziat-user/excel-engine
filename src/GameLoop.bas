@@ -37,7 +37,7 @@ Public Sub CancelClock()
 End Sub
 
 Private Function CanRunClock() As Boolean
-    If Not playing Or manualClock Then Exit Function
+    If Not (playing Or awaiting) Or manualClock Then Exit Function
     If Not ActiveWorkbook Is ThisWorkbook Then Exit Function
     CanRunClock = ActiveSheet Is GameSheet()
 End Function
@@ -71,7 +71,8 @@ Public Sub PumpFrame()
     Application.EnableCancelKey = 2
     prior = ClockSeconds()
     If runBudget > 0 Then stopAt = prior + runBudget / 1000
-    Do While clockOn And playing
+    ' After Win or GameOver the loop goes on reading Confirm (awaiting).
+    Do While clockOn And (playing Or awaiting)
         If Not ActiveSheet Is GameSheet() Then
             clockOn = False
             UpdateKeySuppression
@@ -93,13 +94,13 @@ Public Sub PumpFrame()
         prior = t
         PollInput
         ' Take the time off before stepping: a step that restarts the clock resets it to 0.
-        Do While accumulator >= stepSeconds And clockOn And playing
+        Do While accumulator >= stepSeconds And clockOn And (playing Or awaiting)
             accumulator = accumulator - stepSeconds
             StepWorld
         Loop
         If clockOn And playing Then DrawFrame
         If stopAt > 0 And t >= stopAt Then clockOn = False
-        If clockOn And playing Then
+        If clockOn And (playing Or awaiting) Then
             DropKeystrokes
             DoEvents
         End If
@@ -114,12 +115,64 @@ problem:
 End Sub
 
 ' One fixed step of the world, in the order of docs/v2段階5計画.md section 7. An open
-' dialogue stops the world; only its keys are read.
+' dialogue stops the world; only its keys are read. A pause stops everything but the
+' dialogue the pause opened (docs/段階10計画.md section 2).
 Public Sub StepWorld()
-    Dim t As Double
+    Dim t As Double, frozen As Boolean, wasPaused As Boolean
+    ' After Win or GameOver, only Confirm: on to the next scene or again.
+    If awaiting Then
+        If ActionDown("Confirm") Then ContinueAfterEnd Else EndInputStep stepMs
+        Exit Sub
+    End If
     If Not playing Then Exit Sub
     t = ClockSeconds()
     BeginScriptStep
+    wasPaused = paused
+    frozen = paused
+    ' The Pause key pauses, or resumes; not while a dialogue of the world is open.
+    If ActionDown("Pause") Then
+        If paused Then
+            LeavePause
+            frozen = True
+        ElseIf Not DialogueOpen() Then
+            EnterPause
+            frozen = True
+        End If
+    End If
+    If frozen Then
+        If wasPaused And paused And DialogueOpen() Then
+            LatchHeldKeys
+            StepDialogue
+        End If
+    Else
+        StepUnpaused
+    End If
+    ' What rules moved this step (MoveTo, Spawn, Destroy, also from OnChoice) is the overlap
+    ' the next turn compares with, so leaving a Trigger by MoveTo and stepping back on fires.
+    If sceneMode = "Turn" Then RecordTurnContacts
+    EndInputStep stepMs
+    physicsTime = physicsTime + ClockSeconds() - t
+    StepCount = StepCount + 1
+    ' Rules asked for these during the step; the first that applies ends it.
+    If Len(GameResult) > 0 Then
+        FinishRun
+    ElseIf Len(PendingLoad) > 0 Then
+        LoadSlot PendingLoad
+    ElseIf PendingRetry Then
+        RestartScene
+    ElseIf Len(PendingScene) > 0 And Not DialogueOpen() Then
+        ChangeScene PendingScene
+    ElseIf Len(PauseRequest) > 0 Then
+        If PauseRequest = "Pause" And Not paused Then
+            EnterPause
+        ElseIf PauseRequest = "Resume" And paused Then
+            LeavePause
+        End If
+        PauseRequest = ""
+    End If
+End Sub
+
+Private Sub StepUnpaused()
     ' Text, particles, the fade and the BGM's fade only show; they go on under a dialogue too,
     ' so a scene that opens with FadeIn and a dialogue still lightens.
     StepEffects stepSeconds
@@ -152,17 +205,6 @@ Public Sub StepWorld()
         ' their parents, so they are drawn there; overlaps from it count from the next step.
         FollowParents
         StepCamera
-    End If
-    ' What rules moved this step (MoveTo, Spawn, Destroy, also from OnChoice) is the overlap
-    ' the next turn compares with, so leaving a Trigger by MoveTo and stepping back on fires.
-    If sceneMode = "Turn" Then RecordTurnContacts
-    EndInputStep stepMs
-    physicsTime = physicsTime + ClockSeconds() - t
-    StepCount = StepCount + 1
-    If Len(GameResult) > 0 Then
-        FinishRun
-    ElseIf Len(PendingScene) > 0 And Not DialogueOpen() Then
-        ChangeScene PendingScene
     End If
 End Sub
 
@@ -202,7 +244,7 @@ End Sub
 Public Sub StepScene(ByVal n As Long)
     Dim i As Long, serial As Long
     On Error GoTo problem
-    Require playing, "プレイ中のシーンがありません"
+    Require playing Or awaiting, "プレイ中のシーンがありません"
     Require Not inFrame, "時計が動いている間は StepScene を使えません"
     Require n >= 1, "StepScene のステップ数は 1 以上です"
     PollInput

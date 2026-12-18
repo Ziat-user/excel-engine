@@ -12,7 +12,7 @@ if ($Test) {
     & "$PSScriptRoot/verify.ps1" -Path $target
     return
 }
-$sheetNames = 'Home','Scene','Game','Hierarchy','Inspector','Components','Prefabs','Assets','Animation','UI','Scripts','Variables','Functions','Input','Settings','Debug','Profiler','CopilotGuide'
+$sheetNames = 'Home','Scene','Game','Hierarchy','Inspector','Components','Prefabs','Assets','Animation','UI','Scripts','Variables','Functions','Input','Settings','Debug','Profiler','SaveData','CopilotGuide'
 $temp = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory $temp
 $zip = "$temp/pkg.zip"
@@ -103,7 +103,7 @@ function Get-TabColor($name) {
     switch ($name) {
         'Home' { $accent }
         { $_ -in 'Scene','Game' } { $go }
-        { $_ -in 'Debug','Profiler' } { $caution }
+        { $_ -in 'Debug','Profiler','SaveData' } { $caution }
         default { $raised }
     }
 }

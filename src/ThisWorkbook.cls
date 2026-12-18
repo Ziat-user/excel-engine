@@ -35,7 +35,7 @@ Private Sub Workbook_BeforeClose(Cancel As Boolean)
         ShowStatus "プレイを停止しました。もう一度閉じてください。"
         Exit Sub
     End If
-    If playing Then StopGame
+    If playing Or awaiting Then StopGame
     ReleaseKeys
     CloseAudio
 End Sub

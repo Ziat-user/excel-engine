@@ -18,6 +18,12 @@ Private Const RepeatMs As Long = 150
 Private stepLength As Long
 Private suppressed As Collection  ' OnKey codes this workbook switched off
 Private droppedCount As Long
+' The mouse, in a scene that reads it (docs/段階10計画.md section 6): the pointer in world
+' units, whether it is over the view, the cell it was last over, and the left button.
+Private mouseOn As Boolean, ptrX As Double, ptrY As Double, pointerIn As Boolean
+Private cellX As Long, cellY As Long, buttonHeld As Boolean, clickPending As Boolean
+' Tests place the pointer and press the button instead of the real mouse.
+Private injectedMouse As Boolean, injectedX As Double, injectedY As Double, injectedButton As Boolean
 
 ' Called by BeginRun. Injected actions survive Retry and Stop; tests clear them.
 Public Sub PrepareInput(ByVal sceneID As String)
@@ -32,6 +38,12 @@ Public Sub PrepareInput(ByVal sceneID As String)
     Set latched = Dict()
     stepLength = Scenes(sceneID)("StepMs")
     If injected Is Nothing Then Set injected = Dict()
+    mouseOn = MouseScenes.Exists(sceneID)
+    pointerIn = False
+    cellX = 0
+    cellY = 0
+    buttonHeld = False
+    clickPending = False
     If Not KeyBindings.Exists(sceneID) Then Exit Sub
     For Each key In KeyBindings(sceneID).Keys
         action = KeyBindings(sceneID)(key)
@@ -46,13 +58,13 @@ Public Sub CarryHeldKeys()
     Dim action As Variant, code As Variant, held As Boolean, keyboard As Boolean
     If actionKeys Is Nothing Then Exit Sub
     keyboard = KeyboardFocused()
+    ReadMouse keyboard
+    clickPending = False
     For Each action In actionKeys.Keys
         held = injected.Exists(action)
-        If keyboard Then
-            For Each code In actionKeys(action)
-                If GetAsyncKeyState(code) < 0 Then held = True
-            Next
-        End If
+        For Each code In actionKeys(action)
+            If KeyDown(code, keyboard) Then held = True
+        Next
         If held Then heldNow(action) = True
     Next
 End Sub
@@ -62,19 +74,56 @@ Public Sub PollInput()
     Dim action As Variant, code As Variant, held As Boolean, keyboard As Boolean
     If actionKeys Is Nothing Then Exit Sub
     keyboard = KeyboardFocused()
+    ReadMouse keyboard
     For Each action In actionKeys.Keys
         held = False
-        If keyboard Then
-            For Each code In actionKeys(action)
-                If GetAsyncKeyState(code) < 0 Then held = True
-            Next
-        End If
+        For Each code In actionKeys(action)
+            If KeyDown(code, keyboard) Then held = True
+        Next
         Track CStr(action), held Or injected.Exists(action)
     Next
 End Sub
 
+' A key is read only while the Game sheet is in front; MouseLeft only over the view, so a
+' click on Retry or Stop is no action.
+Private Function KeyDown(ByVal code As Long, ByVal keyboard As Boolean) As Boolean
+    If code = 1 Then
+        KeyDown = buttonHeld
+    ElseIf keyboard Then
+        KeyDown = (GetAsyncKeyState(code) < 0)
+    End If
+End Function
+
+' Once a frame in a scene that reads the mouse: where the pointer is and the left button.
+' A press over the view is a click until the end of the next step, like ActionDown.
+Private Sub ReadMouse(ByVal keyboard As Boolean)
+    Dim point As WinPoint, wx As Double, wy As Double, down As Boolean, over As Boolean
+    If Not mouseOn Then Exit Sub
+    If injectedMouse Then
+        wx = injectedX
+        wy = injectedY
+        over = InView(wx, wy)
+        down = injectedButton
+    ElseIf keyboard Then
+        If GetCursorPos(point) <> 0 Then over = ScreenToWorld(point.X, point.Y, wx, wy)
+        down = (GetAsyncKeyState(1) < 0)
+    End If
+    pointerIn = over
+    If over Then
+        ptrX = wx
+        ptrY = wy
+        cellX = Int(wx + 0.5)
+        cellY = Int(wy + 0.5)
+    End If
+    down = down And over
+    If down And Not buttonHeld Then clickPending = True
+    buttonHeld = down
+End Sub
+
 ' Stop and Error forget what was held, so nothing carries into the next run.
 Public Sub ResetInputState()
+    buttonHeld = False
+    clickPending = False
     If Not heldNow Is Nothing Then heldNow.RemoveAll
     If Not downPending Is Nothing Then downPending.RemoveAll
     If Not upPending Is Nothing Then upPending.RemoveAll
@@ -184,6 +233,7 @@ End Function
 ' Called at the end of each step with its length.
 Public Sub EndInputStep(ByVal ms As Long)
     Dim action As Variant
+    clickPending = False
     If downPending Is Nothing Then Exit Sub
     downPending.RemoveAll
     upPending.RemoveAll
@@ -232,7 +282,7 @@ End Function
 Public Sub UpdateKeySuppression()
     Dim wanted As Boolean
     On Error GoTo decided
-    If playing Then
+    If playing Or awaiting Then
         If ActiveWorkbook Is ThisWorkbook Then wanted = ActiveSheet Is GameSheet()
     End If
 decided:
@@ -308,7 +358,49 @@ Private Function JoinCodes(ByVal codes As Collection) As String
     Next
 End Function
 
+' --- The mouse -------------------------------------------------------------------------------
+
+' A press of the left button over the view since the last step.
+Public Function MouseClicked() As Boolean
+    MouseClicked = clickPending
+End Function
+
+' The pointer in world units, for what a click hit.
+Public Function PointerX() As Double
+    PointerX = ptrX
+End Function
+
+Public Function PointerY() As Double
+    PointerY = ptrY
+End Function
+
+' Mouse.X and Mouse.Y: the cell under the pointer, or the last one it was over (0 before any).
+Public Function MouseCellX() As Long
+    MouseCellX = cellX
+End Function
+
+Public Function MouseCellY() As Long
+    MouseCellY = cellY
+End Function
+
+Public Function MouseInView() As Boolean
+    MouseInView = pointerIn
+End Function
+
 ' --- Test hooks -------------------------------------------------------------------------------
+' Put the pointer at world (x, y) with the button down or up, in place of the real mouse.
+Public Sub InjectMouse(ByVal x As Double, ByVal y As Double, ByVal down As Boolean)
+    injectedMouse = True
+    injectedX = x
+    injectedY = y
+    injectedButton = down
+End Sub
+
+Public Sub ClearInjectedMouse()
+    injectedMouse = False
+    injectedButton = False
+End Sub
+
 Public Sub InjectAction(ByVal action As String, ByVal held As Boolean)
     If injected Is Nothing Then Set injected = Dict()
     If held Then
@@ -321,6 +413,11 @@ End Sub
 Public Sub ClearInjectedActions()
     Set injected = Dict()
 End Sub
+
+' For tests: the mouse as the engine read it, "cellX|cellY|inView|held".
+Public Function MouseState() As String
+    MouseState = cellX & "|" & cellY & "|" & pointerIn & "|" & buttonHeld
+End Function
 
 Public Function ActionDownCount(ByVal action As String) As Long
     If downCounts Is Nothing Then Exit Function

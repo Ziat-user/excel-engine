@@ -22,6 +22,8 @@ Public Type WinMessage
     pt As WinPoint
     padding As Long
 End Type
+' The mouse pointer in screen pixels.
+Public Declare PtrSafe Function GetCursorPos Lib "user32" (ByRef point As WinPoint) As Long
 Public Declare PtrSafe Function PeekMessage Lib "user32" Alias "PeekMessageW" (ByRef msg As WinMessage, ByVal hwnd As LongPtr, ByVal filterMin As Long, ByVal filterMax As Long, ByVal removeFlags As Long) As Long
 Public Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 ' Strings go as StrPtr: a ByVal String would be converted to ANSI.
@@ -36,7 +38,7 @@ Public Function ClockSeconds() As Double
 End Function
 
 ' The Application.OnKey codes that stop a key from reaching the sheet. Shift and Ctrl alone
-' never start editing, so they have none.
+' never start editing, so they have none; nor has the mouse button.
 Public Function OnKeyCodes(ByVal name As String) As Variant
     Select Case name
         Case "Left": OnKeyCodes = Array("{LEFT}")
@@ -47,7 +49,7 @@ Public Function OnKeyCodes(ByVal name As String) As Variant
         Case "Enter": OnKeyCodes = Array("~", "{ENTER}")
         Case "Escape": OnKeyCodes = Array("{ESC}")
         Case "Tab": OnKeyCodes = Array("{TAB}")
-        Case "Shift", "Ctrl": OnKeyCodes = Array()
+        Case "Shift", "Ctrl", "MouseLeft": OnKeyCodes = Array()
         Case Else: OnKeyCodes = Array(LCase$(name))
     End Select
 End Function
@@ -70,6 +72,7 @@ Public Function KeyCode(ByVal name As Variant) As Long
         Case "Ctrl": KeyCode = 17
         Case "Escape": KeyCode = 27
         Case "Tab": KeyCode = 9
+        Case "MouseLeft": KeyCode = 1
         Case Else
             If Len(name) = 1 Then
                 If name Like "[A-Z]" Or name Like "[0-9]" Then KeyCode = AscW(name)

@@ -411,6 +411,78 @@ Public Function NextRandom() As Double
     NextRandom = (randomState - 1) / 2147483646#
 End Function
 
+' --- Save and load (docs/段階10計画.md section 4.2) ---------------------------------------------
+
+' What a save keeps of a placed actor: field -> value.
+Public Function ActorSnapshot(ByVal i As Long) As Object
+    Dim d As Object, key As Variant
+    Set d = Dict()
+    With Actors(i)
+        d.Add "Gone", .Destroyed Or .Pending
+        d.Add "Active", .ActiveSelf
+        d.Add "X", .X
+        d.Add "Y", .Y
+        d.Add "VX", .VX
+        d.Add "VY", .VY
+        d.Add "Facing", CDbl(.Facing)
+        If .HasHealth Then d.Add "HP", .HP
+        For Each key In .Locals.Keys
+            d.Add "Var." & key, .Locals(key)
+        Next
+    End With
+    Set ActorSnapshot = d
+End Function
+
+' A saved actor back over the one ResetWorld made. A field of another type is left alone.
+Public Sub RestoreActor(ByVal i As Long, ByVal d As Object)
+    Dim key As Variant, name As String
+    With Actors(i)
+        If IsKind(d, "Gone", vbBoolean) Then
+            If d("Gone") Then .Destroyed = True
+        End If
+        If IsKind(d, "Active", vbBoolean) Then .ActiveSelf = d("Active")
+        If IsKind(d, "X", vbDouble) Then .X = d("X")
+        If IsKind(d, "Y", vbDouble) Then .Y = d("Y")
+        If IsKind(d, "VX", vbDouble) Then .VX = d("VX")
+        If IsKind(d, "VY", vbDouble) Then .VY = d("VY")
+        If IsKind(d, "Facing", vbDouble) Then
+            .Facing = IIf(d("Facing") < 0, -1, 1)
+            .FlipX = (.Facing < 0)
+        End If
+        If .HasHealth And IsKind(d, "HP", vbDouble) Then .HP = d("HP")
+        For Each key In d.Keys
+            If Left$(key, 4) = "Var." Then
+                name = Mid$(key, 5)
+                If .Locals.Exists(name) Then
+                    If VarType(.Locals(name)) = VarType(d(key)) Then
+                        .Locals(name) = d(key)
+                    ElseIf VarType(.Locals(name)) = vbString And IsEmpty(d(key)) Then
+                        .Locals(name) = ""
+                    End If
+                End If
+            End If
+        Next
+    End With
+End Sub
+
+Private Function IsKind(ByVal d As Object, ByVal key As String, ByVal kind As VbVarType) As Boolean
+    If d.Exists(key) Then IsKind = (VarType(d(key)) = kind)
+End Function
+
+' After every saved actor is back: who is live follows Active and the removals, as at a start.
+Public Sub SettleRestored()
+    Dim i As Long
+    For i = 1 To ActorCount
+        If Not Actors(i).Pooled Then
+            If Actors(i).Destroyed Then
+                Actors(i).Alive = False
+            Else
+                Actors(i).Alive = ChainActive(i)
+            End If
+        End If
+    Next
+End Sub
+
 ' For tests: the state of one actor.
 Public Function ActorValue(ByVal id As String, ByVal field As String) As Variant
     Dim i As Long
