@@ -144,10 +144,10 @@ $scriptSheet = $wb.Sheets.Item('Scripts')
 $rules = Add-DefinitionTable $scriptSheet Rules 2 '同じ RuleID の行を Order 順に実行' @(
     'RuleID|SceneID|Order|Event|Source|Action|Target|Value|X|Y'
 )
-Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy,OnAnimEnd'
+Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy,OnAnimEnd,OnPause,OnClick'
 # A list written into the rule is limited to 255 characters, so the actions sit in a hidden
 # column of the same sheet (a range on another sheet would become a link once exported).
-$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,SetVolume,FadeBGM,PlayAnim,PlayAnimOnce,SetSprite,Blink,SetAngle,SetOpacity,SetScale,PopText,Burst,CameraShake,SetCameraTarget,FadeOut,FadeIn,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver' -split ','
+$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,SetVolume,FadeBGM,PlayAnim,PlayAnimOnce,SetSprite,Blink,SetAngle,SetOpacity,SetScale,PopText,Burst,CameraShake,SetCameraTarget,FadeOut,FadeIn,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver,Pause,Resume,Retry,SaveGame,LoadGame,DeleteSave' -split ','
 $listColumn = 25
 for ($i = 0; $i -lt $actionNames.Count; $i++) { $scriptSheet.Cells.Item(5 + $i, $listColumn).Value2 = $actionNames[$i] }
 $scriptSheet.Columns.Item($listColumn).Hidden = $true
@@ -158,11 +158,17 @@ $conditions = Add-DefinitionTable $scriptSheet Conditions 13 '同じ RuleID の�
 )
 Set-Choices $conditions Op 'EQ,NE,LT,LE,GT,GE'
 
-$variables = Add-DefinitionTable $wb.Sheets.Item('Variables') GameVariables 2 'Game は作品全体、Scene はシーン開始時に初期化' @(
+$variables = Add-DefinitionTable $wb.Sheets.Item('Variables') GameVariables 2 'Game は作品全体、Scene はシーン開始時に初期化、Persistent は遊び終えても残る' @(
     'Name|Type|Initial|Scope'
 )
 Set-Choices $variables Type 'Number,Text,Bool'
-Set-Choices $variables Scope 'Game,Scene,Actor'
+Set-Choices $variables Scope 'Game,Scene,Actor,Persistent'
+
+# Written by the engine: saves and Persistent variables, one value a row (src/SaveStore.bas).
+$null = Add-DefinitionTable $wb.Sheets.Item('SaveData') Saves 2 'セーブと Persistent の変数。エンジンが書きます。行を消すとそのセーブは消えます' @(
+    'Slot|Kind|Name|Value'
+)
+$wb.Sheets.Item('SaveData').Range('B:E').ColumnWidth = 18
 
 # Written by the engine when a run ends: the newest run only. Times are milliseconds.
 $measurements = Add-DefinitionTable $wb.Sheets.Item('Profiler') Measurements 2 '直近のプレイの計測値。時間は 1 回あたりのミリ秒' @(

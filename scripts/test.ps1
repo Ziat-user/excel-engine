@@ -94,7 +94,7 @@ function Assert-Rejected($sheet,$address,$case) {
 # --- Startup ---------------------------------------------------------------------------
 Assert-Equal $wb.ActiveSheet.Name 'Home' 'opens on Home'
 $names = @(); foreach ($sheet in $wb.Worksheets) { $names += $sheet.Name }
-Assert-Equal ($names -join ',') 'Home,Scene,Game,Hierarchy,Inspector,Components,Prefabs,Assets,Animation,UI,Scripts,Variables,Functions,Input,Settings,Debug,Profiler,CopilotGuide' 'tabs'
+Assert-Equal ($names -join ',') 'Home,Scene,Game,Hierarchy,Inspector,Components,Prefabs,Assets,Animation,UI,Scripts,Variables,Functions,Input,Settings,Debug,Profiler,SaveData,CopilotGuide' 'tabs'
 Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main' 'one launcher for the empty scene'
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'empty project validates'
 Assert-Equal $homeTab.Range('D4').Text $debug.Range('B4').Text 'home status'
@@ -631,7 +631,7 @@ $null = Invoke-With StepScene 300
 Assert-Equal (Get-LastLog) 'Main|Win' 'breakout ends in Win'
 Assert-Equal (Get-Var Score) 200 'each brick scores once'
 Assert-Equal (Invoke-With HudShownText 1) '200' 'HUD shows the final score'
-Assert-Equal (Get-Message) 'クリア！' 'win message'
+Assert-Equal (Get-Message) "クリア！`nEnter：やり直す" 'win message, and Confirm plays again'
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'Win stays on Game'
 $lastBrick = 0
 foreach ($row in $bricks) {
@@ -767,7 +767,7 @@ $null = Invoke-With StepScene 5
 Assert-Equal (Get-LastLog) 'Main|GameOver' 'GameOver logged'
 Assert-Equal (Get-Actor Lamp DestroyedAt) 10 'switching it off and on does not cancel the Destroy'
 Assert-Equal "$(Invoke-With HasActor 'Lamp')|$(Invoke-With HasActor 'Wick')" 'False|False' 'a destroyed parent hides its child'
-Assert-Equal (Get-Message) 'ゲームオーバー' 'game over message'
+Assert-Equal (Get-Message) "ゲームオーバー`nEnter：やり直す" 'game over message'
 $null = Invoke-Macro Retry
 Assert-Equal (Get-Var Lives) 3 'Retry resets the variable'
 Assert-Equal (Invoke-With FlagValue 'Ready') 'False' 'Retry clears flags'
@@ -1527,7 +1527,7 @@ function Get-Choices($column) {
     @($formula -split ',')
 }
 $listed = @(Get-Choices Event) + @(Get-Choices Action)
-Assert-Equal "$($listed.Count)" '61' 'every event and action has a drop-down entry'
+Assert-Equal "$($listed.Count)" '69' 'every event and action has a drop-down entry'
 $listed += 'SceneSettings','GameObjects','Types','Defaults','Schema','Overrides','Sprites','Audio','Tiles','Clips','Labels','HUD','Dialogues','Choices','Rules','Conditions','GameVariables','Bindings'
 foreach ($name in $listed) { if (-not $guideCells.ContainsKey($name)) { throw "CopilotGuide does not list $name" } }
 foreach ($row in $wb.Sheets.Item('Components').ListObjects.Item('Schema').DataBodyRange.Rows) {
@@ -1705,7 +1705,7 @@ if (-not (Test-Path -LiteralPath $backup)) { throw "no backup at $backup" }
 Assert-Equal "$($ui.ListObjects.Item('Labels').DataBodyRange.Cells.Item(1,2).Text)|$($objectTable.ListRows.Count)" 'まち|8' 'edits arrive'
 $lineCells = $ui.ListObjects.Item('Dialogues').DataBodyRange
 Assert-Equal "$($lineCells.Cells.Item(1,3).Value2)|$($lineCells.Cells.Item(5,3).Value2)|$($lineCells.Cells.Item(5,3).HasFormula)" '001|=x|False' 'text stays text'
-Assert-Equal (Invoke-Macro ProjectSummary) 'シーン 2 ・オブジェクト 8 ・ルール 10' 'the edited project is loaded'
+Assert-Equal (Invoke-Macro ProjectSummary) 'シーン 2 ・オブジェクト 8 ・ルール 20' 'the edited project is loaded'
 # The backup restores the project as it was.
 Assert-Imported $backup 'backup imports'
 Assert-Equal (Invoke-Macro DefinitionHash) $hashBefore 'the backup holds the project as it was'
@@ -2984,3 +2984,203 @@ Remove-Item -LiteralPath $fxDir -Recurse -Force
 $null = Invoke-With SetManualClock $false
 $homeTab.Activate()
 Write-Output 'Stage 9 tests passed'
+
+# --- Stage 10: pause and menus, after the end, save and load, Persistent, mouse ----------
+$null = Invoke-With SetManualClock $true
+$saveTable = $wb.Sheets.Item('SaveData').ListObjects.Item('Saves')
+Clear-TableRows $saveTable
+function Set-Mouse([double]$x,[double]$y,[bool]$down) { $null = Invoke-Run InjectMouse @($x,$y,$down) }
+function Get-SaveRow([int]$r) {
+    $row = $saveTable.DataBodyRange.Rows.Item($r)
+    "$($row.Cells.Item(1,1).Text)|$($row.Cells.Item(1,2).Text)|$($row.Cells.Item(1,3).Text)|$($row.Cells.Item(1,4).Text)"
+}
+Set-TableRows $bindTable @(
+    @('Lab','Pause','P'), @('Lab','Confirm','Enter'), @('Lab','MoveUp','Up'), @('Lab','MoveDown','Down')
+    @('Lab','Fire','Z'), @('Lab','Jump','Space'), @('Lab','MoveLeft','Left'), @('Lab','MoveRight','Right')
+    @('Lab','Go','G'), @('Lab','Warp','W'), @('Lab','Shout','MouseLeft'), @('Grid','Confirm','Enter')
+    @('Lab','Talk','T'), @('Lab','Hold','H')
+)
+Set-TableRows $lineTable @(@('Menu','Menu','Gold {Var.Gold} {Var.Name}',''), @('Note','','メモ',''))
+Set-TableRows $choiceTable @(
+    @('Menu',1,'Back','戻る',''), @('Menu',2,'Store','セーブ','')
+    ,@('Menu',3,'Again','やり直す（{Var.Ticks}）','')
+)
+$saveVars = @(
+    @('Gold','Number',5,'Game'), @('Starts','Number',0,'Game'), @('Name','Text','hero','Game'), @('Ticks','Number',0,'Scene')
+    @('Seen','Bool',$false,'Scene'), @('Best','Number',0,'Persistent'), @('Mine','Number',0,'Actor'), @('Taps','Number',0,'Scene')
+    @('Pokes','Number',0,'Scene'), @('Over','Bool',$false,'Scene'), @('Shouts','Number',0,'Scene')
+)
+$saveRules = @(
+    @('Tick','Lab',1,'OnAfterUpdate','','AddVariable','Ticks',1,'',''), @('Begin','Lab',1,'OnStart','','AddVariable','Starts',1,'','')
+    @('Menu','Lab',1,'OnPause','','ShowDialogue','','Menu','',''), @('Back','Lab',1,'OnChoice','','Resume','','','','')
+    @('Again','Lab',1,'OnChoice','','Retry','','','',''), @('Store','Lab',1,'OnChoice','','SaveGame','Slot1','','','')
+    @('Hit','Lab',1,'OnActionDown','Hero','AddVariable','Gold',1,'',''), @('Hit','Lab',2,'OnActionDown','Hero','MoveTo','Self','',4,5)
+    @('Hit','Lab',3,'OnActionDown','Hero','Damage','Self',2,'',''), @('Hit','Lab',4,'OnActionDown','Hero','SetVariable','Mine',7,'','')
+    @('Hit','Lab',5,'OnActionDown','Hero','Destroy','Gem','','',''), @('Hit','Lab',6,'OnActionDown','Hero','SetTimer','Bell',500,'','')
+    @('Hit','Lab',7,'OnActionDown','Hero','SetFlag','Rang','','',''), @('Score','Lab',1,'OnActionDown','','AddVariable','Best',10,'','')
+    @('Load','Lab',1,'OnActionDown','','LoadGame','Slot1','','',''), @('Drop','Lab',1,'OnActionDown','','DeleteSave','Slot1','','','')
+    @('Has','Lab',1,'OnAfterUpdate','','SetVariable','Seen',$true,'',''), @('None','Lab',1,'OnAfterUpdate','','SetVariable','Seen',$false,'','')
+    @('Done','Lab',1,'OnActionDown','','Win','Grid','','',''), @('Walk','Lab',1,'OnActionDown','Hero','MoveTo','Self','','Mouse.X','Mouse.Y')
+    @('Warp','Lab',1,'OnActionDown','Hero','MoveTo','Self','','Var.Gold',2), @('Tap','Lab',1,'OnClick','','AddVariable','Taps',1,'','')
+    @('Poke','Lab',1,'OnClick','Rock','AddVariable','Pokes',1,'',''), @('Inside','Lab',1,'OnAfterUpdate','','SetVariable','Over',$true,'','')
+    @('Outside','Lab',1,'OnAfterUpdate','','SetVariable','Over',$false,'',''), @('Shout','Lab',1,'OnActionDown','','AddVariable','Shouts',1,'','')
+    @('Lose','Grid',1,'OnActionDown','','GameOver','','','',''), @('Talk','Lab',1,'OnActionDown','','ShowDialogue','','Note','','')
+    ,@('Hold','Lab',1,'OnActionDown','','Pause','','','','')
+)
+$saveConds = @(
+    @('Back','Choice','EQ','Back'), @('Again','Choice','EQ','Again'), @('Store','Choice','EQ','Store'), @('Hit','Action','EQ','Fire')
+    @('Score','Action','EQ','Jump'), @('Load','Action','EQ','MoveLeft'), @('Drop','Action','EQ','MoveRight'), @('Has','Saved.Slot1','EQ',$true)
+    @('None','Saved.Slot1','EQ',$false), @('Done','Action','EQ','MoveDown'), @('Walk','Action','EQ','Go'), @('Warp','Action','EQ','Warp')
+    @('Inside','Mouse.InView','EQ',$true), @('Outside','Mouse.InView','EQ',$false), @('Shout','Action','EQ','Shout'), @('Lose','Action','EQ','Confirm')
+    @('Talk','Action','EQ','Talk'), @('Hold','Action','EQ','Hold')
+)
+Set-Lab @(@('Hero','Lab','','','',$true,'Hero',3,5,0), @('Rock','Lab','','','',$true,'Rock',10,5,0), @('Gem','Lab','','','',$true,'Gem',6,5,0)) @(
+    @('Hero','Sprite','SpriteID','Box'), @('Hero','Health','HP',5)) $saveVars $saveRules $saveConds
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 23' 'stage 10 rules validate'
+# The real pointer is wherever it is; the tests place it.
+Set-Mouse 50 50 $false
+$null = Invoke-With PlayScene 'Lab'
+Assert-Equal "$(Get-Var Starts)|$(Get-Var Gold)|$(Get-Var Ticks)|$(Invoke-Macro SheetGuarded)" '1|5|0|True' 'Lab starts; it reads the mouse, so the sheet is protected'
+
+# Pause: the world stops, OnPause opens the menu, the dialogue works.
+$null = Invoke-With StepScene 3
+Press Pause
+Assert-Equal "$(Get-Var Ticks)|$(Invoke-Macro IsPaused)|$(Get-Message)" '3|True|一時停止' 'Pause stops the world'
+Assert-Equal (Get-Dialogue) 'Menu|Gold 5 hero|▶ 戻る|    セーブ|    やり直す（3）' 'OnPause opens the menu, the values inserted'
+$null = Invoke-With StepScene 5
+Assert-Equal (Get-Var Ticks) 3 'nothing moves while paused'
+Press Pause
+Assert-Equal "$(Get-Var Ticks)|$(Invoke-Macro IsPaused)|$(Get-Dialogue)|$(Get-Message)" '4|False||プレイ中' 'the Pause key again resumes and closes the menu'
+Press Pause
+Press Confirm
+Assert-Equal "$(Get-Var Ticks)|$(Invoke-Macro IsPaused)|$(Get-Dialogue)" '5|False|' 'the menu resumes'
+Press Pause
+Press MoveDown
+Press MoveDown
+Assert-Equal (Get-Dialogue) 'Menu|Gold 5 hero|    戻る|    セーブ|▶ やり直す（5）' 'the cursor moves while paused'
+Press Confirm
+Assert-Equal "$(Get-Var Ticks)|$(Get-Var Starts)|$(Invoke-Macro IsPaused)|$(Get-LastLog)" '1|1|False|Lab|Retry' 'the menu retries'
+
+# Save from the menu, change the world, load it back.
+Press Fire
+Assert-Equal "$(Get-Var Gold)|$(Get-Pos Hero)|$(Get-Actor Hero HP)|$(Get-Own Hero Mine)|$(Invoke-With HasActor Gem)|$(Get-Flag Rang)|$(Get-Var Ticks)" '6|4|5|3|7|False|True|3' 'Fire changes the world'
+Press Pause
+Press MoveDown
+Press Confirm
+$bell = [double](Invoke-With SceneTimer Bell)
+if ($bell -le 0 -or $bell -ge 500) { throw "the timer is running: $bell" }
+$sceneRow = (Get-SaveRow 1) -split '\|'
+Assert-Equal "$(Invoke-Macro IsPaused)|$(Get-Dialogue)|$($sceneRow[0..2] -join '|')" 'True||Slot1|Scene|Lab' 'SaveGame writes SaveData; still paused'
+if ($sceneRow[3] -notmatch '^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d$') { throw "the save time: $($sceneRow[3])" }
+Press Pause
+Assert-Equal "$(Get-Var Ticks)|$(Get-Var Seen)" '4|True' 'Saved.Slot1 after SaveGame'
+Press Fire
+Press Warp
+Assert-Equal "$(Get-Var Gold)|$(Get-Pos Hero)" '7|7|2' 'changed after the save'
+Press MoveLeft
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Starts)|$(Get-Var Ticks)|$(Get-Pos Hero)|$(Get-Actor Hero HP)|$(Get-Own Hero Mine)|$(Invoke-With HasActor Gem)|$(Get-Flag Rang)" '6|1|4|4|5|3|7|False|True' 'LoadGame, without OnStart'
+Assert-Equal "$(Invoke-With SceneTimer Bell)|$(Get-LastLog)" "$($bell - 20)|Lab|LoadGame" 'the timer goes on from the save'
+Press Fire
+$null = Invoke-Macro Retry
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Ticks)|$(Get-Pos Hero)|$(Invoke-With SceneTimer Bell)" "6|3|4|5|$bell" 'Retry after a load loads the slot again'
+
+# Persistent: kept through Retry, written when the run ends, read at the next Play.
+Press Jump
+Assert-Equal (Get-Var Best) 10 'a Persistent variable'
+$null = Invoke-Macro Retry
+Assert-Equal (Get-Var Best) 10 'Retry keeps a Persistent value'
+$null = Invoke-Macro StopGame
+Assert-Equal "$(Get-SaveRow 1)|$(Invoke-Macro SheetGuarded)" '|Persistent|Best|10|False' 'the value on SaveData; Stop unprotects the sheet'
+$null = Invoke-With PlayScene 'Lab'
+Assert-Equal "$(Get-Var Best)|$(Get-Var Gold)|$(Get-Var Starts)" '10|5|1' 'Play reads Persistent values from SaveData'
+Press MoveLeft
+Assert-Equal "$(Get-Var Gold)|$(Get-Var Name)|$(Get-Pos Hero)|$(Get-Own Hero Mine)|$(Get-Actor Hero HP)|$(Get-Flag Rang)|$(Get-Var Best)|$(Invoke-With HasActor Gem)" '6|hero|4|5|7|3|True|10|False' 'a save read back from the sheet'
+Press MoveRight
+Assert-Equal "$(Get-Var Seen)|$($saveTable.ListRows.Count)" 'False|1' 'DeleteSave leaves the Persistent row'
+Press MoveLeft
+Assert-Equal "$(Get-Status)|$(Get-Scene)" '警告：セーブ Slot1 がないのでロードしません|Lab' 'loading a missing slot only warns'
+
+# The mouse, injected in world coordinates.
+Set-Mouse 10 5 $false
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Invoke-Macro MouseState)|$(Get-Var Over)" '10|5|True|False|True' 'the pointer over the view'
+Set-Mouse 10.2 5.3 $true
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var Taps)|$(Get-Var Pokes)|$(Get-Var Shouts)" '1|1|1' 'a click on the rock; MouseLeft is a key too'
+$null = Invoke-With StepScene 3
+Assert-Equal "$(Get-Var Taps)|$(Get-Var Shouts)" '1|1' 'held, it clicks once'
+Set-Mouse 3 5 $false
+$null = Invoke-With StepScene 1
+Set-Mouse 3 5 $true
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Get-Var Taps)|$(Get-Var Pokes)" '2|1' 'a click beside the rock'
+Set-Mouse 50 5 $true
+$null = Invoke-With StepScene 1
+Assert-Equal "$(Invoke-Macro MouseState)|$(Get-Var Over)|$(Get-Var Taps)" '3|5|False|False|False|2' 'off the view: no click, the last cell stays'
+Set-Mouse 8 9 $false
+Press Go
+Assert-Equal (Get-Pos Hero) '8|9' 'MoveTo the cell under the mouse'
+Press Warp
+Assert-Equal (Get-Pos Hero) '6|2' 'MoveTo a Number variable'
+Press Pause
+Set-Mouse 10 5 $true
+$null = Invoke-With StepScene 2
+Set-Mouse 10 5 $false
+Press Pause
+Assert-Equal "$(Get-Var Taps)|$(Get-Var Shouts)|$(Invoke-Macro IsPaused)" '2|2|False' 'no click while paused'
+$pane = $null
+try { $pane = $excel.ActiveWindow.ActivePane } catch { }
+if ($pane) {
+    $shape = Get-Shape 'Actor_Hero'
+    $px = [double]$pane.PointsToScreenPixelsX($shape.Left + $shape.Width / 2)
+    $py = [double]$pane.PointsToScreenPixelsY($shape.Top + $shape.Height / 2)
+    Assert-Equal (Invoke-With2 CellAtPixel $px $py) '6|2' 'screen pixels to the cell'
+} else { Write-Output 'CellAtPixel skipped: no window' }
+Assert-Equal (Invoke-With2 CellAtPixel -100000 -100000) '' 'a pixel off the view'
+$null = Invoke-Macro ClearInjectedMouse
+
+# The Pause key waits while a dialogue of the world is open; the Pause action pauses.
+Press Talk
+Press Pause
+Assert-Equal "$(Invoke-Macro IsPaused)|$(Get-Dialogue)" 'False||メモ  ▼' 'no pause over a dialogue of the world'
+Press Confirm
+Press Hold
+Assert-Equal "$(Invoke-Macro IsPaused)|$(((Get-Dialogue) -split '\|')[0])|$(Get-Message)" 'True|Menu|一時停止' 'the Pause action'
+Press Pause
+Assert-Equal "$(Invoke-Macro IsPaused)|$(Get-Dialogue)" 'False|' 'and the key resumes'
+
+# Win to a scene, GameOver to play again, both on Confirm.
+Press MoveDown
+Assert-Equal "$(Get-LastLog)|$(Get-Message)" "Lab|Win|クリア！`nEnter：次へ" 'Win names the next scene'
+Press Confirm
+Assert-Equal "$(Get-Scene)|$(Get-Var Gold)|$(Invoke-Macro MessageText)|$(Invoke-Macro SheetGuarded)" 'Grid|6|プレイ中|False' 'Confirm goes on with the Game variables'
+Set-Held @('Confirm')
+$null = Invoke-With StepScene 1
+$null = Invoke-With StepScene 3
+Assert-Equal "$(Get-LastLog)|$(Invoke-Macro MessageText)|$(Get-Scene)" "Grid|GameOver|ゲームオーバー`nEnter：やり直す|Grid" 'a Confirm held at the end does not go on'
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-With StepScene 1
+Press Confirm
+Assert-Equal "$(Get-Scene)|$(Invoke-Macro MessageText)|$(Get-Var Gold)" 'Grid|プレイ中|6' 'Confirm plays it again'
+$null = Invoke-Macro StopGame
+
+# What the loader refuses.
+Assert-RuleRejected 3 5 'Hero' 'OnPause with a Source'
+Assert-RuleRejected 4 7 'Hero' 'Resume with a Target'
+Assert-RuleRejected 6 8 'x' 'SaveGame with a Value'
+Assert-RuleRejected 19 7 'Nowhere' 'Win to an unknown scene'
+Assert-RuleRejected 20 9 'Mouse.Z' 'an unknown place'
+Assert-RuleRejected 21 9 'Var.Name' 'a Text variable as a place'
+Assert-RuleRejected 1 9 'Mouse.X' 'a place outside MoveTo and Spawn'
+$textCell = $lineTable.DataBodyRange.Cells.Item(1, 3).Address(0,0)
+Test-Cell UI $textCell '{Var.Nope}' 'an unknown variable in a line'
+Test-Cell UI $textCell 'Gold {Var.Gold' 'an unclosed insertion'
+Test-Cell UI $textCell '{Var.Mine}' 'an Actor variable in a line'
+Test-Cell UI ($choiceTable.DataBodyRange.Cells.Item(1, 4).Address(0,0)) '{Var.Nope}' 'an unknown variable in a choice'
+Assert-Valid 'シーン 2 ・オブジェクト 3 ・ルール 23' 'restored'
+
+Set-Lab @() @() @() @() @()
+foreach ($t in @($lineTable, $choiceTable, $saveTable)) { Clear-TableRows $t }
+$null = Invoke-With SetManualClock $false
+$homeTab.Activate()
+Write-Output 'Stage 10 tests passed'

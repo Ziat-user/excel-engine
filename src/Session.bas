@@ -7,6 +7,12 @@ Public sceneNow As String, sceneMode As String
 Private started As Date, startedClock As Double, origin As String
 ' Counts runs, so work spread over DoEvents can tell that a Retry began a new one.
 Public RunSerial As Long
+' Paused by the Pause key or action; awaiting is the time after Win or GameOver, when Confirm
+' goes on to afterEnd (a SceneID) or plays the scene again (docs/段階10計画.md 2 and 3).
+Public paused As Boolean, awaiting As Boolean
+Private afterEnd As String
+' The slot this scene was loaded from: Retry loads it again. Nothing after Play or LoadScene.
+Private loadedRows As Collection
 
 Public Function GameSheet() As Worksheet
     Set GameSheet = ThisWorkbook.Worksheets("Game")
@@ -40,6 +46,8 @@ Public Sub PlayScene(ByVal sceneID As String)
     End If
     LoadProject
     Require Scenes.Exists(sceneID), "Settings の SceneSettings に " & sceneID & " がありません"
+    ' Saves and Persistent values as the SaveData sheet holds them now.
+    OpenStore
     sceneNow = sceneID
     sceneMode = Scenes(sceneID)("Mode")
     PrepareScreen sceneID
@@ -55,17 +63,26 @@ problem:
 End Sub
 
 ' Build the world from the loaded definitions and draw its first frame. how is "Play",
-' "LoadScene" or "Retry" (docs/v2段階5計画.md section 6.2).
-Private Sub BeginRun(ByVal how As String)
+' "LoadScene" or "Retry" (docs/v2段階5計画.md section 6.2), or "Load" with the rows of a slot:
+' those are written over the new world, and OnStart does not run (docs/段階10計画.md 4.3).
+Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Optional ByVal sameSeed As Boolean)
     RunSerial = RunSerial + 1
+    paused = False
+    awaiting = False
+    If how = "Load" Then
+        Set loadedRows = rows
+    ElseIf how <> "Retry" Then
+        Set loadedRows = Nothing
+    End If
     PrepareClock sceneNow
     PrepareInput sceneNow
     ' A key kept down through a LoadScene is not pressed again in the new scene.
     If how = "LoadScene" Then CarryHeldKeys
     ' A Retry replays the run it retries, random numbers included.
-    If how <> "Retry" Or RunSeed = 0 Then RunSeed = SeedFor(sceneNow)
+    If (how <> "Retry" And Not sameSeed) Or RunSeed = 0 Then RunSeed = SeedFor(sceneNow)
     ResetWorld sceneNow
     ResetScripts sceneNow, how
+    If how = "Load" Then ApplySaved rows
     CreateActorShapes
     StepCount = 0
     ShowMessage "プレイ中"
@@ -73,13 +90,14 @@ Private Sub BeginRun(ByVal how As String)
     ResetShake
     ResetEffects
     ResetCamera sceneNow
-    FireStart
+    If how <> "Load" Then FireStart
     If sceneMode = "Turn" Then SenseTurnContacts
     SnapCamera
     RenderFrame
     playing = True
     started = Now
     startedClock = ClockSeconds()
+    GuardSheet sceneNow
     UpdateKeySuppression
     ' OnStart can already end the game. Its LoadScene waits for the end of the first step.
     If Len(GameResult) > 0 Then FinishRun
@@ -116,15 +134,105 @@ Public Sub ChangeScene(ByVal sceneID As String)
 End Sub
 
 ' Win or GameOver: record the run and stay on the Game sheet with its last frame. Retry
-' starts again.
+' starts again; so does Confirm, or it goes on to the scene Win or GameOver named.
 Public Sub FinishRun()
-    Dim result As String
+    Dim result As String, nextScene As String, message As String, key As String
     result = GameResult
+    nextScene = ResultNext
     RenderFrame
     EndRun result
     ' Only the BGM: an SE played in the last step plays out. Stop closes the rest.
     StopMusic
-    If result = "Win" Then ShowMessage "クリア！" Else ShowMessage "ゲームオーバー"
+    If result = "Win" Then message = "クリア！" Else message = "ゲームオーバー"
+    key = ConfirmKey(sceneNow)
+    If Len(key) > 0 Then
+        afterEnd = nextScene
+        awaiting = True
+        message = message & vbLf & key & "：" & IIf(Len(nextScene) > 0, "次へ", "やり直す")
+        ' A Confirm still held from the game is not the press that goes on.
+        CarryHeldKeys
+        UpdateKeySuppression
+        StartClock
+    End If
+    ShowMessage message
+End Sub
+
+' The first key the scene binds to Confirm, as shown to the player; "" when none.
+Private Function ConfirmKey(ByVal sceneID As String) As String
+    Dim key As Variant
+    If Not KeyBindings.Exists(sceneID) Then Exit Function
+    For Each key In KeyBindings(sceneID).Keys
+        If KeyBindings(sceneID)(key) = "Confirm" Then
+            If key = "MouseLeft" Then ConfirmKey = "クリック" Else ConfirmKey = CStr(key)
+            Exit Function
+        End If
+    Next
+End Function
+
+' Confirm after Win or GameOver.
+Public Sub ContinueAfterEnd()
+    awaiting = False
+    ' A scene gone from the tables meanwhile (a reload) is no place to go: play this one again.
+    If Len(afterEnd) > 0 And Scenes.Exists(afterEnd) Then
+        sceneNow = afterEnd
+        sceneMode = Scenes(sceneNow)("Mode")
+        PrepareScreen sceneNow
+        BeginRun "LoadScene"
+    Else
+        PrepareScreen sceneNow
+        BeginAgain
+    End If
+    StartClock
+End Sub
+
+' The Retry action, at the end of a step.
+Public Sub RestartScene()
+    EndRun "Retry"
+    PrepareScreen sceneNow
+    BeginAgain
+    StartClock
+End Sub
+
+' A scene loaded from a slot is loaded again, with the same seed; any other starts as entered.
+Private Sub BeginAgain()
+    If loadedRows Is Nothing Then BeginRun "Retry" Else BeginRun "Load", loadedRows, True
+End Sub
+
+' LoadGame at the end of a step. A slot that is gone, or whose scene is, only warns.
+Public Sub LoadSlot(ByVal slot As String)
+    Dim rows As Collection, item As Variant, target As String
+    PendingLoad = ""
+    Set rows = SlotRows(slot)
+    If rows Is Nothing Then
+        ShowStatus "警告：セーブ " & slot & " がないのでロードしません"
+        Exit Sub
+    End If
+    For Each item In rows
+        If item(0) = "Scene" Then target = item(1)
+    Next
+    If Not Scenes.Exists(target) Then
+        ShowStatus "警告：セーブ " & slot & " のシーン " & target & " がないのでロードしません"
+        Exit Sub
+    End If
+    EndRun "LoadGame"
+    sceneNow = target
+    sceneMode = Scenes(target)("Mode")
+    PrepareScreen target
+    BeginRun "Load", rows
+    StartClock
+End Sub
+
+' The Pause key or action: the world stops and OnPause may open a menu.
+Public Sub EnterPause()
+    paused = True
+    ShowMessage "一時停止"
+    FirePause
+End Sub
+
+Public Sub LeavePause()
+    paused = False
+    CloseDialogue
+    ShowMessage "プレイ中"
 End Sub
 
 ' Close the current run and record it. Safe to call when nothing is playing.
@@ -132,8 +240,12 @@ Private Sub EndRun(ByVal result As String)
     CancelClock
     ReleaseKeys
     ResetInputState
+    awaiting = False
+    paused = False
     If Not playing Then Exit Sub
     playing = False
+    ' Persistent values changed in this run go to SaveData.
+    FlushKept
     With AppendRow(TableOf("Debug", "PlayLog", "StartedAt SceneID Result Steps Seconds"))
         .Cells(1, 1).Value2 = CDbl(started)
         .Cells(1, 1).NumberFormat = "yyyy/mm/dd hh:mm:ss"
@@ -157,6 +269,7 @@ Public Sub StopGame()
     On Error GoTo problem
     EndRun "Stop"
     CloseAudio
+    ReleaseSheet
     ReturnToEditor
     Exit Sub
 problem:
@@ -183,7 +296,7 @@ Public Sub Retry()
     If Not ActiveSheet Is GameSheet() Then Exit Sub
     EndRun "Retry"
     PrepareScreen sceneNow
-    BeginRun "Retry"
+    BeginAgain
     StartClock
     Exit Sub
 problem:
@@ -197,6 +310,7 @@ Public Sub LeaveGame()
     If launching Then Exit Sub
     EndRun "Stop"
     CloseAudio
+    ReleaseSheet
     Exit Sub
 problem:
     reason = Err.Description
@@ -215,15 +329,15 @@ End Sub
 ' event; coming back to a window on Game resumes it.
 Public Sub WindowChanged()
     On Error Resume Next
-    If Not playing Then Exit Sub
+    If Not playing And Not awaiting Then Exit Sub
     If ActiveSheet Is GameSheet() Then ResumeGame Else PauseGame
 End Sub
 
 Public Sub ResumeGame()
     On Error GoTo problem
-    If Not playing Then Exit Sub
+    If Not playing And Not awaiting Then Exit Sub
     UpdateKeySuppression
-    ResumeAudio
+    If playing Then ResumeAudio
     StartClock
     Exit Sub
 problem:
@@ -238,6 +352,7 @@ Public Sub Fail(ByVal reason As String)
     EndRun "Error"
     playing = False
     CloseAudio
+    ReleaseSheet
     ReportError reason
 End Sub
 

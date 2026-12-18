@@ -19,6 +19,7 @@ Public HudSlots As Object          ' SceneID -> Collection of rows
 Public DialogueLines As Object     ' LineID -> row
 Public DialogueChoices As Object   ' LineID -> Collection of rows
 Public KeyBindings As Object       ' SceneID -> Dictionary(Key -> Action)
+Public MouseScenes As Object       ' SceneID -> True when it reads the mouse (docs/段階10計画.md 6.3)
 Public Rules As Object             ' RuleID -> Collection of rows in Order order
 Public RuleConditions As Object    ' RuleID -> Collection of rows
 Public ScenePools As Object        ' SceneID -> Dictionary(PrefabID -> PoolSize) for prefabs its rules spawn
@@ -33,10 +34,10 @@ Public Const CameraModes As String = "Fixed|Follow"
 Public Const ShapeKinds As String = "Rect|RoundedRect|Oval|Triangle"
 Public Const AudioKinds As String = "BGM|SE"
 Public Const VariableTypes As String = "Number|Text|Bool"
-Public Const Scopes As String = "Game|Scene|Actor"
+Public Const Scopes As String = "Game|Scene|Actor|Persistent"
 Public Const Operators As String = "EQ|NE|LT|LE|GT|GE"
-Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy|OnAnimEnd"
-Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|SetVolume|FadeBGM|PlayAnim|PlayAnimOnce|SetSprite|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|CameraShake|SetCameraTarget|FadeOut|FadeIn|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver"
+Public Const RuleEvents As String = "OnStart|OnAfterUpdate|OnTurn|OnActionDown|OnActionHeld|OnActionUp|OnCollisionEnter|OnCollisionExit|OnTriggerEnter|OnTriggerExit|OnTileEnter|OnTileExit|OnInteract|OnChoice|OnTimer|OnDestroy|OnAnimEnd|OnPause|OnClick"
+Public Const RuleActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|ClampVariable|RandomInt|SetFlag|ClearFlag|SetVelocity|AddVelocity|Launch|Aim|MoveTo|Jump|Spawn|Destroy|SetActive|Damage|Heal|PlaySE|PlayBGM|StopBGM|SetVolume|FadeBGM|PlayAnim|PlayAnimOnce|SetSprite|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|CameraShake|SetCameraTarget|FadeOut|FadeIn|ShowText|ShowDialogue|SetTimer|CancelTimer|LoadScene|Win|GameOver|Pause|Resume|Retry|SaveGame|LoadGame|DeleteSave"
 ' Stage 1 measured 50 FPS with 64 colliding bodies and 36 FPS with 128 (docs/v2実装計画.md 4.4).
 Public Const MaxObjectsPerScene As Long = 128
 Private Const MaxViewW As Long = 64
@@ -53,12 +54,12 @@ Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump|Launch|Ai
 Private Const SpawnedActions As String = "SetVelocity|AddVelocity|Launch|Aim|SetSprite|PlayAnim|PlayAnimOnce|Blink|SetAngle|SetOpacity|SetScale|PopText|Burst|SetCameraTarget"
 Private Const VarValueActions As String = "SetVariable|AddVariable|MulVariable|DivVariable|Damage|Heal|Jump|SetTimer|ShowText|PopText"
 ' Condition references that are numbers.
-Private Const NumberRefs As String = "Self.HP|Other.HP|Self.MaxHP|Other.MaxHP|Self.X|Self.Y|Self.VX|Self.VY|Other.X|Other.Y|Other.VX|Other.VY|Random"
+Private Const NumberRefs As String = "Self.HP|Other.HP|Self.MaxHP|Other.MaxHP|Self.X|Self.Y|Self.VX|Self.VY|Other.X|Other.Y|Other.VX|Other.VY|Random|Mouse.X|Mouse.Y"
 ' Every Left a condition may name; the last three take a name after the dot.
 ' Controllers that step on the grid of a Turn scene.
 Private Const GridControls As String = "GridTurn|Wander|Seek"
-Private Const BoolRefs As String = "Self.Grounded|Self.Invincible|Other.Invincible"
-Public Const ConditionRefs As String = "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|Anim|" & BoolRefs & "|" & NumberRefs & "|Var.|Other.Var.|Flag.|Count.|Timer.|Self.Timer."
+Private Const BoolRefs As String = "Self.Grounded|Self.Invincible|Other.Invincible|Mouse.InView"
+Public Const ConditionRefs As String = "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|Anim|" & BoolRefs & "|" & NumberRefs & "|Var.|Other.Var.|Flag.|Count.|Timer.|Self.Timer.|Saved."
 Private objectCounts As Object     ' SceneID -> objects placed in it
 
 Public Sub LoadProject()
@@ -663,6 +664,7 @@ Private Sub LoadDialogues()
         RequireAt Not DialogueLines.Exists(id), row, "LineID", "LineID が重複しています"
         TextField row, "Speaker"
         TextField row, "Text", True
+        CheckInsertions row, "Text"
         IdField row, "NextID", False
         DialogueLines.Add id, row
     Next
@@ -679,6 +681,7 @@ Private Sub LoadDialogues()
         IdField row, "ChoiceID"
         ClaimID choiceIDs, row, "ChoiceID"
         TextField row, "Label", True
+        CheckInsertions row, "Label"
         If Not IsEmpty(row("NextID")) Then RequireAt DialogueLines.Exists(IdField(row, "NextID")), row, "NextID", "UI の Dialogues にない LineID です"
         If Not groups.Exists(id) Then groups.Add id, Dict()
         RequireAt Not groups(id).Exists(row("Order")), row, "Order", "同じ LineID の Order が重複しています"
@@ -693,13 +696,28 @@ Private Sub LoadDialogues()
     Next
 End Sub
 
+' {Var.<name>} in a dialogue's text shows the variable's value when drawn (docs/段階10計画.md 2.3).
+Private Sub CheckInsertions(ByVal row As Object, ByVal column As String)
+    Dim text As String, at As Long, shut As Long, name As String
+    text = CStr(row(column))
+    at = InStr(text, "{Var.")
+    Do While at > 0
+        shut = InStr(at, text, "}")
+        RequireAt shut > 0, row, column, "{Var. の後を } で閉じてください（{Var.<変数名>}）"
+        name = Mid$(text, at + 5, shut - at - 5)
+        RequireAt Variables.Exists(name), row, column, name & " は Variables の GameVariables に宣言されていない変数です"
+        RequireAt Variables(name)("Scope") <> "Actor", row, column, "Scope が Actor の変数は個体ごとの値なので、会話には差し込めません"
+        at = InStr(shut, text, "{Var.")
+    Loop
+End Sub
+
 Private Sub LoadBindings()
     Dim row As Object, id As String
     Set KeyBindings = Dict()
     For Each row In RowsOf("Input", "Bindings", "SceneID Action Key")
         id = SceneOf(row)
         IdField row, "Action"
-        RequireAt KeyCode(row("Key")) > 0, row, "Key", "Key は Left / Right / Up / Down / Space / Enter / Shift / Ctrl / Escape / Tab、英大文字 1 字、数字 1 字のいずれかです"
+        RequireAt KeyCode(row("Key")) > 0, row, "Key", "Key は Left / Right / Up / Down / Space / Enter / Shift / Ctrl / Escape / Tab / MouseLeft、英大文字 1 字、数字 1 字のいずれかです"
         ' A digit typed into the cell is a number; keep it as its key name.
         TextField row, "Key"
         If Not KeyBindings.Exists(id) Then KeyBindings.Add id, Dict()
@@ -725,10 +743,11 @@ Private Sub LoadRules()
         RequireAt Not IsOneOf(row("Event"), TileEvents) Or Not IsEmpty(row("Source")), row, "Source", row("Event") & " のルールには Source（タイルに触れる個体の Tag）が必要です"
         RequireAt row("Event") <> "OnAnimEnd" Or Not IsEmpty(row("Source")), row, "Source", "OnAnimEnd のルールには Source（アニメーションを終えた個体の Tag）が必要です"
         RequireAt row("Event") <> "OnChoice" Or IsEmpty(row("Source")), row, "Source", "OnChoice はシーン全体のルールなので Source を空欄にしてください"
+        RequireAt row("Event") <> "OnPause" Or IsEmpty(row("Source")), row, "Source", "OnPause はシーン全体のルールなので Source を空欄にしてください"
         ChoiceField row, "Action", RuleActions
         If mode = "Turn" Then RequireAt Not IsOneOf(row("Action"), PhysicsActions), row, "Action", "Turn のシーンでは物理が動かないので " & row("Action") & " は使えません"
-        RequireAt IsEmpty(row("X")) Or VarType(row("X")) = vbDouble, row, "X", "X は数値か空欄です"
-        RequireAt IsEmpty(row("Y")) Or VarType(row("Y")) = vbDouble, row, "Y", "Y は数値か空欄です"
+        CheckPlace row, "X"
+        CheckPlace row, "Y"
         CheckRuleArguments row
         If groups.Exists(id) Then
             Set first = groups(id).Items()(0)
@@ -768,6 +787,42 @@ Private Sub LoadRules()
         RuleConditions(id).Add row
     Next
     CountPools
+    FindMouseScenes
+End Sub
+
+' X and Y are numbers. MoveTo and Spawn may also take a place from the mouse or a Number
+' variable (docs/段階10計画.md 6.2).
+Private Sub CheckPlace(ByVal row As Object, ByVal column As String)
+    Dim v As Variant
+    v = row(column)
+    If IsEmpty(v) Or VarType(v) = vbDouble Then Exit Sub
+    RequireAt IsOneOf(row("Action"), "MoveTo|Spawn") And VarType(v) = vbString, row, column, column & " は数値か空欄です（MoveTo と Spawn では Mouse.X・Mouse.Y・Var.<変数名> も書けます）"
+    If IsVarRef(v) Then
+        RequireAt RefType(row, column, Not IsEmpty(row("Source"))) = "Number", row, column, column & " に書く変数は Number 型にしてください"
+    Else
+        RequireAt IsOneOf(v, "Mouse.X|Mouse.Y"), row, column, column & " は数値か、Mouse.X・Mouse.Y・Var.<変数名> です"
+    End If
+End Sub
+
+' A scene reads the mouse when MouseLeft is bound, a rule clicks, or a rule reads Mouse.
+Private Sub FindMouseScenes()
+    Dim key As Variant, row As Variant, scene As String
+    Set MouseScenes = Dict()
+    For Each key In KeyBindings.Keys
+        If KeyBindings(key).Exists("MouseLeft") Then MouseScenes(key) = True
+    Next
+    For Each key In Rules.Keys
+        scene = Rules(key)(1)("SceneID")
+        If Rules(key)(1)("Event") = "OnClick" Then MouseScenes(scene) = True
+        For Each row In Rules(key)
+            If Left$(CStr(row("X")), 6) = "Mouse." Or Left$(CStr(row("Y")), 6) = "Mouse." Then MouseScenes(scene) = True
+        Next
+        If RuleConditions.Exists(key) Then
+            For Each row In RuleConditions(key)
+                If Left$(row("Left"), 6) = "Mouse." Then MouseScenes(scene) = True
+            Next
+        End If
+    Next
 End Sub
 
 ' What a condition can see depends on its event, and how it compares on the type of Left.
@@ -821,7 +876,7 @@ End Sub
 Private Function LeftKind(ByVal ref As String) As String
     If IsOneOf(ref, NumberRefs) Or Left$(ref, 6) = "Count." Or Left$(ref, 6) = "Timer." Or Left$(ref, 11) = "Self.Timer." Then
         LeftKind = "Number"
-    ElseIf IsOneOf(ref, BoolRefs) Or Left$(ref, 5) = "Flag." Then
+    ElseIf IsOneOf(ref, BoolRefs) Or Left$(ref, 5) = "Flag." Or Left$(ref, 6) = "Saved." Then
         LeftKind = "Bool"
     ElseIf Left$(ref, 4) = "Var." Then
         LeftKind = Variables(Mid$(ref, 5))("Type")
@@ -849,8 +904,9 @@ Private Sub CheckRuleArguments(ByVal row As Object)
     End If
     ' GridTurn bodies stand on cell centers.
     If Scenes(row("SceneID"))("Mode") = "Turn" And (act = "MoveTo" Or act = "Spawn") Then
-        RequireAt IsEmpty(row("X")) Or row("X") = Int(Nz0(row("X"))), row, "X", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
-        RequireAt IsEmpty(row("Y")) Or row("Y") = Int(Nz0(row("Y"))), row, "Y", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
+        ' A place read from the mouse or a variable is rounded to a cell when used.
+        If VarType(row("X")) <> vbString Then RequireAt IsEmpty(row("X")) Or row("X") = Int(Nz0(row("X"))), row, "X", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
+        If VarType(row("Y")) <> vbString Then RequireAt IsEmpty(row("Y")) Or row("Y") = Int(Nz0(row("Y"))), row, "Y", "Turn のシーンでは座標をマスの中心（整数）で指定してください"
     End If
     Select Case act
         Case "SetVariable", "AddVariable", "MulVariable", "DivVariable", "ClampVariable", "RandomInt"
@@ -983,6 +1039,15 @@ Private Sub CheckRuleArguments(ByVal row As Object)
             RequireAt Scenes.Exists(IdField(row, "Target")), row, "Target", "Settings の SceneSettings にない SceneID です"
         Case "StopBGM"
             RequireAt IsEmpty(row("Target")), row, "Target", "StopBGM の Target は空欄です"
+        Case "Pause", "Resume", "Retry"
+            RequireAt IsEmpty(row("Target")), row, "Target", act & " の Target は空欄です"
+            RequireAt IsEmpty(v), row, "Value", act & " の Value は空欄です"
+        Case "SaveGame", "LoadGame", "DeleteSave"
+            IdField row, "Target"
+            RequireAt IsEmpty(v), row, "Value", act & " の Value は空欄です（スロット名は Target に書きます）"
+        Case "Win", "GameOver"
+            ' The scene Confirm goes on to after the end; blank retries.
+            If Not IsEmpty(row("Target")) Then RequireAt Scenes.Exists(IdField(row, "Target")), row, "Target", "Settings の SceneSettings にない SceneID です（空欄なら Confirm でやり直します）"
         Case "ShowDialogue"
             RequireAt IsEmpty(row("Target")), row, "Target", "ShowDialogue の Target は空欄です（LineID は Value に書きます）"
             RequireAt DialogueLines.Exists(IdField(row, "Value")), row, "Value", "UI の Dialogues にない LineID です"
@@ -1137,6 +1202,10 @@ Private Sub CheckLeft(ByVal row As Object)
     v = row("Left")
     RequireAt VarType(v) = vbString, row, "Left", "Left に参照名を指定してください"
     If IsOneOf(v, "Self.Tag|Other.Tag|Action|Timer|Choice|Side|TileTag|Anim|" & BoolRefs & "|" & NumberRefs) Then Exit Sub
+    If Left$(v, 6) = "Saved." Then
+        RequireAt IsIdentifier(Mid$(v, 7)), row, "Left", "Saved. の後にスロット名を指定してください"
+        Exit Sub
+    End If
     If Left$(v, 4) = "Var." Then
         RequireAt Variables.Exists(Mid$(v, 5)), row, "Left", Mid$(v, 5) & " は Variables の GameVariables に宣言されていない変数です"
     ElseIf Left$(v, 10) = "Other.Var." Then
@@ -1151,7 +1220,7 @@ Private Sub CheckLeft(ByVal row As Object)
     ElseIf Left$(v, 6) = "Count." Then
         RequireAt IsIdentifier(Mid$(v, 7)), row, "Left", "Count. の後に Tag を指定してください"
     Else
-        RequireAt False, row, "Left", "Left は Self.Tag / Self.HP / Self.MaxHP / Self.X / Self.Y / Self.VX / Self.VY / Self.Invincible / Self.Grounded（Grounded 以外は Self を Other にしたものも）/ Var.<変数名> / Other.Var.<変数名> / Flag.<名前> / Count.<Tag> / Timer.<名前> / Self.Timer.<名前> / Action / Timer / Choice / Side / TileTag / Anim / Random のいずれかです"
+        RequireAt False, row, "Left", "Left は Self.Tag / Self.HP / Self.MaxHP / Self.X / Self.Y / Self.VX / Self.VY / Self.Invincible / Self.Grounded（Grounded 以外は Self を Other にしたものも）/ Var.<変数名> / Other.Var.<変数名> / Flag.<名前> / Count.<Tag> / Timer.<名前> / Self.Timer.<名前> / Saved.<スロット名> / Action / Timer / Choice / Side / TileTag / Anim / Random / Mouse.X / Mouse.Y / Mouse.InView のいずれかです"
     End If
 End Sub
 

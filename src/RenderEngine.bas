@@ -57,6 +57,8 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     End If
     On Error GoTo problem
     Application.ScreenUpdating = False
+    ' A scene with the mouse left the sheet protected (GuardSheet).
+    If sh.ProtectContents Or sh.ProtectDrawingObjects Then sh.Unprotect
     ' Every shape but the masters, which keep their pictures across runs.
     For i = sh.Shapes.Count To 1 Step -1
         If Left$(sh.Shapes(i).Name, 7) <> "Master_" Then sh.Shapes(i).Delete
@@ -390,6 +392,8 @@ End Function
 Public Sub RenderFrame()
     Dim i As Long, l As Double, t As Double, seen As Boolean, cx As Double, cy As Double, edgeL As Double, edgeT As Double
     Dim w As Double, h As Double, blink As Double, hw As Double, hh As Double
+    ' A line showing {Var.} values is drawn again when a variable changed.
+    If HudDirty And DialogueOpen() Then DialogueDirty = True
     UpdateHud
     If DialogueDirty Then DrawDialogue
     edgeL = DrawLeft()
@@ -741,15 +745,29 @@ Private Sub DrawDialogue()
     dialogueRows = 3 + n
     sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1)).Interior.Color = ColorCard
     WriteText sh.Cells(dialogueTop, ViewLeft), CStr(line("Speaker"))
-    text = CStr(line("Text"))
+    text = Inserted(CStr(line("Text")))
     ' A line without choices goes on with Confirm.
     If n = 0 Then text = text & "  " & ChrW(&H25BC)
     WriteText sh.Cells(dialogueTop + 1, ViewLeft), text
     For k = 1 To n
         If k = DialogueCursor() Then mark = ChrW(&H25B6) & " " Else mark = "    "
-        WriteText sh.Cells(dialogueTop + 2 + k, ViewLeft), mark & CStr(DialogueChoices(lineID)(k)("Label"))
+        WriteText sh.Cells(dialogueTop + 2 + k, ViewLeft), mark & Inserted(CStr(DialogueChoices(lineID)(k)("Label")))
     Next
 End Sub
+
+' {Var.<name>} replaced by the variable's value now (docs/段階10計画.md 2.3).
+Private Function Inserted(ByVal text As String) As String
+    Dim at As Long, shut As Long, v As Variant, shown As String
+    at = InStr(text, "{Var.")
+    Do While at > 0
+        shut = InStr(at, text, "}")
+        v = VariableValue(Mid$(text, at + 5, shut - at - 5))
+        If VarType(v) = vbBoolean Then shown = IIf(v, "TRUE", "FALSE") Else shown = CStr(v)
+        text = Left$(text, at - 1) & shown & Mid$(text, shut + 1)
+        at = InStr(at + Len(shown), text, "{Var.")
+    Loop
+    Inserted = text
+End Function
 
 ' For tests: the dialogue box as drawn, its rows joined by "|"; "" when closed.
 Public Function DialogueShown() As String
@@ -843,6 +861,61 @@ End Sub
 Public Function MessageText() As String
     If panelColumn = 0 Then Exit Function
     MessageText = CStr(MessageArea().Cells(1, 1).Value2)
+End Function
+
+' --- The mouse ---------------------------------------------------------------------------------
+
+' A scene with the mouse is played on a protected sheet: no cell or shape can be selected,
+' so a click never selects or drags a picture. The engine still draws (UserInterfaceOnly),
+' and the Retry and Stop buttons still run. PrepareScreen takes the protection off again.
+Public Sub GuardSheet(ByVal sceneID As String)
+    Dim sh As Worksheet
+    If Not MouseScenes.Exists(sceneID) Then Exit Sub
+    Set sh = GameSheet()
+    sh.Protect DrawingObjects:=True, Contents:=True, UserInterfaceOnly:=True
+    sh.EnableSelection = -4142
+End Sub
+
+Public Sub ReleaseSheet()
+    Dim sh As Worksheet
+    On Error Resume Next
+    Set sh = GameSheet()
+    If sh.ProtectContents Or sh.ProtectDrawingObjects Then sh.Unprotect
+End Sub
+
+Public Function SheetGuarded() As Boolean
+    SheetGuarded = GameSheet().ProtectContents
+End Function
+
+' The world point under screen pixel (px, py), True when it is over the view. The pane
+' turns sheet points into screen pixels with the zoom and the scroll.
+Public Function ScreenToWorld(ByVal px As Double, ByVal py As Double, ByRef wx As Double, ByRef wy As Double) As Boolean
+    Dim pane As Object, x0 As Double, x1 As Double, y0 As Double, y1 As Double
+    On Error GoTo done
+    If viewW = 0 Or unitX = 0 Then Exit Function
+    Set pane = ActiveWindow.ActivePane
+    x0 = pane.PointsToScreenPixelsX(originX)
+    x1 = pane.PointsToScreenPixelsX(originX + viewW * unitX)
+    y0 = pane.PointsToScreenPixelsY(originY)
+    y1 = pane.PointsToScreenPixelsY(originY + viewH * unitY)
+    If x1 <= x0 Or y1 <= y0 Then Exit Function
+    wx = DrawLeft() + (px - x0) / (x1 - x0) * viewW
+    wy = DrawTop() + (py - y0) / (y1 - y0) * viewH
+    ScreenToWorld = InView(wx, wy)
+done:
+End Function
+
+Public Function InView(ByVal wx As Double, ByVal wy As Double) As Boolean
+    Dim l As Double, t As Double
+    l = DrawLeft()
+    t = DrawTop()
+    InView = wx >= l And wx < l + viewW And wy >= t And wy < t + viewH
+End Function
+
+' For tests: the cell under screen pixel (px, py) as "x|y", or "" off the view.
+Public Function CellAtPixel(ByVal px As Double, ByVal py As Double) As String
+    Dim wx As Double, wy As Double
+    If ScreenToWorld(px, py, wx, wy) Then CellAtPixel = Int(wx + 0.5) & "|" & Int(wy + 0.5)
 End Function
 
 ' Fit the viewport in about 560 x 400 points. Below 12 points a column is narrower than one

@@ -127,12 +127,12 @@ Private Function TableText(ByVal entry As String) As String
         Case "Animation Clips": TableText = "アニメーション。AnimID ごとに FrameIndex 1 から順に、SpriteID の絵を DurationMs ずつ見せて繰り返す（PlayAnimOnce なら 1 回で止まり OnAnimEnd）"
         Case "UI Labels": TableText = "シーンの題（Home のボタン名）と目標の文"
         Case "UI HUD": TableText = "プレイ中に右に出す変数。Slot は 1 からの表示順。MaxVariable を書くとゲージで表示"
-        Case "UI Dialogues": TableText = "会話の台詞。NextID が次の台詞、空なら会話が終わる。Choices に行のある台詞は選択肢を出す"
-        Case "UI Choices": TableText = "台詞の選択肢。Order は並び順。選ぶと NextID の台詞へ進み、OnChoice が発火する（条件 Choice で ChoiceID を見る）"
+        Case "UI Dialogues": TableText = "会話の台詞。NextID が次の台詞、空なら会話が終わる。Choices に行のある台詞は選択肢を出す。Text に {Var.<変数名>} と書くと、表示するときにその変数の値になる（Scope が Actor の変数は不可）"
+        Case "UI Choices": TableText = "台詞の選択肢。Order は並び順。選ぶと NextID の台詞へ進み、OnChoice が発火する（条件 Choice で ChoiceID を見る）。Label にも {Var.<変数名>} を書ける"
         Case "Scripts Rules": TableText = "ルール。同じ RuleID の行が 1 つのルールで、Order（1 からの連番）の順に実行。同じ RuleID の行は SceneID・Event・Source をそろえる。Source は Self になる個体の Tag（空欄ならシーン全体のルール）"
         Case "Scripts Conditions": TableText = "ルールの条件。同じ RuleID の行がすべて成り立つときだけ実行（AND）。行がなければ常に実行。OR は RuleID を分ける"
-        Case "Variables GameVariables": TableText = "変数。Type は Number / Text / Bool。Scope が Game の変数は LoadScene で持ち越し、Scene の変数はシーンに入るたびに Initial に戻る。Actor の変数は個体ごとに 1 つずつ値を持ち、Source のあるルールの Var.<名前> は Self の値を指す（HUD には出せない）"
-        Case "Input Bindings": TableText = "キー割り当て。1 行に 1 キー。操作名（Action）は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait など。キーは Left・Right・Up・Down・Space・Enter・A〜Z・0〜9 など"
+        Case "Variables GameVariables": TableText = "変数。Type は Number / Text / Bool。Scope が Game の変数は LoadScene で持ち越し、Scene の変数はシーンに入るたびに Initial に戻る。Actor の変数は個体ごとに 1 つずつ値を持ち、Source のあるルールの Var.<名前> は Self の値を指す（HUD には出せない）。Persistent の変数は初期値に戻らず、遊び終えても SaveData に残る（ハイスコア）"
+        Case "Input Bindings": TableText = "キー割り当て。1 行に 1 キー。操作名（Action）は MoveLeft・MoveRight・MoveUp・MoveDown・Jump・Fire・Confirm・Wait・Pause（一時停止と再開）など。キーは Left・Right・Up・Down・Space・Enter・Escape・A〜Z・0〜9 と、マウスの左ボタン MouseLeft（ビューの上で押したときだけ）"
     End Select
 End Function
 
@@ -177,6 +177,8 @@ Private Function EventText(ByVal name As String) As String
         Case "OnTimer": EventText = "SetTimer のタイマーが満了したとき。条件の Timer でタイマー名を見る。個体のタイマー（Self.<名前>）は、その個体を Self として起きる"
         Case "OnDestroy": EventText = "Source の個体が消える直前（Destroy、Damage で HP 0、世界の端、寿命）"
         Case "OnAnimEnd": EventText = "Source の個体の PlayAnimOnce のアニメーションが最後のコマまで終わったとき（ステップの初め、ほかのイベントより前）。条件の Anim で AnimID を見る"
+        Case "OnPause": EventText = "一時停止したとき（Pause のキーか命令）。ShowDialogue でメニューを開く。Source は空欄"
+        Case "OnClick": EventText = "ビューの上でマウスの左ボタンを押したとき。Source があれば、押した点が絵に入るその Tag の個体ごとに起きる。会話と一時停止の間は起きない"
     End Select
 End Function
 
@@ -184,7 +186,8 @@ Private Function EventSubjects(ByVal name As String) As String
     Select Case name
         Case "OnCollisionEnter", "OnTriggerEnter", "OnCollisionExit", "OnTriggerExit": EventSubjects = "Self は Source の個体、Other は相手"
         Case "OnInteract": EventSubjects = "Self はぶつかられた個体、Other は動いた個体"
-        Case "OnChoice": EventSubjects = "どちらも使えない"
+        Case "OnChoice", "OnPause": EventSubjects = "どちらも使えない"
+        Case "OnClick": EventSubjects = "Source があれば Self は押された個体。Other は使えない"
         Case Else: EventSubjects = "Source があれば Self はその Tag の個体（1 体ずつ評価）。Other は使えない"
     End Select
 End Function
@@ -215,9 +218,9 @@ Private Function ActionText(ByVal name As String) As Variant
         Case "AddVelocity": ActionText = Array("Self / Other / Spawned", "", "VX, VY", "速度に足す。Realtime だけ")
         Case "Launch": ActionText = Array("Self / Other / Spawned", "", "X が速さ、Y が角度（度。0 が右、90 が下、-90 が上）", "その向きと速さで飛ばす。Realtime だけ")
         Case "Aim": ActionText = Array("Self / Other / Spawned", "狙う Tag", "X が速さ、Y がずらす角度（度）", "その Tag の最も近い個体に向けて飛ばす。いなければ何もしない。Realtime だけ")
-        Case "MoveTo": ActionText = Array("Self / Other", "", "座標", "その座標へ移す。Turn のシーンでは整数")
+        Case "MoveTo": ActionText = Array("Self / Other", "", "座標（Mouse.X・Mouse.Y・Var.<変数名> も書ける）", "その座標へ移す。Turn のシーンでは整数")
         Case "Jump": ActionText = Array("Self", "初速", "", "上へ跳ばせる。Realtime だけ")
-        Case "Spawn": ActionText = Array("PrefabID", "向きへの速さ（空欄ならひな型の VX, VY）", "Self からの相対位置（Source がなければ絶対座標）", "ひな型から個体を出す。ID は <PrefabID>#<番号>。枠がなければ警告だけ")
+        Case "Spawn": ActionText = Array("PrefabID", "向きへの速さ（空欄ならひな型の VX, VY）", "Self からの相対位置（Source がなければ絶対座標。Mouse.X・Mouse.Y・Var.<変数名> は常に絶対座標）", "ひな型から個体を出す。ID は <PrefabID>#<番号>。枠がなければ警告だけ")
         Case "Destroy": ActionText = Array("Self / Other / ObjectID", "", "", "個体を消す（OnDestroy の後）")
         Case "SetActive": ActionText = Array("ObjectID", "TRUE / FALSE", "", "個体を有効・無効にする")
         Case "Damage": ActionText = Array("Self / Other", "減らす HP", "", "Health の HP を減らし、0 以下なら消す")
@@ -245,8 +248,14 @@ Private Function ActionText(ByVal name As String) As Variant
         Case "SetTimer": ActionText = Array("タイマー名（Self.<名前> で Self のタイマー）", "Realtime はミリ秒、Turn はターン数", "", "タイマーを始める。満了で OnTimer")
         Case "CancelTimer": ActionText = Array("タイマー名（Self.<名前> で Self のタイマー）", "", "", "タイマーを止める。動いていなければ何もしない")
         Case "LoadScene": ActionText = Array("SceneID", "", "", "ステップの終わりに別のシーンへ移る（会話が閉じてから）")
-        Case "Win": ActionText = Array("", "", "", "クリアで終わる")
-        Case "GameOver": ActionText = Array("", "", "", "ゲームオーバーで終わる")
+        Case "Win": ActionText = Array("次の SceneID（空欄可）", "", "", "クリアで終わる。Confirm を割り当てたシーンでは、Confirm で Target のシーンへ進む（空欄ならやり直す）")
+        Case "GameOver": ActionText = Array("次の SceneID（空欄可）", "", "", "ゲームオーバーで終わる。Confirm を割り当てたシーンでは、Confirm でやり直す（Target があればそのシーンへ）")
+        Case "Pause": ActionText = Array("", "", "", "ステップの終わりに一時停止する（OnPause が起きる）")
+        Case "Resume": ActionText = Array("", "", "", "ステップの終わりに再開する。一時停止の間に開いた会話は閉じる")
+        Case "Retry": ActionText = Array("", "", "", "ステップの終わりに、今のシーンをやり直す（Retry のボタンと同じ）")
+        Case "SaveGame": ActionText = Array("スロット名", "", "", "今のシーン、Game と Scene の変数、フラグ、タイマー、置いた個体の位置・HP などを SaveData に書く")
+        Case "LoadGame": ActionText = Array("スロット名", "", "", "ステップの終わりに、セーブの状態から始める（OnStart は起きない）。なければ警告だけ")
+        Case "DeleteSave": ActionText = Array("スロット名", "", "", "セーブを消す")
     End Select
 End Function
 
@@ -272,6 +281,9 @@ Private Sub AddConditions()
     AddLine "body", "TileTag", "OnTileEnter・OnTileExit のタイルの Tag"
     AddLine "body", "Anim", "OnAnimEnd で終わった AnimID"
     AddLine "body", "Random", "評価するたびに引く 1〜100 の整数。Random LE 30 で 30%"
+    AddLine "body", "Mouse.X / Mouse.Y", "マウスのあるマスの座標（整数）。ビューの外では、最後にビューの中にいたマス"
+    AddLine "body", "Mouse.InView", "マウスがビューの中にあるか（TRUE / FALSE）"
+    AddLine "body", "Saved.<スロット名>", "そのスロットのセーブがあるか（TRUE / FALSE）"
     AddLine "head", "Op", "意味"
     AddLine "body", "EQ / NE", "等しい / 等しくない"
     AddLine "body", "LT / LE / GT / GE", "より小さい / 以下 / より大きい / 以上"
@@ -314,4 +326,12 @@ Private Sub AddExamples()
     AddLine "body", "追う相手の切り替え", "ボスの登場で SetCameraTarget Boss、倒したら SetCameraTarget Hero"
     AddLine "body", "暗転してから移動", "扉に触れたら FadeOut 300 と SetTimer Go 300、OnTimer（条件 Timer EQ Go）で LoadScene。移った先の OnStart で FadeIn 300"
     AddLine "body", "BGM を消してからボス曲", "FadeBGM 1000（X 0）と SetTimer Boss 1000、OnTimer で PlayBGM BossTheme"
+    AddLine "body", "ポーズメニュー", "Bindings で Pause に Escape。OnPause → ShowDialogue Menu。Menu の選択肢の OnChoice で Resume・Retry・SaveGame Slot1"
+    AddLine "body", "ステータス画面", "Dialogues の Text に「HP {Var.HP} / 所持金 {Var.Gold}」と書き、キーの OnActionDown で ShowDialogue"
+    AddLine "body", "次のステージへ", "ゴールで Win（Target に次の SceneID）。Confirm で次へ進む"
+    AddLine "body", "つづきから", "タイトルのシーンの OnStart → ShowDialogue Title。選択肢「つづきから」の OnChoice（条件 Saved.Slot1 EQ TRUE）→ LoadGame Slot1"
+    AddLine "body", "セーブポイント", "OnTriggerEnter（Source SavePoint）→ SaveGame Slot1、PopText Self セーブしました"
+    AddLine "body", "ハイスコア", "Variables に Best（Number、Persistent）。OnAfterUpdate（条件 Var.Score GT Var.Best）→ SetVariable Best Var.Score"
+    AddLine "body", "マスをクリックして置く", "OnClick（条件 Count.Tower LT 5）→ Spawn Tower（X Mouse.X、Y Mouse.Y）"
+    AddLine "body", "敵をクリックして倒す", "OnClick（Source Enemy）→ Damage Self 1"
 End Sub
