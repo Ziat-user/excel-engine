@@ -46,7 +46,6 @@ Private Const PairEvents As String = "OnCollisionEnter|OnTriggerEnter|OnInteract
 ' Events that need a Source and have no Other: the tiles an actor touches.
 Private Const TileEvents As String = "OnTileEnter|OnTileExit"
 ' Events that happen to one actor, so they need a Source.
-Private Const SourcedEvents As String = "OnTileEnter|OnTileExit|OnAnimEnd"
 ' Physics does not run in Turn scenes (docs/v2段階5計画.md section 5.4).
 Private Const PhysicsActions As String = "SetVelocity|AddVelocity|Jump|Launch|Aim"
 ' Actions whose Value may be Var.<name> (docs/段階7計画.md section 2.1).
@@ -362,6 +361,12 @@ Private Sub LoadSchema()
             If IsOneOf(key, "Body.W|Body.H|Sprite.W|Sprite.H") Then RequireAt row("Min") >= 0.05, row, "Min", key & " の Min は 0.05 以上にしてください"
             ' A bounce above 1 would speed a body up past the stride it was given.
             If key = "Body.Bounce" Then RequireAt row("Max") <= 1, row, "Max", key & " の Max は 1 以下にしてください"
+            ' Opacity is drawn as a transparency of 0 to 1; a negative lead or box would run away.
+            If key = "Sprite.Opacity" Then
+                RequireAt row("Min") >= 0, row, "Min", key & " の Min は 0 以上にしてください"
+                RequireAt row("Max") <= 100, row, "Max", key & " の Max は 100 以下にしてください"
+            End If
+            If IsOneOf(key, "Camera.LeadX|Camera.DeadW|Camera.DeadH") Then RequireAt row("Min") >= 0, row, "Min", key & " の Min は 0 以上にしてください"
         Else
             RequireAt IsEmpty(row("Min")), row, "Min", key & " に Min は指定できません"
             RequireAt IsEmpty(row("Max")), row, "Max", key & " に Max は指定できません"
@@ -889,7 +894,7 @@ Private Sub CheckRuleArguments(ByVal row As Object)
         Case "Blink", "SetAngle", "SetOpacity"
             CheckSubject row, True, contact, True
             RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value は数値です"
-            If act = "Blink" Then RequireAt v > 0, row, "Value", "Blink の Value は 1 以上のミリ秒です"
+            If act = "Blink" Then RequireAt v >= 1 And v <= 60000, row, "Value", "Blink の Value は 1〜60000 のミリ秒です"
             If act = "SetAngle" Then RequireAt Abs(v) <= 3600, row, "Value", "SetAngle の Value は -3600〜3600 の角度（度）です"
             If act = "SetOpacity" Then RequireAt v >= 0 And v <= 100, row, "Value", "SetOpacity の Value は 0〜100 です"
         Case "SetScale"
@@ -919,7 +924,7 @@ Private Sub CheckRuleArguments(ByVal row As Object)
         Case "FadeOut", "FadeIn"
             RequireAt IsEmpty(row("Target")), row, "Target", act & " の Target は空欄です"
             RequireAt VarType(v) = vbDouble, row, "Value", act & " の Value はミリ秒の数値です"
-            RequireAt v > 0 And v <= 60000, row, "Value", act & " の Value は 1〜60000 のミリ秒です"
+            RequireAt v >= 1 And v <= 60000, row, "Value", act & " の Value は 1〜60000 のミリ秒です"
         Case "SetVolume"
             RequireAt AudioClips.Exists(IdField(row, "Target")), row, "Target", "Assets の Audio にない AudioID です"
             RequireAt VarType(v) = vbDouble, row, "Value", "SetVolume の Value は 0〜100 の音量です"
@@ -927,7 +932,7 @@ Private Sub CheckRuleArguments(ByVal row As Object)
         Case "FadeBGM"
             RequireAt IsEmpty(row("Target")), row, "Target", "FadeBGM の Target は空欄です（鳴っている BGM が変わります）"
             RequireAt VarType(v) = vbDouble, row, "Value", "FadeBGM の Value はミリ秒の数値です"
-            RequireAt v > 0 And v <= 60000, row, "Value", "FadeBGM の Value は 1〜60000 のミリ秒です"
+            RequireAt v >= 1 And v <= 60000, row, "Value", "FadeBGM の Value は 1〜60000 のミリ秒です"
             RequireAt IsEmpty(row("X")) Or (Nz0(row("X")) >= 0 And Nz0(row("X")) <= 100), row, "X", "FadeBGM の X は行き先の音量（0〜100）です"
         Case "CameraShake"
             RequireAt VarType(v) = vbDouble, row, "Value", "CameraShake の Value は揺らすミリ秒の数値です"

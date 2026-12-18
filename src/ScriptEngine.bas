@@ -723,6 +723,7 @@ Private Sub Remove(ByVal i As Long)
     Actors(i).Alive = False
     Actors(i).Destroyed = True
     Actors(i).DestroyedAt = StepCount + 1
+    UntrackCamera i
     RefreshChildren i
 End Sub
 

@@ -1,7 +1,8 @@
 Option Explicit
 
 ' BGM and SE through MCI (docs/v2段階5計画.md section 3). Every file opens as type mpegvideo:
-' waveaudio cannot repeat. Each SE opens Voices aliases, ee_se_<AudioID>, then _2 and _3, and
+' waveaudio cannot repeat. Each SE opens Voices aliases, ee_se_<AudioID>, then ee_se2_ and ee_se3_
+' (a suffix could meet another AudioID, Hit_2 beside Hit), and
 ' PlaySE takes them in turn, so the same SE overlaps up to three times (docs/段階9計画.md 7.1);
 ' the BGM has the single alias ee_bgm. Every alias opened is listed here and in the
 ' user's VBA settings, so one left open by a VBA reset is closed at the next open or Play.
@@ -14,7 +15,8 @@ Private bgmNow As String           ' AudioID asked of ee_bgm, "" for none, even 
 Private bgmPaused As Boolean
 Private nextVoice As Object        ' AudioID of an SE -> the voice PlaySE takes next
 Private volumes As Object          ' AudioID -> volume SetVolume gave it, for the rest of the run
-' FadeBGM: the BGM's volume now (0 to 100) moves toward fadeTo by fadeStep a millisecond.
+' The BGM's volume now (0 to 100); FadeBGM moves it toward fadeTo by fadeStep a millisecond.
+' A fade changes only the BGM playing: the clip plays at its own volume when played again.
 Private fading As Boolean, bgmLevel As Double, fadeTo As Double, fadeStep As Double
 
 Private Function Mci(ByVal command As String, Optional ByRef reply As String) As Long
@@ -25,8 +27,7 @@ Private Function Mci(ByVal command As String, Optional ByRef reply As String) As
 End Function
 
 Private Function SeAlias(ByVal audioID As String, Optional ByVal voice As Long = 1) As String
-    SeAlias = "ee_se_" & audioID
-    If voice > 1 Then SeAlias = SeAlias & "_" & voice
+    If voice > 1 Then SeAlias = "ee_se" & voice & "_" & audioID Else SeAlias = "ee_se_" & audioID
 End Function
 
 ' The volume a clip plays at: SetVolume's, or the Audio table's.
@@ -139,8 +140,11 @@ End Sub
 ' FadeBGM: the BGM playing goes to volume over ms; at 0 it stops.
 Public Sub FadeMusic(ByVal ms As Double, ByVal volume As Double)
     If Not enabled Then Exit Sub
+    Dim mode As String
     If Len(bgmNow) = 0 Or Not opened.Exists(BgmAlias) Then Exit Sub
-    If Not fading Then bgmLevel = ClipVolume(bgmNow)
+    ' A BGM that played to its end is not playing.
+    Mci "status " & BgmAlias & " mode", mode
+    If mode <> "playing" And mode <> "paused" Then Exit Sub
     fading = True
     fadeTo = volume
     fadeStep = Abs(volume - bgmLevel) / ms
@@ -161,11 +165,7 @@ Public Sub StepAudio(ByVal dt As Double)
     If CLng(bgmLevel * 10) <> was Then SetAliasVolume BgmAlias, bgmLevel
     If bgmLevel = fadeTo Then
         fading = False
-        If fadeTo <= 0 Then
-            StopMusic
-        Else
-            volumes(bgmNow) = fadeTo
-        End If
+        If fadeTo <= 0 Then StopMusic
     End If
 End Sub
 
@@ -179,7 +179,8 @@ Public Sub PlayMusic(ByVal audioID As String)
         ' A fade under way gives way: back to the clip's volume.
         If fading Then
             fading = False
-            SetAliasVolume BgmAlias, ClipVolume(audioID)
+            bgmLevel = ClipVolume(audioID)
+            SetAliasVolume BgmAlias, bgmLevel
         End If
         Mci "status " & BgmAlias & " mode", mode
         If mode = "stopped" Then StartMusic audioID, " from 0"
@@ -187,6 +188,7 @@ Public Sub PlayMusic(ByVal audioID As String)
     End If
     StopMusic
     bgmNow = audioID
+    bgmLevel = ClipVolume(audioID)
     If OpenAlias(BgmAlias, audioID) Then StartMusic audioID, ""
 End Sub
 

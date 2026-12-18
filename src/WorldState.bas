@@ -150,7 +150,7 @@ Public HasTiles As Boolean, TileSolid() As Boolean
 Public HasTileTags As Boolean, TileTags() As String
 ' Camera: the world coordinates of the left and top edges of the view.
 Public CamLeft As Double, CamTop As Double
-Private follow As Boolean, camTarget As Long, viewCols As Long, viewRows As Long
+Private camTarget As Long, viewCols As Long, viewRows As Long
 Private shakeMs As Double, shakeAmpX As Double, shakeAmpY As Double, shakeX As Double, shakeY As Double
 Private Const CameraEase As Double = 0.2
 Private Const CameraSnap As Double = 0.01
@@ -590,7 +590,7 @@ Public Sub AddBurst(ByVal spriteID As String, ByVal x As Double, ByVal y As Doub
     Next
 End Sub
 
-' FadeOut covers the view from where it is; FadeIn starts black.
+' FadeOut covers the view from where it is, in ms whatever is left; FadeIn starts black.
 Public Sub StartFade(ByVal toBlack As Boolean, ByVal ms As Double)
     If toBlack Then
         fadeGoal = 1
@@ -598,7 +598,7 @@ Public Sub StartFade(ByVal toBlack As Boolean, ByVal ms As Double)
         FadeLevel = 1
         fadeGoal = 0
     End If
-    fadeRate = 1 / ms
+    fadeRate = Abs(fadeGoal - FadeLevel) / ms
 End Sub
 
 ' Time passes for text, particles and the fade with the animations, at the start of a step.
@@ -666,9 +666,8 @@ Public Sub ResetCamera(ByVal sceneID As String)
     Set s = Scenes(sceneID)
     viewCols = s("ViewW")
     viewRows = s("ViewH")
-    follow = (s("CameraMode") = "Follow")
     camTarget = 0
-    If follow Then camTarget = ActorIndex(CStr(s("CameraTarget")))
+    If s("CameraMode") = "Follow" Then camTarget = ActorIndex(CStr(s("CameraTarget")))
     CamLeft = 0.5
     CamTop = 0.5
 End Sub
@@ -684,8 +683,12 @@ End Sub
 
 ' SetCameraTarget: follow this actor from now on, in a Fixed scene too.
 Public Sub FollowActor(ByVal i As Long)
-    follow = True
     camTarget = i
+End Sub
+
+' A target removed is let go, so a later Spawn into its slot is not followed.
+Public Sub UntrackCamera(ByVal i As Long)
+    If camTarget = i Then camTarget = 0
 End Sub
 
 ' The focus is the target's X shifted by LeadX the way it faces. While it stays in the box of

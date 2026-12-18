@@ -226,6 +226,8 @@ Private Sub ApplySprite(ByVal i As Long)
             shp.TextFrame2.TextRange.Text = CStr(fresh("Glyph"))
             SizeGlyph i, shp
         End If
+        ' A new color or glyph is drawn opaque: the opacity is written again.
+        drawnOpacity(i) = -1
     End If
     drawnSprite(i) = Actors(i).SpriteID
 End Sub
@@ -387,7 +389,7 @@ End Function
 ' Y 0.5 to ViewH + 0.5; actors wholly outside are hidden.
 Public Sub RenderFrame()
     Dim i As Long, l As Double, t As Double, seen As Boolean, cx As Double, cy As Double, edgeL As Double, edgeT As Double
-    Dim w As Double, h As Double, blink As Double
+    Dim w As Double, h As Double, blink As Double, hw As Double, hh As Double
     UpdateHud
     If DialogueDirty Then DrawDialogue
     edgeL = DrawLeft()
@@ -402,8 +404,17 @@ Public Sub RenderFrame()
             cy = Actors(i).Y + Actors(i).OffsetY
             w = Actors(i).SW * Actors(i).ScaleX
             h = Actors(i).SH * Actors(i).ScaleY
-            seen = Actors(i).Alive And Actors(i).Opacity > 0 And cx + w / 2 > edgeL And cx - w / 2 < edgeL + viewW _
-                And cy + h / 2 > edgeT And cy - h / 2 < edgeT + viewH
+            ' A turned picture is seen by the circle around it.
+            If Actors(i).Angle = 0 Then
+                hw = w / 2
+                hh = h / 2
+            Else
+                hw = Sqr((w * unitX) ^ 2 + (h * unitY) ^ 2) / 2
+                hh = hw / unitY
+                hw = hw / unitX
+            End If
+            seen = Actors(i).Alive And Actors(i).Opacity > 0 And cx + hw > edgeL And cx - hw < edgeL + viewW _
+                And cy + hh > edgeT And cy - hh < edgeT + viewH
             ' Invincible after a hit, or Blink: hidden every other 100 ms of the longer of the two.
             blink = Actors(i).InvincibleLeft
             If Actors(i).BlinkLeft > blink Then blink = Actors(i).BlinkLeft
@@ -420,6 +431,7 @@ Public Sub RenderFrame()
                     drawnH(i) = h
                     drawnLeft(i) = -1E+30
                     drawnTop(i) = -1E+30
+                    drawnAngle(i) = -1
                 End If
                 l = originX + (cx - w / 2 - edgeL) * unitX
                 t = originY + (cy - h / 2 - edgeT) * unitY
@@ -543,7 +555,7 @@ Private Sub DrawSparks(ByVal edgeL As Double, ByVal edgeT As Double)
     Dim k As Long, seen As Boolean, l As Double, t As Double, sprite As Object
     For k = 1 To SparkSlots
         With Sparks(k)
-            seen = .Live And .X > edgeL And .X < edgeL + viewW And .Y > edgeT And .Y < edgeT + viewH
+            seen = .Live And .X >= edgeL And .X <= edgeL + viewW And .Y >= edgeT And .Y <= edgeT + viewH
             If seen Then
                 If .SpriteID <> sparkSprite(k) Then
                     Set sprite = Sprites(.SpriteID)
@@ -574,13 +586,17 @@ Private Sub DrawPops(ByVal edgeL As Double, ByVal edgeT As Double)
     Dim k As Long, seen As Boolean, l As Double, t As Double, y As Double
     For k = 1 To PopSlots
         y = PopY(k)
-        seen = Pops(k).Live And Pops(k).X > edgeL And Pops(k).X < edgeL + viewW And y > edgeT And y < edgeT + viewH
+        seen = Pops(k).Live And Pops(k).X >= edgeL And Pops(k).X <= edgeL + viewW And y >= edgeT And y <= edgeT + viewH
         If seen Then
             If Pops(k).Text <> popText(k) Or Not popOn(k) Then
                 popShapes(k).TextFrame2.TextRange.Text = Pops(k).Text
                 popText(k) = Pops(k).Text
             End If
-            l = originX + (Pops(k).X - PopWidth / 2 - edgeL) * unitX
+            ' Kept inside the view near its edges.
+            l = Pops(k).X - PopWidth / 2
+            If l > edgeL + viewW - PopWidth Then l = edgeL + viewW - PopWidth
+            If l < edgeL Then l = edgeL
+            l = originX + (l - edgeL) * unitX
             t = originY + (y - 0.5 - edgeT) * unitY
             If Abs(l - popLeft(k)) > 0.05 Then
                 popShapes(k).Left = l

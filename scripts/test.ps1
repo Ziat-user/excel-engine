@@ -238,6 +238,8 @@ Test-Cell Components D6 'Text' 'schema type is fixed'
 # Body.W and Body.Bounce, below the six Sprite rows of stage 8 and the three of stage 9.
 Test-Cell Components F16 0.01 'body size keeps a floor'
 Test-Cell Components G22 1.5 'bounce above 1'
+Test-Cell Components G14 150 'opacity above 100'
+Test-Cell Components F39 -1 'a camera box below 0'
 $settings.Range('J6').Formula = '=10+10'
 Assert-Rejected Settings J6 'formula in a value column'
 $settings.Range('J6').Value2 = 20
@@ -1351,7 +1353,7 @@ $null = Invoke-With SetManualClock $true
 
 # Audio: the scene's BGM loops under ee_bgm, each SE has its own aliases (three voices, stage 9).
 $null = Invoke-With PlayScene 'Band'
-$seAliases = 'ee_bgm|ee_se_Hit|ee_se_Hit_2|ee_se_Hit_3|ee_se_Ping|ee_se_Ping_2|ee_se_Ping_3'
+$seAliases = 'ee_bgm|ee_se_Hit|ee_se2_Hit|ee_se3_Hit|ee_se_Ping|ee_se2_Ping|ee_se3_Ping'
 Assert-Equal (Invoke-Macro OpenAudioAliases) $seAliases 'aliases opened'
 Assert-Equal (Invoke-Macro RememberedAudio) $seAliases 'aliases remembered'
 Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-With AudioState ee_se_Hit)|$(Invoke-With AudioState ee_se_Ping)" 'playing|playing|playing' 'BGM and two SE at once'
@@ -2706,6 +2708,12 @@ $cell = Get-RuleCell 4 9
 $cell.Value2 = 0
 Assert-Rejected Scripts $cell.Address(0,0) 'a scale of 0'
 $cell.Value2 = 2
+$cell = Get-RuleCell 1 8
+$cell.Value2 = 0.5
+Assert-Rejected Scripts $cell.Address(0,0) 'a blink under 1 ms'
+$cell.Value2 = 100000
+Assert-Rejected Scripts $cell.Address(0,0) 'a blink over 60000 ms'
+$cell.Value2 = 300
 
 # Floating text and particles. The text rises 1.5 cells in 800 ms and goes; the 17th takes the
 # oldest one's place. Particles fly at 5 to 10 cells a second, the same way again after Retry.
@@ -2872,6 +2880,28 @@ $cell = Get-RuleCell 3 7
 $cell.Value2 = 'Nobody'
 Assert-Rejected Scripts $cell.Address(0,0) 'SetCameraTarget of an unknown object'
 $cell.Value2 = 'Post'
+# A target removed is let go: the next Spawn into its slot is not followed.
+Set-TableRows $typesTable @(,@('Drone','Drone',5,1))
+Set-TableRows $defaultsTable @(,@('Drone','Sprite','SpriteID','Box'))
+$droneRules = @(
+    @('Send','Wide',1,'OnActionDown','','Spawn','Drone','',25,3), @('Send','Wide',2,'OnActionDown','','SetCameraTarget','Spawned','','','')
+    @('Drop','Wide',1,'OnActionDown','Drone','Destroy','Self','','',''), @('Again','Wide',1,'OnActionDown','','Spawn','Drone','',5,3)
+)
+Set-Rows $rulesTable $droneRules
+Set-Rows $condTable @(@('Send','Action','EQ','Fire'), @('Drop','Action','EQ','Jump'), @('Again','Action','EQ','MoveLeft'))
+Assert-Valid 'シーン 3 ・オブジェクト 2 ・ルール 3' 'a spawned camera target validates'
+$null = Invoke-With PlayScene 'Wide'
+Press Fire
+$null = Invoke-With StepScene 60
+Assert-Equal (Get-Camera Left) 20 'following the spawned drone'
+Press Jump
+$null = Invoke-With StepScene 10
+Press MoveLeft
+$null = Invoke-With StepScene 60
+Assert-Equal "$(Get-Actor 'Drone#2' Alive)|$(Get-Camera Left)" 'True|20' 'the next drone in its slot is not followed'
+$null = Invoke-Macro StopGame
+Clear-TableRows $typesTable
+Clear-TableRows $defaultsTable
 Set-Lab @() @() @() @() @()
 $wideRow.Delete()
 $excel.DisplayAlerts = $false
@@ -2897,18 +2927,18 @@ Set-Lab @() @() @() $soundRules $soundConds
 Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 5' 'audio rules validate'
 function Get-Volume([string]$alias) { Invoke-With2 AudioStatus $alias volume }
 $null = Invoke-With PlayScene 'Lab'
-Assert-Equal (Invoke-Macro OpenAudioAliases) 'ee_bgm|ee_se_Pop|ee_se_Pop_2|ee_se_Pop_3' 'three voices'
-Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop_3)" '20|20' 'at the table volume'
+Assert-Equal (Invoke-Macro OpenAudioAliases) 'ee_bgm|ee_se_Pop|ee_se2_Pop|ee_se3_Pop' 'three voices'
+Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se3_Pop)" '20|20' 'at the table volume'
 Press Fire
 Press Fire
 Press Fire
-Assert-Equal "$(Invoke-With AudioState ee_se_Pop)|$(Invoke-With AudioState ee_se_Pop_2)|$(Invoke-With AudioState ee_se_Pop_3)" 'playing|playing|playing' 'the same SE three times over'
+Assert-Equal "$(Invoke-With AudioState ee_se_Pop)|$(Invoke-With AudioState ee_se2_Pop)|$(Invoke-With AudioState ee_se3_Pop)" 'playing|playing|playing' 'the same SE three times over'
 Start-Sleep -Milliseconds 400
 Press Fire
-if ([int](Invoke-With2 AudioStatus ee_se_Pop position) -ge [int](Invoke-With2 AudioStatus ee_se_Pop_2 position)) { throw 'the fourth play did not restart the first voice' }
+if ([int](Invoke-With2 AudioStatus ee_se_Pop position) -ge [int](Invoke-With2 AudioStatus ee_se2_Pop position)) { throw 'the fourth play did not restart the first voice' }
 Press Jump
 Press MoveLeft
-Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop)|$(Get-Volume ee_se_Pop_3)" '10|10|10' 'SetVolume'
+Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop)|$(Get-Volume ee_se3_Pop)" '10|10|10' 'SetVolume'
 $null = Invoke-Macro Retry
 Assert-Equal "$(Get-Volume ee_bgm)|$(Get-Volume ee_se_Pop)" '20|20' 'Retry goes back to the table'
 Press MoveDown
@@ -2916,12 +2946,27 @@ Assert-Equal (Get-Volume ee_bgm) 18 'fading'
 $null = Invoke-With StepScene 4
 Assert-Equal (Get-Volume ee_bgm) 10 'half way'
 $null = Invoke-With StepScene 5
-Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-Macro OpenAudioAliases)" '|ee_se_Pop|ee_se_Pop_2|ee_se_Pop_3' 'faded out and stopped'
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Invoke-Macro OpenAudioAliases)" '|ee_se_Pop|ee_se2_Pop|ee_se3_Pop' 'faded out and stopped'
 $null = Invoke-Macro Retry
 Press MoveDown
 Press MoveRight
 $null = Invoke-With StepScene 10
 Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Get-Volume ee_bgm)" 'playing|20' 'PlayBGM took over from the fade'
+$null = Invoke-Macro StopGame
+# A fade to 1 stays at 1 while the BGM plays; played again after StopBGM, it is back at 2.
+(Get-RuleCell 4 9).Value2 = 1
+$quiet = $rulesTable.DataBodyRange.Rows.Item(2)
+$quiet.Cells.Item(1, 6).Value2 = 'StopBGM'
+$quiet.Cells.Item(1, 7).Value2 = ''
+$quiet.Cells.Item(1, 8).Value2 = ''
+Assert-Valid 'シーン 2 ・オブジェクト 0 ・ルール 5' 'a fade to 1 validates'
+$null = Invoke-With PlayScene 'Lab'
+Press MoveDown
+$null = Invoke-With StepScene 10
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Get-Volume ee_bgm)" 'playing|10' 'faded to 1, still playing'
+Press Jump
+Press MoveRight
+Assert-Equal "$(Invoke-With AudioState ee_bgm)|$(Get-Volume ee_bgm)" 'playing|20' 'played again at the table volume'
 $null = Invoke-Macro StopGame
 $labRow.Cells.Item(1, 13).Value2 = ''
 $labRow.Cells.Item(1, 14).Value2 = $false

@@ -118,16 +118,16 @@
 | Heal | Self / Other | 増やす HP（MaxHP で止まる） | |
 | PlaySE / PlayBGM / StopBGM | AudioID（StopBGM は空欄） | | |
 | SetVolume | AudioID | 音量 0〜100 | |
-| FadeBGM | | ミリ秒 | X が行き先の音量（空欄・0 なら消えたら止まる） |
+| FadeBGM | | ミリ秒（1〜60000） | X が行き先の音量（空欄・0 なら消えたら止まる） |
 | PlayAnim / PlayAnimOnce / SetSprite | Self / Other / Spawned | AnimID / AnimID / SpriteID | |
-| Blink | Self / Other / Spawned | 点滅するミリ秒 | |
-| SetAngle / SetOpacity | Self / Other / Spawned | 角度（度） / 不透明度 0〜100 | |
+| Blink | Self / Other / Spawned | 点滅するミリ秒（1〜60000） | |
+| SetAngle / SetOpacity | Self / Other / Spawned | 角度（度、-3600〜3600） / 不透明度 0〜100 | |
 | SetScale | Self / Other / Spawned | | X, Y が絵の倍率（0.1〜10） |
 | PopText | Self / Other / Spawned | 表示する文 | X, Y が個体からのずれ |
-| Burst | Self / Other / Spawned | SpriteID（粒の色と形） | X が粒の数（1〜32）、Y が速さ（マス毎秒） |
+| Burst | Self / Other / Spawned | SpriteID（粒の色と形） | X が粒の数（1〜32）、Y が速さ（マス毎秒、100 まで） |
 | CameraShake | | 継続ミリ秒 | 揺れ幅 |
 | SetCameraTarget | Self / Other / Spawned / ObjectID | | |
-| FadeOut / FadeIn | | ミリ秒 | |
+| FadeOut / FadeIn | | ミリ秒（1〜60000） | |
 | ShowText | | 表示する文 | |
 | ShowDialogue | | LineID | |
 | SetTimer / CancelTimer | タイマー名、または `Self.<名前>`（Self のタイマー。Source が要る） | Realtime はミリ秒、Turn はターン数 / 空欄 | |
@@ -140,8 +140,8 @@
 - **一度だけのアニメ**：PlayAnimOnce はクリップを 1 回だけ流して最後のコマで止め、OnAnimEnd を起こします。途中で PlayAnim・SetSprite を使うと OnAnimEnd は起きません。同じクリップの PlayAnim は流れているループを最初に戻しませんが、PlayAnimOnce は毎回最初から流します。
 - **点滅と浮かぶ文字**：Blink は無敵の点滅と同じ 100 ミリ秒ごとの点滅です。PopText の文字は 800 ミリ秒で 1.5 マス上がって消え、同時に 16 個まで（17 個目は最も古いものと入れ替わる）出せます。
 - **粒**：Burst の粒は乱数の向きへ、Y の半分から Y の速さで 500 ミリ秒飛んで消えます。同時に 64 個までです。シーンの乱数を使うので、Seed を決めれば毎回同じに飛びます。
-- **カメラの命令**：SetCameraTarget は CameraMode が Fixed のシーンでも、その個体を追わせます。Retry と LoadScene で表の設定に戻ります。FadeOut は今の明るさから黒へ、FadeIn は黒から明るさへ、ビューだけを覆います。暗転、浮かぶ文字、粒、BGM のフェードは、会話の間も進みます。新しいシーンは覆いなしで始まるので、暗転から移った先では OnStart に FadeIn を書きます。
-- **音量**：SetVolume の音量は LoadScene では続き、Play・Retry で Audio の表の値に戻ります。同じ SE は 3 つまで重ねて鳴り、4 つ目は最も古い音を鳴らし直します。FadeBGM の途中で PlayBGM すると、フェードを取り消します。
+- **カメラの命令**：SetCameraTarget は CameraMode が Fixed のシーンでも、その個体を追わせます。Retry と LoadScene で表の設定に戻ります。追う個体が消えると、カメラはその場で止まります（同じ枠にまた Spawn しても追いません）。FadeOut は今の明るさから黒へ（途中からでも Value のミリ秒かけて）、FadeIn は黒から明るさへ、ビューだけを覆います。暗転、浮かぶ文字、粒、BGM のフェードは、会話の間も進みます。新しいシーンは覆いなしで始まるので、暗転から移った先では OnStart に FadeIn を書きます。
+- **音量**：SetVolume の音量は LoadScene では続き、Play・Retry で Audio の表の値に戻ります。同じ SE は 3 つまで重ねて鳴り、4 つ目は最も古い音を鳴らし直します。FadeBGM の途中で PlayBGM・StopBGM・FadeBGM、またはその BGM の SetVolume があると、そちらが勝ちます。FadeBGM が変えるのは鳴っている BGM の音量だけで、鳴らし直すと表（または SetVolume）の音量に戻ります。鳴り終えた BGM には何もしません。
 - **個体のタイマー**：`Self.<名前>` のタイマーは個体ごとに数え、満了すると、その個体を Self として OnTimer を起こします（条件は `Timer EQ Self.<名前>`）。個体が消えると、そのタイマーも消えます。
 
 ### 4.3 条件
