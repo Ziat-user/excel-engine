@@ -11,6 +11,12 @@ Public RunSerial As Long
 ' goes on to afterEnd (a SceneID) or plays the scene again (docs/段階10計画.md 2 and 3).
 Public paused As Boolean, awaiting As Boolean
 Private afterEnd As String
+' Stopped by the 調べる button (docs/段階11計画.md section 5): the world, its keys and its
+' clicks wait while the debug panel shows the state. It lasts through Retry and scene
+' changes and ends with Stop. haltMessage is the message the halt covers.
+Public halted As Boolean
+Private haltMessage As String
+Private Const HaltText As String = "調べ中"
 ' The slot this scene was loaded from: Retry loads it again. Nothing after Play or LoadScene.
 Private loadedRows As Collection
 
@@ -46,6 +52,7 @@ Public Sub PlayScene(ByVal sceneID As String)
     End If
     LoadProject
     Require Scenes.Exists(sceneID), "Settings の SceneSettings に " & sceneID & " がありません"
+    halted = False
     ' Saves and Persistent values as the SaveData sheet holds them now.
     OpenStore
     sceneNow = sceneID
@@ -106,6 +113,10 @@ Private Sub BeginRun(ByVal how As String, Optional ByVal rows As Collection, Opt
     UpdateKeySuppression
     ' OnStart can already end the game. Its LoadScene waits for the end of the first step.
     If Len(GameResult) > 0 Then FinishRun
+    If halted Then
+        ' A run that ended without waiting for Confirm cannot be halted.
+        If playing Or awaiting Then ShowHalt Else EndHalt
+    End If
 End Sub
 
 ' The scene's Seed, or one from the clock when it is blank, so each play differs.
@@ -277,6 +288,7 @@ End Sub
 Public Sub StopGame()
     Dim reason As String
     On Error GoTo problem
+    EndHalt
     EndRun "Stop"
     CloseAudio
     ReleaseSheet
@@ -319,6 +331,7 @@ Public Sub LeaveGame()
     Dim reason As String
     On Error GoTo problem
     If launching Then Exit Sub
+    EndHalt
     EndRun "Stop"
     CloseAudio
     ReleaseSheet
@@ -361,12 +374,93 @@ Public Sub Fail(ByVal reason As String)
     On Error Resume Next
     CancelClock
     launching = False
+    EndHalt
     EndRun "Error"
     playing = False
     CloseAudio
     ReleaseSheet
     ReportError reason
 End Sub
+
+' --- The debug halt (docs/段階11計画.md section 5) ------------------------------------------
+
+' The 調べる button: halt, or go on.
+Public Sub ToggleHalt()
+    On Error GoTo problem
+    If Not (playing Or awaiting) Or launching Then Exit Sub
+    If halted Then DebugResume Else DebugHalt
+    Exit Sub
+problem:
+    Fail Err.Description
+End Sub
+
+Public Sub DebugHalt()
+    If Not (playing Or awaiting) Or halted Then Exit Sub
+    halted = True
+    haltMessage = ""
+    ShowHalt
+End Sub
+
+Public Sub DebugResume()
+    If Not halted Then Exit Sub
+    halted = False
+    ClearDebugPanel
+    ShowMessage haltMessage
+    ' Keys held through the halt are held, not pressed now.
+    CarryHeldKeys
+End Sub
+
+' The 1 ステップ button: one step as if nothing were pressed, then halted again. A Turn scene
+' takes one turn of waiting. A step that ends, retries or changes the scene stays halted.
+Public Sub DebugStepButton()
+    On Error GoTo problem
+    If launching Then Exit Sub
+    DebugStepOnce
+    Exit Sub
+problem:
+    Fail Err.Description
+End Sub
+
+Public Sub DebugStepOnce()
+    Dim serial As Long
+    If Not halted Or Not (playing Or awaiting) Then Exit Sub
+    QuietInput
+    serial = RunSerial
+    halted = False
+    StepHalted
+    CarryHeldKeys
+    DropLooseLatches
+    ' A step that ended the run with nothing to wait for leaves its message and no halt.
+    halted = True
+    If Not (playing Or awaiting) Then
+        EndHalt
+        Exit Sub
+    End If
+    ' A new run (a retry, a load, another scene) has drawn its first frame already.
+    If RunSerial = serial And playing Then DrawFrame
+    ShowHalt
+End Sub
+
+' The halt and its panel go; the message stays.
+Private Sub EndHalt()
+    If Not halted Then Exit Sub
+    halted = False
+    On Error Resume Next
+    ClearDebugPanel
+End Sub
+
+' The message under the halt is kept for the resume; the panel is drawn again.
+Private Sub ShowHalt()
+    Dim text As String
+    text = MessageText()
+    If text <> HaltText Then haltMessage = text
+    ShowMessage HaltText
+    DrawDebugPanel DebugRows()
+End Sub
+
+Public Function IsHalted() As Boolean
+    IsHalted = halted
+End Function
 
 Public Function CurrentScene() As String
     CurrentScene = sceneNow

@@ -147,7 +147,7 @@ $rules = Add-DefinitionTable $scriptSheet Rules 2 '同じ RuleID の行を Order
 Set-Choices $rules Event 'OnStart,OnAfterUpdate,OnTurn,OnActionDown,OnActionHeld,OnActionUp,OnCollisionEnter,OnCollisionExit,OnTriggerEnter,OnTriggerExit,OnTileEnter,OnTileExit,OnInteract,OnChoice,OnTimer,OnDestroy,OnAnimEnd,OnPause,OnClick'
 # A list written into the rule is limited to 255 characters, so the actions sit in a hidden
 # column of the same sheet (a range on another sheet would become a link once exported).
-$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,SetVolume,FadeBGM,PlayAnim,PlayAnimOnce,SetSprite,Blink,SetAngle,SetOpacity,SetScale,PopText,Burst,CameraShake,SetCameraTarget,FadeOut,FadeIn,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver,Pause,Resume,Retry,SaveGame,LoadGame,DeleteSave' -split ','
+$actionNames = 'SetVariable,AddVariable,MulVariable,DivVariable,ClampVariable,RandomInt,SetFlag,ClearFlag,SetVelocity,AddVelocity,Launch,Aim,MoveTo,Jump,Spawn,Destroy,SetActive,Damage,Heal,PlaySE,PlayBGM,StopBGM,SetVolume,FadeBGM,PlayAnim,PlayAnimOnce,SetSprite,Blink,SetAngle,SetOpacity,SetScale,PopText,Burst,CameraShake,SetCameraTarget,FadeOut,FadeIn,ShowText,ShowDialogue,SetTimer,CancelTimer,LoadScene,Win,GameOver,Pause,Resume,Retry,SaveGame,LoadGame,DeleteSave,Lookup,LookupFloor,PickRow' -split ','
 $listColumn = 25
 for ($i = 0; $i -lt $actionNames.Count; $i++) { $scriptSheet.Cells.Item(5 + $i, $listColumn).Value2 = $actionNames[$i] }
 $scriptSheet.Columns.Item($listColumn).Hidden = $true

@@ -14,6 +14,8 @@ Private prior As Double, accumulator As Double, stepSeconds As Double, stepMs As
 Private budgetMs As Long, runBudget As Long, stopAt As Double, manualClock As Boolean
 ' Profiler totals for the current run, in seconds.
 Private frames As Long, physicsTime As Double, drawTime As Double, maxDraw As Double
+' A debug step of a Turn scene is a turn of waiting, whatever is pressed.
+Private forceTurn As Boolean
 
 ' Called by BeginRun: the step length of the scene and fresh profiler totals.
 Public Sub PrepareClock(ByVal sceneID As String)
@@ -119,6 +121,13 @@ End Sub
 ' dialogue the pause opened (docs/段階10計画.md section 2).
 Public Sub StepWorld()
     Dim t As Double, frozen As Boolean, wasPaused As Boolean
+    ' Halted for debugging: nothing moves, no key or click counts.
+    ' Presses and releases are dropped and held time does not grow, so a key held through
+    ' the halt neither repeats at once nor fires OnActionUp after it.
+    If halted Then
+        EndInputStep 0
+        Exit Sub
+    End If
     ' After Win or GameOver, only Confirm: on to the next scene or again.
     If awaiting Then
         If ActionDown("Confirm") Then ContinueAfterEnd Else EndInputStep stepMs
@@ -225,9 +234,12 @@ End Sub
 ' Input events fire every step; the rest of the world moves only when a GridTurn body
 ' stepped or Wait was pressed (docs/v2段階5計画.md section 5.3). Physics does not run.
 Private Sub TurnStep()
+    Dim took As Boolean
     FireActionDowns
     FireInputEvents
-    If StepGridTurn() Then
+    ' Or does not short-circuit: a forced turn must not move a GridTurn body as well.
+    If forceTurn Then took = True Else took = StepGridTurn()
+    If took Then
         CommitChanges
         ' Then the AI, then the children of whatever moved, before overlaps count.
         StepGridAI
@@ -241,6 +253,18 @@ Private Sub TurnStep()
     Else
         CommitChanges
     End If
+End Sub
+
+' One step for the debug halt (Session.DebugStepOnce).
+Public Sub StepHalted()
+    forceTurn = (sceneMode = "Turn")
+    On Error GoTo problem
+    StepWorld
+    forceTurn = False
+    Exit Sub
+problem:
+    forceTurn = False
+    Err.Raise Err.Number, , Err.Description
 End Sub
 
 Public Sub DrawFrame()

@@ -125,6 +125,8 @@ $menuConds += ,@('CaveNoSave','Saved.Slot1','EQ',$false)
             ,@('Town',2,'経験値','EXP','')
             ,@('Cave',1,'ターン','Turns','')
             ,@('Cave',2,'経験値','EXP','')
+            ,@('Town',3,'レベル','Level','')
+            ,@('Cave',3,'レベル','Level','')
         )
         Dialogues = @(
             ,@('Elder1','長老','よく来たな。洞くつの奥に宝箱があるそうじゃ。','Elder2')
@@ -134,7 +136,7 @@ $menuConds += ,@('CaveNoSave','Saved.Slot1','EQ',$false)
             ,@('ElderAgain','長老','宝箱は洞くつのいちばん奥じゃ。','')
             ,@('Locked','','扉には鍵がかかっている。','')
             ,@('CaveIntro','','洞くつに入った。スライムに体当たりすると倒せる。','')
-            ,@('Menu','メニュー','経験値 {Var.EXP}　ターン {Var.Turns}','')
+            ,@('Menu','メニュー','レベル {Var.Level}　経験値 {Var.EXP}　ターン {Var.Turns}','')
             ,@('Saved','','セーブしました。','Menu')
             ,@('NoSave','','セーブがありません。','Menu')
         )
@@ -159,6 +161,7 @@ $menuConds += ,@('CaveNoSave','Saved.Slot1','EQ',$false)
             ,@('Fight','Cave',1,'OnInteract','Slime','AddVariable','EXP',5,'','')
             ,@('Fight','Cave',2,'OnInteract','Slime','PlaySE','Hit','','','')
             ,@('Fight','Cave',3,'OnInteract','Slime','Destroy','Self','','','')
+            ,@('Fight','Cave',4,'OnInteract','Slime','LookupFloor','Level','Levels.Level','Var.EXP','NeedExp')
             ,@('Treasure','Cave',1,'OnTriggerEnter','Chest','PlaySE','Clear','','','')
             ,@('Treasure','Cave',2,'OnTriggerEnter','Chest','Win','','','','')
             ,@('CaveTurn','Cave',1,'OnTurn','','AddVariable','Turns',1,'','')
@@ -176,8 +179,19 @@ $menuConds += ,@('CaveNoSave','Saved.Slot1','EQ',$false)
         GameVariables = @(
             ,@('Turns','Number',0,'Scene')
             ,@('EXP','Number',0,'Game')
+            ,@('Level','Number',1,'Game')
         )
         Bindings = $bindings
+    }
+    # The Functions sheet: NeedExp doubles from level 3 on, by formulas.
+    Functions = [ordered]@{
+        Levels = @{ At = 'B6'; Rows = @(
+            ,@('Level','NeedExp')
+            ,@(1,0)
+            ,@(2,5)
+            ,@(3,'=C8*2')
+            ,@(4,'=C9*2')
+        ) }
     }
     Maps = @{ Town = $town; Cave = $cave }
 }

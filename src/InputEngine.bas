@@ -149,6 +149,24 @@ Public Sub ResetInputState()
     If Not latched Is Nothing Then latched.RemoveAll
 End Sub
 
+' A debug step reads no keys, but keys held through a dialogue stay latched.
+Public Sub QuietInput()
+    buttonDown = False
+    clickPending = False
+    If Not heldNow Is Nothing Then heldNow.RemoveAll
+    If Not downPending Is Nothing Then downPending.RemoveAll
+    If Not upPending Is Nothing Then upPending.RemoveAll
+End Sub
+
+' After a debug step: a latch whose key was let go is dropped, as a release would.
+Public Sub DropLooseLatches()
+    Dim action As Variant
+    If latched Is Nothing Then Exit Sub
+    For Each action In latched.Keys
+        If Not heldNow.Exists(action) Then latched.Remove action
+    Next
+End Sub
+
 ' A press starts its held time from 0, even after a frame of no steps hid the release.
 Private Sub Track(ByVal action As String, ByVal held As Boolean)
     If held Then

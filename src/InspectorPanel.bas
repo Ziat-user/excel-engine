@@ -82,6 +82,18 @@ problem:
     ReportError Err.Description
 End Sub
 
+' Scene で見る: the shown object on the Scene sheet (docs/段階11計画.md section 2.4).
+Public Sub ShowInspectedInScene()
+    Dim shown As String
+    On Error GoTo problem
+    shown = CellText(InspectorSheet().Range(ShownCell).Value2)
+    Require Left$(shown, Len(ShownPrefix)) = ShownPrefix, "先に「表示」で個体を開いてください"
+    ShowObjectInScene Mid$(shown, Len(ShownPrefix) + 1)
+    Exit Sub
+problem:
+    ReportError Err.Description
+End Sub
+
 ' For tests: the effective value of "Component.Property" for an object, as loaded.
 Public Function EffectiveValue(ByVal objectID As String, ByVal key As String) As Variant
     EffectiveValue = ComponentValue(objectID, CStr(Objects(objectID)("PrefabID")), key)

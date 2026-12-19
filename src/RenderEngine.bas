@@ -41,6 +41,10 @@ Private Const HudTop As Long = ViewTop + 4
 ' choice. It starts one row below the goal line; dialogueRows is how many rows it paints now.
 Private dialogueTop As Long, dialogueRows As Long
 Private Const GaugeCells As Long = 10
+' The debug panel: four columns right of the side panel, one column apart, from the view's
+' top row (docs/段階11計画.md section 5.3). debugKinds holds "head" or "body" for each row drawn.
+Private debugColumn As Long, debugRows As Long, debugKinds() As String
+Private Const DebugColumns As Long = 4
 
 Public Sub PrepareScreen(ByVal sceneID As String)
     Dim sh As Worksheet, s As Object, w As Long, h As Long, i As Long, title As String, goal As String
@@ -92,6 +96,16 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     End With
     AddButton(sh, sh.Cells(2, panelColumn), ChrW(&H21BB) & "  Retry", "Retry", ColorRaised).Name = "RetryButton"
     AddButton(sh, sh.Cells(2, panelColumn + 1), "■  Stop", "StopGame", ColorHalt).Name = "StopButton"
+    ' The debug halt and its step, over the debug panel.
+    debugColumn = panelColumn + 3
+    debugRows = 0
+    sh.Columns(debugColumn - 1).ColumnWidth = 2
+    sh.Columns(debugColumn).ColumnWidth = 14
+    sh.Columns(debugColumn + 1).ColumnWidth = 12
+    sh.Columns(debugColumn + 2).ColumnWidth = 20
+    sh.Columns(debugColumn + 3).ColumnWidth = 34
+    AddButton(sh, sh.Cells(2, debugColumn), ChrW(&H23F8) & "  調べる", "ToggleHalt", ColorRaised).Name = "HaltButton"
+    AddButton(sh, sh.Cells(2, debugColumn + 1), "1 ステップ", "DebugStepButton", ColorRaised).Name = "StepButton"
     With sh.Range(sh.Cells(ViewTop + h + 1, ViewLeft), sh.Cells(ViewTop + h + 1, panelColumn - 1))
         .Merge
         WriteText .Cells(1, 1), goal
@@ -378,7 +392,7 @@ unreadable:
     ImageStamp = ""
 End Function
 
-Private Function ShapeType(ByVal kind As String) As Long
+Public Function ShapeType(ByVal kind As String) As Long
     Select Case kind
         Case "RoundedRect": ShapeType = 5
         Case "Oval": ShapeType = 9
@@ -863,6 +877,77 @@ Public Function MessageText() As String
     MessageText = CStr(MessageArea().Cells(1, 1).Value2)
 End Function
 
+' --- The debug panel ---------------------------------------------------------------------------
+
+' lines: Array(kind, four cells) from ScriptEngine.DebugRows. Every cell is text.
+Public Sub DrawDebugPanel(ByVal lines As Collection)
+    Dim sh As Worksheet, data() As Variant, i As Long, c As Long, area As Range, updating As Boolean
+    If debugColumn = 0 Then Exit Sub
+    updating = Application.ScreenUpdating
+    On Error GoTo failed
+    Application.ScreenUpdating = False
+    ClearDebugPanel
+    Set sh = GameSheet()
+    ReDim data(1 To lines.Count, 1 To DebugColumns)
+    ReDim debugKinds(1 To lines.Count)
+    For i = 1 To lines.Count
+        debugKinds(i) = lines(i)(0)
+        For c = 1 To DebugColumns
+            data(i, c) = CStr(lines(i)(c))
+        Next
+    Next
+    Set area = sh.Cells(ViewTop, debugColumn).Resize(lines.Count, DebugColumns)
+    area.NumberFormat = "@"
+    area.Value2 = data
+    area.Interior.Color = ColorCard
+    area.Font.Size = 9
+    For i = 1 To lines.Count
+        If debugKinds(i) = "head" Then
+            With area.Rows(i)
+                .Interior.Color = ColorRaised
+                .Font.Bold = True
+            End With
+        End If
+    Next
+    debugRows = lines.Count
+    Application.ScreenUpdating = updating
+    Exit Sub
+failed:
+    Application.ScreenUpdating = updating
+    Err.Raise Err.Number, , Err.Description
+End Sub
+
+Public Sub ClearDebugPanel()
+    If debugColumn = 0 Or debugRows = 0 Then Exit Sub
+    With GameSheet().Cells(ViewTop, debugColumn).Resize(debugRows, DebugColumns)
+        .Clear
+    End With
+    debugRows = 0
+End Sub
+
+' For tests: the lines of one section ("状態", "変数", "フラグ", "タイマー", "個体"), the cells
+' of a line joined by commas, the lines by "|". "" when the panel is not shown.
+Public Function DebugPanelText(ByVal section As String) As String
+    Dim sh As Worksheet, i As Long, c As Long, inside As Boolean, line As String
+    If debugRows = 0 Then Exit Function
+    Set sh = GameSheet()
+    For i = 1 To debugRows
+        If debugKinds(i) = "head" Then
+            inside = (sh.Cells(ViewTop + i - 1, debugColumn).Value2 = section)
+        ElseIf inside Then
+            line = ""
+            For c = 0 To DebugColumns - 1
+                line = line & IIf(c > 0, ",", "") & sh.Cells(ViewTop + i - 1, debugColumn + c).Value2
+            Next
+            ' Trailing blank cells are left out.
+            Do While Right$(line, 1) = ","
+                line = Left$(line, Len(line) - 1)
+            Loop
+            DebugPanelText = DebugPanelText & IIf(Len(DebugPanelText) > 0, "|", "") & line
+        End If
+    Next
+End Function
+
 ' --- The mouse ---------------------------------------------------------------------------------
 
 ' A scene with the mouse is played on a protected sheet: no cell or shape can be selected,
@@ -930,7 +1015,7 @@ Private Function CellSize(ByVal w As Long, ByVal h As Long) As Double
 End Function
 
 ' ColumnWidth is in characters of the Normal font; measure two widths to convert points.
-Private Sub SetColumnPoints(ByVal sh As Worksheet, ByVal first As Long, ByVal last As Long, ByVal points As Double)
+Public Sub SetColumnPoints(ByVal sh As Worksheet, ByVal first As Long, ByVal last As Long, ByVal points As Double)
     Dim probe As Range, w10 As Double, w20 As Double, units As Double
     Set probe = sh.Columns(first)
     probe.ColumnWidth = 10
