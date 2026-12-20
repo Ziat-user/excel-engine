@@ -1545,6 +1545,25 @@ $steps = Invoke-Run StepPilot @(20000, 'Paddle', 'Ball', '', '', 0)
 Assert-Equal "$(Get-LastLog)|$(Get-Var Score)|$(Get-Var Lives)" 'Breakout|Win|300|3' "Breakout cleared in $steps steps"
 Assert-Imported (Join-Path $templateDir 'Platformer.xlsx') 'Platformer imports'
 $null = Invoke-With PlayScene 'Stage1'
+Set-Held @('MoveRight')
+$null = Invoke-With StepScene 70
+$floorTile = Get-Shape 'MapTile_12_15'
+$oldLeft = $floorTile.Left
+$oldCamera = [double](Invoke-With CameraValue Left)
+$null = Invoke-With StepScene 1
+$dx = [double](Invoke-With CameraValue Left) - $oldCamera
+$unit = ($game.Cells.Item(4,26).Left - $game.Cells.Item(4,2).Left) / 24
+if ($dx -le 0 -or $dx -ge 1 -or [Math]::Abs($oldLeft - $floorTile.Left - $dx * $unit) -gt 0.1) {
+    throw "Platformer floor did not follow the fractional camera step $dx"
+}
+$edgeTile = Get-Shape 'MapTile_1_15'
+$crop = $edgeTile.PictureFormat.Crop
+if (!$edgeTile.Visible -or $edgeTile.Width -ge $unit -or [Math]::Abs($crop.PictureWidth - $unit) -gt 0.1 -or $crop.PictureOffsetX -ge 0) {
+    throw 'Platformer edge should crop the floor picture at its original scale'
+}
+$null = Invoke-Macro ClearInjectedActions
+$null = Invoke-Macro StopGame
+$null = Invoke-With PlayScene 'Stage1'
 $steps = Invoke-Run StepRunner @(3000, 'Hero', 'Enemy')
 Assert-Equal "$(Get-LastLog)|$(Get-Var Life)" 'Stage1|Win|3' "Platformer cleared in $steps steps"
 if ([int](Get-Var Coins) -lt 3) { throw "Platformer picked up only $(Get-Var Coins) coins" }

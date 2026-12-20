@@ -846,16 +846,15 @@ Public Sub StepShake(ByVal dt As Double)
     shakeMs = shakeMs - dt * 1000
 End Sub
 
-' Where the view is drawn from. Tiles move in whole cells, so with tiles the edge is rounded
-' to a cell boundary and actors are drawn against the same edge.
+' Only the cell-based tile renderer needs the view snapped to a cell boundary.
 Public Function DrawLeft() As Double
     DrawLeft = CamLeft + shakeX
-    If HasTiles Then DrawLeft = 0.5 + Int(DrawLeft)
+    If HasTiles And Not SmoothTiles Then DrawLeft = 0.5 + Int(DrawLeft)
 End Function
 
 Public Function DrawTop() As Double
     DrawTop = CamTop + shakeY
-    If HasTiles Then DrawTop = 0.5 + Int(DrawTop)
+    If HasTiles And Not SmoothTiles Then DrawTop = 0.5 + Int(DrawTop)
 End Function
 
 ' For tests.

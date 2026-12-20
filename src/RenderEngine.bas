@@ -27,6 +27,18 @@ Private tileShapes As Object       ' "TileCode|row|column" -> Shape
 Private tileShown() As String      ' per view cell: the TileCode whose picture shows, "" for none
 Private tileShapeCount As Long, tileWarned As Boolean
 Private Const MaxTileShapes As Long = 2048
+Public SmoothTiles As Boolean
+Private Type MapTile
+    x As Long
+    y As Long
+    code As String
+    pic As Shape
+    picture As Boolean
+    shown As Boolean
+    w As Double
+    h As Double
+End Type
+Private mapTiles() As MapTile, mapTileCount As Long
 Private masters As Object          ' SpriteID -> its master shape on the Game sheet
 Private imageMasters As Object     ' SpriteID -> True when its master is a picture
 ' The view edges the tiles were last written for.
@@ -654,6 +666,12 @@ End Sub
 
 Private Sub WriteTiles(ByVal edgeL As Double, ByVal edgeT As Double)
     Dim grid As Variant, codes() As Variant, r As Long, c As Long, wr As Long, wc As Long, code As String
+    If SmoothTiles Then
+        MoveTiles edgeL, edgeT
+        tilesLeft = edgeL
+        tilesTop = edgeT
+        Exit Sub
+    End If
     grid = SceneMaps(sceneNow)
     ReDim codes(1 To viewH, 1 To viewW)
     For r = 1 To viewH
@@ -676,17 +694,123 @@ End Sub
 
 ' The tiles whose sprite is a picture; their shapes are made as the view comes to them.
 Private Sub PrepareTilePictures()
-    Dim key As Variant
+    Dim key As Variant, i As Long
+    SmoothTiles = False
+    Erase mapTiles
     Set tilePictures = Dict()
     Set tileShapes = Dict()
     tileShapeCount = 0
     tileWarned = False
     If Not HasTiles Then Exit Sub
+    For i = 1 To ActorCount
+        If Actors(i).Control = ControlPlatformer Then
+            SmoothTiles = IndexMapTiles()
+            If SmoothTiles Then Exit Sub
+            Exit For
+        End If
+    Next
     ReDim tileShown(1 To viewH, 1 To viewW)
     For Each key In TileKinds.Keys
         If Not IsEmpty(TileKinds(key)("SpriteID")) Then
             If imageMasters.Exists(TileKinds(key)("SpriteID")) Then tilePictures.Add key, True
         End If
+    Next
+End Sub
+
+' Keep a stable shape per occupied world cell. Large maps stay on the bounded cell renderer.
+Private Function IndexMapTiles() As Boolean
+    Dim grid As Variant, r As Long, c As Long
+    grid = SceneMaps(sceneNow)
+    ReDim mapTiles(1 To MaxTileShapes)
+    mapTileCount = 0
+    For r = 1 To WorldH
+        For c = 1 To WorldW
+            If Len(grid(r, c)) > 0 Then
+                If mapTileCount = MaxTileShapes Then Exit Function
+                mapTileCount = mapTileCount + 1
+                With mapTiles(mapTileCount)
+                    .x = c
+                    .y = r
+                    .code = grid(r, c)
+                End With
+            End If
+        Next
+    Next
+    IndexMapTiles = True
+End Function
+
+Private Function MakeMapTile(ByRef tile As MapTile) As Shape
+    Dim shp As Shape, id As String
+    id = CStr(TileKinds(tile.code)("SpriteID"))
+    If imageMasters.Exists(id) Then
+        tile.picture = True
+        Set shp = masters(id).Duplicate
+        shp.AlternativeText = ""
+        shp.LockAspectRatio = 0
+        If Len(shp.TextFrame2.TextRange.Text) > 0 Then shp.TextFrame2.TextRange.Font.Size = Application.WorksheetFunction.Max(1, unitY * 0.6)
+    Else
+        Set shp = GameSheet().Shapes.AddShape(1, originX, originY, unitX, unitY)
+        shp.Visible = False
+        shp.Line.Visible = False
+        shp.Fill.Solid
+        shp.Fill.ForeColor.RGB = ColorEdge
+        If Len(id) > 0 Then shp.Fill.ForeColor.RGB = RgbOf(Sprites(id), "")
+    End If
+    shp.Name = "MapTile_" & tile.x & "_" & tile.y
+    shp.ZOrder 1
+    Set MakeMapTile = shp
+End Function
+
+' Trim the outermost tiles to the viewport. Avoid Excel writes on the stationary axis.
+Private Sub MoveTiles(ByVal edgeL As Double, ByVal edgeT As Double)
+    Dim i As Long, x As Double, y As Double, w As Double, h As Double
+    For i = 1 To mapTileCount
+        With mapTiles(i)
+            x = .x - 0.5 - edgeL
+            y = .y - 0.5 - edgeT
+            If x > -1 And x < viewW And y > -1 And y < viewH Then
+                If .pic Is Nothing Then Set .pic = MakeMapTile(mapTiles(i))
+                If Not .shown Or edgeL <> tilesLeft Then
+                    w = 1
+                    If x < 0 Then w = 1 + x: x = 0
+                    If x + w > viewW Then w = viewW - x
+                    If w <> .w Or w < 1 Then
+                        .pic.Width = w * unitX
+                        ' A resized picture fill stretches. Keep the texture at world scale
+                        ' and shift its center toward the edge that lies outside the view.
+                        If .picture And (w < 1 Or .w > 0) Then
+                            With .pic.PictureFormat.Crop
+                                .PictureWidth = unitX
+                                .PictureOffsetX = IIf(x = 0, -1, 1) * (1 - w) * unitX / 2
+                            End With
+                        End If
+                    End If
+                    .w = w
+                    .pic.Left = originX + x * unitX
+                End If
+                If Not .shown Or edgeT <> tilesTop Then
+                    h = 1
+                    If y < 0 Then h = 1 + y: y = 0
+                    If y + h > viewH Then h = viewH - y
+                    If h <> .h Or h < 1 Then
+                        .pic.Height = h * unitY
+                        If .picture And (h < 1 Or .h > 0) Then
+                            With .pic.PictureFormat.Crop
+                                .PictureHeight = unitY
+                                .PictureOffsetY = IIf(y = 0, -1, 1) * (1 - h) * unitY / 2
+                            End With
+                        End If
+                    End If
+                    .h = h
+                    .pic.Top = originY + y * unitY
+                End If
+                If Not .shown Then .pic.Visible = True
+                .shown = True
+            ElseIf .shown Then
+                .pic.Visible = False
+                .shown = False
+            End If
+        End With
     Next
 End Sub
 
