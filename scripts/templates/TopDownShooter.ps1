@@ -79,7 +79,7 @@ $objects += ,@('Diver2','Shooter','','','Diver',$true,'',19.5,1.5,3)
             ,@('Explode',3,'Boom3',100)
         )
         Audio = @(
-            ,@('Action','BGM','assets/bgm_action.wav',50,$true)
+            ,@('Action','BGM','assets/bgm_action.wav',15,$true)
             ,@('Shoot','SE','assets/shoot.wav',60,$false)
             ,@('Boom','SE','assets/boom.wav',80,$false)
             ,@('Hurt','SE','assets/hurt.wav',80,$false)

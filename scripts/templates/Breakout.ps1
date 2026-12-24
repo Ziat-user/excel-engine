@@ -64,7 +64,7 @@ foreach ($row in $brickRows) {
             ,@('BrickTeal','assets/brick_teal.png','Rect',60,190,170,'')
         )
         Audio = @(
-            ,@('Action','BGM','assets/bgm_action.wav',50,$true)
+            ,@('Action','BGM','assets/bgm_action.wav',15,$true)
             ,@('Hit','SE','assets/hit.wav',80,$false)
             ,@('Bounce','SE','assets/bounce.wav',70,$false)
             ,@('Miss','SE','assets/hurt.wav',80,$false)

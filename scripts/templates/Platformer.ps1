@@ -94,7 +94,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Spark','','Oval',255,220,90,'')
         )
         Audio = @(
-            ,@('Action','BGM','assets/bgm_action.wav',50,$true)
+            ,@('Action','BGM','assets/bgm_action.wav',15,$true)
             ,@('Jump','SE','assets/jump.wav',70,$false)
             ,@('Coin','SE','assets/coin.wav',70,$false)
             ,@('Hurt','SE','assets/hurt.wav',80,$false)
