@@ -145,6 +145,17 @@ Public Sub WriteText(ByVal target As Range, ByVal text As String)
     target.Value2 = text
 End Sub
 
+' WriteText, but a plain number goes in as a number, which Excel does not mark as a mistake.
+' The mark itself cannot be switched off on a protected sheet.
+Public Sub WriteShown(ByVal target As Range, ByVal text As String)
+    If Len(text) <= 10 And CStr(Val(text)) = text Then
+        target.NumberFormat = "General"
+        target.Value2 = CDbl(text)
+    Else
+        WriteText target, text
+    End If
+End Sub
+
 ' Shape names and MCI aliases ignore case, so IDs used for them must differ in more than case.
 Public Sub ClaimID(ByVal seen As Object, ByVal row As Object, ByVal column As String)
     RequireAt Not seen.Exists(LCase$(row(column))), row, column, column & " が重複しています（大文字・小文字だけの違いも不可）"

@@ -984,6 +984,7 @@ Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)
         WriteText sh.Cells(pos, panelColumn), CStr(hudRows(k)("Label"))
         With sh.Cells(pos, panelColumn + 1)
             .HorizontalAlignment = -4152
+            .ShrinkToFit = True
             .Font.Bold = True
             .Font.Color = ColorGo
             If hudStep > 1 Then .Font.Size = IIf(IsEmpty(hudRows(k)("MaxVariable")), 20, 12)
@@ -1002,11 +1003,7 @@ Private Sub UpdateHud()
         Set row = hudRows(k)
         text = HudText(row)
         If text <> hudShown(k) Then
-            With GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1)
-                WriteText .Cells(1, 1), text
-                ' A number as text is meant here: no green error mark. Writing brings it back.
-                .Errors(3).Ignore = True
-            End With
+            WriteShown GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1), text
             hudShown(k) = text
         End If
     Next
@@ -1161,9 +1158,10 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
     area.Value2 = data
     area.Interior.Color = ColorCard
     area.Font.Size = 9
+    area.HorizontalAlignment = -4131
     For i = 1 To lines.Count
         For c = 1 To DebugColumns
-            If IsNumeric(data(i, c)) Then area.Cells(i, c).Errors(3).Ignore = True
+            If CStr(Val(data(i, c))) = data(i, c) Then WriteShown area.Cells(i, c), data(i, c)
         Next
         If debugKinds(i) = "head" Then
             With area.Rows(i)

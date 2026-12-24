@@ -3322,6 +3322,7 @@ Set-Lab @(,@('Ball','Lab','','','',$true,'Ball',3,5,0)) @(
     @('Earn','Lab',1,'OnActionDown','','AddVariable','EXP',7,'',''), @('Ring','Lab',1,'OnTimer','','Win','','','','')
     ,@('Turn','Grid',1,'OnTurn','','AddVariable','EXP',1,'','')
 ) @(,@('Earn','Action','EQ','Fire'))
+Set-TableRows $hudTable @(,@('Lab',1,'経験値','EXP',''))
 Assert-Valid 'シーン 2 ・オブジェクト 1 ・ルール 4' 'stage 11 halt validates'
 $null = Invoke-With PlayScene 'Lab'
 $null = Invoke-With StepScene 1
@@ -3343,12 +3344,16 @@ Assert-Near (Get-Actor Ball X) ($x + 0.1) 'one step moves 5 x 20 ms'
 Assert-Equal "$(Invoke-Macro CurrentSteps)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" "$($steps + 1)|True|調べ中" 'still halted after the step'
 $null = Invoke-Macro DebugResume
 Assert-Equal "$(Invoke-Macro MessageText)|$(Invoke-With DebugPanelText 'フラグ')" 'プレイ中|' 'resumed, the panel cleared'
+# The mouse scene's sheet is protected while its HUD changes.
+Press Fire
+Assert-Equal "$(Invoke-Macro SheetGuarded)|$(Invoke-With HudShownText 1)" 'True|7' 'the HUD changes on a protected sheet'
 $null = Invoke-Macro DebugHalt
 for ($n = 0; $n -lt 12 -and (Get-LastLog) -ne 'Lab|Win'; $n++) { $null = Invoke-Macro DebugStepOnce }
 Assert-Equal "$(Get-LastLog)|$(Invoke-Macro IsHalted)|$(Invoke-Macro MessageText)" 'Lab|Win|True|調べ中' 'a step that wins, waiting for Confirm, stays halted'
 $null = Invoke-Macro DebugResume
 if ((Invoke-Macro MessageText) -notlike 'クリア！*') { throw "the end shows again: $(Invoke-Macro MessageText)" }
 $null = Invoke-Macro StopGame
+Clear-TableRows $hudTable
 # Without a Confirm key nothing waits after the win: the halt ends with the run.
 $confirmRows = @()
 for ($i = $bindTable.ListRows.Count; $i -ge 1; $i--) {

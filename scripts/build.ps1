@@ -171,6 +171,8 @@ try {
     $excel.Run("'$($wb.Name)'!RefreshHome")
     $excel.Run("'$($wb.Name)'!WriteCopilotGuide")
     $homeTab.Activate()
+    # The square columns are too narrow for headings of two letters.
+    $excel.ActiveWindow.DisplayHeadings = $false
     $wb.SaveAs($target,52)
     $wb.Close($false)
 } finally {
