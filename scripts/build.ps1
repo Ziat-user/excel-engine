@@ -38,16 +38,13 @@ try {
 # Excel colors are BGR longs; Rgb keeps the theme readable as ordinary RGB triples.
 # src/CoreTypes.bas repeats these values as constants for the shapes VBA draws.
 function Rgb([int]$red,[int]$green,[int]$blue) { $red + 256*$green + 65536*$blue }
-$chrome = Rgb 20 21 23
-$base = Rgb 30 31 34
-$card = Rgb 43 45 49
-$raised = Rgb 56 59 64
-$edgeLine = Rgb 74 78 86
-$ink = Rgb 220 223 228
-$muted = Rgb 140 145 153
-$accent = Rgb 61 139 217
-$press = Rgb 45 112 186
-$go = Rgb 46 139 79
+$chrome = Rgb 238 242 239
+$card = Rgb 255 255 255
+$raised = Rgb 228 238 232
+$edgeLine = Rgb 159 176 166
+$ink = Rgb 21 32 26
+$muted = Rgb 76 90 82
+$go = Rgb 16 124 65
 $caution = Rgb 214 132 52
 $white = 0xFFFFFF
 function Set-Label($sheet,$address,$value,$bg=$card,$fg=$ink,$size=10) {
@@ -66,7 +63,7 @@ function Set-Label($sheet,$address,$value,$bg=$card,$fg=$ink,$size=10) {
 function Set-Title($sheet,$address,$value,$size=14) {
     Set-Label $sheet $address $value $chrome $ink $size
     $edge = $sheet.Range($address).Borders.Item(9)
-    $edge.Color = $accent
+    $edge.Color = $go
     $edge.Weight = -4138
 }
 function Set-Section($sheet,$address,$value) {
@@ -75,10 +72,11 @@ function Set-Section($sheet,$address,$value) {
 function Add-Action($sheet,$address,$caption,$macro,$color) {
     $r = $sheet.Range($address)
     $shape = $sheet.Shapes.AddShape(5,$r.Left,$r.Top,$r.Width,$r.Height)
-    $shape.Adjustments.Item(1) = 0.12
-    $shape.Fill.ForeColor.RGB = $color
+    $shape.Adjustments.Item(1) = 0
+    # $raised is a plain button: white with an ink outline.
+    $shape.Fill.ForeColor.RGB = $(if ($color -eq $raised) { $card } else { $color })
     if ($color -eq $raised) {
-        $shape.Line.ForeColor.RGB = $edgeLine
+        $shape.Line.ForeColor.RGB = $ink
         $shape.Line.Weight = 0.75
     } else { $shape.Line.Visible = 0 }
     $text = $shape.TextFrame2.TextRange
@@ -95,14 +93,13 @@ function Add-Action($sheet,$address,$caption,$macro,$color) {
 function Add-StatusColors($range) {
     $cell = $range.Cells.Item(1,1).Address()
     $ok = $range.FormatConditions.Add(2,[Reflection.Missing]::Value,"=LEFT($cell,5)=""検証 OK""")
-    $ok.Font.Color = Rgb 110 201 140
+    $ok.Font.Color = $go
     $bad = $range.FormatConditions.Add(2,[Reflection.Missing]::Value,"=OR(LEFT($cell,3)=""エラー"",ISNUMBER(FIND(""!"",$cell)))")
-    $bad.Font.Color = Rgb 240 113 108
+    $bad.Font.Color = Rgb 178 40 30
 }
 function Get-TabColor($name) {
     switch ($name) {
-        'Home' { $accent }
-        { $_ -in 'Scene','Game' } { $go }
+        { $_ -in 'Home','Scene','Game' } { $go }
         { $_ -in 'Debug','Profiler','SaveData' } { $caution }
         default { $raised }
     }
@@ -112,27 +109,25 @@ try {
     $excel.DisplayAlerts = $false
     $excel.EnableEvents = $false
     $wb = $excel.Workbooks.Open("$temp/game.xlsm")
-    # The Normal style paints every cell, including rows a table grows into, in the dark theme.
-    $normal = $wb.Styles.Item('Normal')
-    $normal.Interior.Color = $base
-    $normal.Font.Color = $ink
-    $engineStyle = $wb.TableStyles.Add('EngineDark')
+    # Cells have no fill, so the grid lines show on every sheet.
+    $wb.Styles.Item('Normal').Font.Color = $ink
+    $engineStyle = $wb.TableStyles.Add('EngineTable')
     $whole = $engineStyle.TableStyleElements.Item(0)
     $whole.Interior.Color = $card
-    $whole.Borders.Item(11).Color = $base
+    $whole.Borders.Item(11).Color = $edgeLine
     $header = $engineStyle.TableStyleElements.Item(1)
     $header.Interior.Color = $raised
     $header.Font.Bold = $true
-    $header.Borders.Item(9).Color = $accent
-    $engineStyle.TableStyleElements.Item(5).Interior.Color = Rgb 49 51 56
+    $header.Borders.Item(9).Color = $go
+    $engineStyle.TableStyleElements.Item(5).Interior.Color = Rgb 246 249 247
     foreach ($name in $sheetNames) {
         $tab = $wb.Sheets.Item($name)
         $tab.Activate()
         $excel.ActiveWindow.Zoom = 85
-        $excel.ActiveWindow.DisplayGridlines = $false
+        $excel.ActiveWindow.GridlineColor = Rgb 223 229 225
         $tab.Tab.Color = Get-TabColor $name
-        # Game is laid out by RenderEngine.PrepareScreen on every Play.
-        if ($name -eq 'Game') { continue }
+        # Game is laid out by RenderEngine.PrepareScreen on every Play, Home by home.ps1.
+        if ($name -in 'Game','Home') { continue }
         $tab.Columns.Item(1).ColumnWidth = 2
         $panel = $tab.Range('B1:Z40')
         $panel.ColumnWidth = 14
@@ -144,28 +139,7 @@ try {
     }
     . "$PSScriptRoot/tables.ps1"
     $homeTab = $wb.Sheets.Item('Home')
-    Set-Title $homeTab 'B2:H2' 'EXCEL ENGINE    /    2.0'
-    # Home holds the validation button and status in D4, export and import in row 8, the
-    # templates in row 12 and scene launchers from row 16 (src/EditorUI.bas).
-    Add-Action $homeTab 'B4:C5' '✓  全体を検証' 'CheckProject' $press
-    Set-Label $homeTab 'D4:H5' '未検証'
-    Add-StatusColors $homeTab.Range('D4:H5')
-    Add-Action $homeTab 'B8:C9' '書き出し（.xlsx）' 'ExportFromHome' $raised
-    Add-Action $homeTab 'D8:E9' '読み込み（.xlsx）' 'ImportFromHome' $raised
-    Add-Action $homeTab 'F8:G9' '一部を読み込む' 'ListPartsFromHome' $raised
-    Add-Action $homeTab 'H8:I9' '＋ 新しいシーン' 'NewSceneFromHome' $raised
-    Add-Action $homeTab 'B12:C13' 'Breakout' 'TemplateBreakout' $raised
-    Add-Action $homeTab 'D12:E13' 'Platformer' 'TemplatePlatformer' $raised
-    Add-Action $homeTab 'F12:G13' 'TopDownShooter' 'TemplateShooter' $raised
-    Add-Action $homeTab 'H12:I13' 'DungeonRPG' 'TemplateDungeon' $raised
-    foreach ($caption in @(@('B3','TOOLS'),@('B7','PROJECT'),@('B11','TEMPLATES    /    読み込むと今の定義を置き換えます'),@('B15','SCENES'))) {
-        $cell = $homeTab.Range($caption[0])
-        $cell.Value2 = $caption[1]
-        $cell.Font.Color = $muted
-        $cell.Font.Bold = $true
-        $cell.Font.Size = 8
-        $cell.VerticalAlignment = -4107
-    }
+    . "$PSScriptRoot/home.ps1"
     $debug = $wb.Sheets.Item('Debug')
     $debug.Range('B:F').ColumnWidth = 18
     Set-Label $debug 'B4:H4' '未検証'
@@ -173,7 +147,7 @@ try {
     $debug.Range('B6:F6').Value2 = @('StartedAt','SceneID','Result','Steps','Seconds')
     $log = $debug.ListObjects.Add(1,$debug.Range('B6:F6'),$null,1)
     $log.Name = 'PlayLog'
-    $log.TableStyle = 'EngineDark'
+    $log.TableStyle = 'EngineTable'
     $log.ShowAutoFilter = $false
     Set-Label $wb.Sheets.Item('Functions') 'B4:Z4' 'レベル表やドロップ表を、Excel のテーブルで 5 行目から下に置きます。テーブル名が表の名前、1 列目が鍵です。数式を使えます。ルールの Lookup・LookupFloor・PickRow で引きます（Play したときの計算結果を読みます）。'
     # Inspector: an ObjectID in C4, then one row per Schema property from row 7 (src/InspectorPanel.bas).
@@ -182,17 +156,13 @@ try {
     $idCell = $inspector.Range('C4')
     $idCell.Interior.Color = $raised
     $idCell.NumberFormat = '@'
-    Add-Action $inspector 'D4' '表示' 'ShowInspectorFromSheet' $press
+    Add-Action $inspector 'D4' '表示' 'ShowInspectorFromSheet' $go
     Add-Action $inspector 'E4:F4' '上書きを反映' 'ApplyInspector' $go
     Add-Action $inspector 'G4' 'Scene で見る' 'ShowInspectedInScene' $raised
     Set-Label $inspector 'B5:H5' '上書きの列を書き換えて「上書きを反映」を押すと Components の Overrides に書き戻します。空にした行は上書きを消し、ひな型か Schema の値に戻ります。値のない上書きは（空欄）と書きます。'
     $inspector.Range('G:G').ColumnWidth = 60
     $guide = $wb.Sheets.Item('CopilotGuide')
     foreach ($w in @(@('B',22),@('C',20),@('D',30),@('E',40),@('F',12),@('G',12),@('H',30),@('I',60))) { $guide.Range("$($w[0]):$($w[0])").ColumnWidth = $w[1] }
-    foreach ($surface in 'Home','Game') {
-        $wb.Sheets.Item($surface).Activate()
-        $excel.ActiveWindow.DisplayHeadings = $false
-    }
     # Launchers are generated by VBA from Settings / SceneSettings and UI / Labels.
     # The Scene sheet's controls are laid out by VBA (src/SceneEditor.bas).
     $excel.Run("'$($wb.Name)'!PrepareSceneSheet")

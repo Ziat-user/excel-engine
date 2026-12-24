@@ -1,7 +1,8 @@
 Option Explicit
 
-' The Game sheet is rebuilt on every Play. The viewport starts at B4 with one square cell
-' per world unit: ViewW columns by ViewH rows. The side panel sits one column to its right.
+' The Game sheet is rebuilt on every Play: the title in row 1, the message in row 2 like a
+' formula bar, and the viewport from B4 framed like a selection, with one square cell per world
+' unit: ViewW columns by ViewH rows. The side panel sits one column to its right.
 Public Const ViewTop As Long = 4
 Public Const ViewLeft As Long = 2
 Public CellPoints As Double
@@ -48,11 +49,12 @@ Private tilesLeft As Double, tilesTop As Double
 Private originX As Double, originY As Double, unitX As Double, unitY As Double
 ' HUD rows of this scene in Slot order, and the text each shows.
 Private hudRows As Collection, hudShown() As String
-Private Const HudTop As Long = ViewTop + 4
+' hudStep is the rows a slot takes: two when the view is tall enough for large values.
+Private hudStep As Long
 ' The dialogue box: a row for the speaker, two merged rows for the text, then one row a
 ' choice. It starts one row below the goal line; dialogueRows is how many rows it paints now.
 Private dialogueTop As Long, dialogueRows As Long
-Private Const GaugeCells As Long = 10
+Private Const GaugeCells As Long = 6
 ' The debug panel: four columns right of the side panel, one column apart, from the view's
 ' top row (docs/段階11計画.md section 5.3). debugKinds holds "head" or "body" for each row drawn.
 Private debugColumn As Long, debugRows As Long, debugKinds() As String
@@ -87,27 +89,45 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     sh.Cells.ColumnWidth = 8
     sh.Cells.Font.Name = "Yu Gothic UI"
     sh.Cells.Font.Size = 10
-    sh.Columns(1).ColumnWidth = 2
+    sh.Columns(1).ColumnWidth = 3
     CellPoints = CellSize(w, h)
     SetColumnPoints sh, ViewLeft, ViewLeft + w - 1, CellPoints
     sh.Range(sh.Rows(ViewTop), sh.Rows(ViewTop + h - 1)).RowHeight = CellPoints
     panelColumn = ViewLeft + w + 1
     sh.Columns(panelColumn - 1).ColumnWidth = 2
-    sh.Range(sh.Columns(panelColumn), sh.Columns(panelColumn + 1)).ColumnWidth = 12
+    sh.Columns(panelColumn).ColumnWidth = 14
+    sh.Columns(panelColumn + 1).ColumnWidth = 22
     sh.Cells(ViewTop, ViewLeft).Resize(h, w).Interior.Color = RgbOf(s, "BG")
-    ' Title row: the scene title over the viewport, Retry and Stop over the panel.
-    sh.Rows(2).RowHeight = 30
-    With sh.Range(sh.Cells(2, ViewLeft), sh.Cells(2, panelColumn - 1))
+    sh.Rows(1).RowHeight = 34
+    With sh.Range(sh.Cells(1, ViewLeft), sh.Cells(1, panelColumn - 2))
         .Merge
         WriteText .Cells(1, 1), title
-        .Interior.Color = ColorChrome
-        .Font.Size = 13
+        .Font.Size = 18
         .Font.Bold = True
         .HorizontalAlignment = -4131
-        .IndentLevel = 1
+        .VerticalAlignment = -4108
+    End With
+    ' The message, over the viewport; Retry and Stop over the panel. Two lines fit.
+    sh.Rows(2).RowHeight = 38
+    DrawViewFrame sh.Cells(ViewTop, ViewLeft).Resize(h, w)
+    With sh.Cells(2, 1)
+        .Value2 = "fx"
+        .Font.Bold = True
+        .Font.Italic = True
+        .Font.Color = ColorGo
+        .HorizontalAlignment = -4108
+        .VerticalAlignment = -4108
+    End With
+    With MessageArea()
+        .Merge
+        .Interior.Color = ColorCard
+        .WrapText = True
+        .HorizontalAlignment = -4131
+        .VerticalAlignment = -4108
+        .BorderAround LineStyle:=1, Weight:=2, Color:=ColorEdge
     End With
     AddButton(sh, sh.Cells(2, panelColumn), ChrW(&H21BB) & "  Retry", "Retry", ColorRaised).Name = "RetryButton"
-    AddButton(sh, sh.Cells(2, panelColumn + 1), "■  Stop", "StopGame", ColorHalt).Name = "StopButton"
+    AddButton(sh, sh.Cells(2, panelColumn + 1), "■  Stop", "StopGame", ColorInk).Name = "StopButton"
     ' The debug halt and its step, over the debug panel.
     debugColumn = panelColumn + 3
     debugRows = 0
@@ -124,26 +144,14 @@ Public Sub PrepareScreen(ByVal sceneID As String)
         .Font.Color = ColorMuted
         .HorizontalAlignment = -4131
     End With
-    With sh.Range(sh.Cells(ViewTop, panelColumn), sh.Cells(ViewTop, panelColumn + 1))
-        .Merge
-        .Value2 = "MESSAGE"
-        .Interior.Color = ColorRaised
-        .Font.Color = ColorMuted
-        .Font.Size = 9
-        .Font.Bold = True
-    End With
-    With MessageArea()
-        .Merge
-        .Interior.Color = ColorCard
-        .WrapText = True
-        .VerticalAlignment = -4160
-    End With
     PrepareHud sh, sceneID
+    DrawControls sh, sceneID
     ' Under the goal line, and under the HUD, whose panel the box also spans.
     dialogueTop = ViewTop + h + 3
-    If dialogueTop < HudTop + hudRows.Count + 1 Then dialogueTop = HudTop + hudRows.Count + 1
+    If dialogueTop < ViewTop + hudRows.Count * hudStep + 1 Then dialogueTop = ViewTop + hudRows.Count * hudStep + 1
     dialogueRows = 0
     sh.Rows(dialogueTop).Font.Bold = True
+    sh.Rows(dialogueTop).Font.Color = ColorGo
     With sh.Range(sh.Cells(dialogueTop + 1, ViewLeft), sh.Cells(dialogueTop + 2, panelColumn + 1))
         .Merge
         .WrapText = True
@@ -156,6 +164,21 @@ Public Sub PrepareScreen(ByVal sceneID As String)
 problem:
     Application.ScreenUpdating = True
     Err.Raise Err.Number, , Err.Description
+End Sub
+
+' The viewport's frame and handle, drawn just outside its cells like a selected range.
+Private Sub DrawViewFrame(ByVal view As Range)
+    Dim shp As Shape
+    Set shp = view.Worksheet.Shapes.AddShape(1, view.Left - 1.5, view.Top - 1.5, view.Width + 3, view.Height + 3)
+    shp.Name = "ViewFrame"
+    shp.Fill.Visible = False
+    shp.Line.ForeColor.RGB = ColorGo
+    shp.Line.Weight = 2.25
+    Set shp = view.Worksheet.Shapes.AddShape(1, view.Left + view.Width, view.Top + view.Height, 7, 7)
+    shp.Name = "ViewHandle"
+    shp.Fill.ForeColor.RGB = ColorGo
+    shp.Line.ForeColor.RGB = ColorCard
+    shp.Line.Weight = 0.75
 End Sub
 
 ' Create the actor shapes, lowest SortOrder first so higher ones are drawn on top.
@@ -354,7 +377,7 @@ Private Sub DrawSprite(ByVal shp As Shape, ByVal sprite As Object, Optional ByVa
         .MarginBottom = 0
         .WordWrap = False
         .TextRange.Font.Bold = True
-        .TextRange.Font.Fill.ForeColor.RGB = ColorChrome
+        .TextRange.Font.Fill.ForeColor.RGB = ColorInk
     End With
     shp.TextFrame.HorizontalAlignment = -4108
     shp.TextFrame.VerticalAlignment = -4108
@@ -657,8 +680,13 @@ Private Sub PrepareTiles(ByVal sh As Worksheet, ByVal sceneID As String)
     Set view = sh.Cells(ViewTop, ViewLeft).Resize(viewH, viewW)
     view.NumberFormat = ";;;"
     For Each key In TileIndex.Keys
-        color = ColorEdge
-        If Not IsEmpty(TileKinds(key)("SpriteID")) Then color = RgbOf(Sprites(TileKinds(key)("SpriteID")), "")
+        If Not IsEmpty(TileKinds(key)("SpriteID")) Then
+            color = RgbOf(Sprites(TileKinds(key)("SpriteID")), "")
+        ElseIf TileKinds(key)("Solid") Then
+            color = ColorTile
+        Else
+            color = RgbOf(Scenes(sceneID), "BG")
+        End If
         ' Type xlCellValue, Operator xlEqual.
         view.FormatConditions.Add(1, 3, "=" & TileIndex(key)).Interior.Color = color
     Next
@@ -717,31 +745,20 @@ Private Sub PrepareTilePictures()
     Next
 End Sub
 
-' Keep a stable shape per world cell whose tile has a sprite. A tile without one is only
-' ColorEdge: when no cell of the map is blank, the view cells take that color and need no
-' shapes. A map that mixes both keeps the shapes, so the border between them scrolls smoothly.
+' Keep a stable shape per world cell whose tile is drawn. A tile with neither a sprite nor Solid
+' shows the scene's background, which the view cells already have, so it needs no shape.
 ' Large maps stay on the bounded cell renderer.
 Private Function IndexMapTiles() As Boolean
-    Dim grid As Variant, r As Long, c As Long, filled As Long, blank As Boolean, bare As Boolean, bareShapes As Boolean
+    Dim grid As Variant, r As Long, c As Long, filled As Long
     grid = SceneMaps(sceneNow)
-    For r = 1 To WorldH
-        For c = 1 To WorldW
-            If Len(grid(r, c)) = 0 Then
-                blank = True
-            Else
-                filled = filled + 1
-                If filled > MaxTileShapes Then Exit Function
-                If IsEmpty(TileKinds(grid(r, c))("SpriteID")) Then bare = True
-            End If
-        Next
-    Next
-    bareShapes = bare And blank
     ReDim mapTiles(1 To MaxTileShapes)
     mapTileCount = 0
     For r = 1 To WorldH
         For c = 1 To WorldW
             If Len(grid(r, c)) > 0 Then
-                If bareShapes Or Not IsEmpty(TileKinds(grid(r, c))("SpriteID")) Then
+                If filled = MaxTileShapes Then Exit Function
+                filled = filled + 1
+                If TileKinds(grid(r, c))("Solid") Or Not IsEmpty(TileKinds(grid(r, c))("SpriteID")) Then
                     mapTileCount = mapTileCount + 1
                     With mapTiles(mapTileCount)
                         .x = c
@@ -752,7 +769,6 @@ Private Function IndexMapTiles() As Boolean
             End If
         Next
     Next
-    If bare And Not blank Then GameSheet().Cells(ViewTop, ViewLeft).Resize(viewH, viewW).Interior.Color = ColorEdge
     IndexMapTiles = True
 End Function
 
@@ -770,7 +786,7 @@ Private Function MakeMapTile(ByRef tile As MapTile) As Shape
         shp.Visible = False
         shp.Line.Visible = False
         shp.Fill.Solid
-        shp.Fill.ForeColor.RGB = ColorEdge
+        shp.Fill.ForeColor.RGB = ColorTile
         If Len(id) > 0 Then shp.Fill.ForeColor.RGB = RgbOf(Sprites(id), "")
     End If
     shp.Name = "MapTile_" & tile.x & "_" & tile.y
@@ -889,7 +905,8 @@ Private Sub DrawDialogue()
     If dialogueRows > 0 Then
         With sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1))
             .ClearContents
-            .Interior.Color = ThisWorkbook.Styles("Normal").Interior.Color
+            .Interior.Pattern = -4142
+            .Borders.LineStyle = -4142
         End With
         dialogueRows = 0
     End If
@@ -898,7 +915,10 @@ Private Sub DrawDialogue()
     Set line = DialogueLines(lineID)
     If DialogueChoices.Exists(lineID) Then n = DialogueChoices(lineID).Count
     dialogueRows = 3 + n
-    sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1)).Interior.Color = ColorCard
+    With sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop + dialogueRows - 1, panelColumn + 1))
+        .Interior.Color = ColorCard
+        .BorderAround LineStyle:=1, Weight:=2, Color:=ColorInk
+    End With
     WriteText sh.Cells(dialogueTop, ViewLeft), CStr(line("Speaker"))
     text = Inserted(CStr(line("Text")))
     ' A line without choices goes on with Confirm.
@@ -935,10 +955,11 @@ Public Function DialogueShown() As String
     Next
 End Function
 
-' One row a slot under MESSAGE: the label, then the value or a gauge.
+' One or two rows a slot from the view's top: the label, then the value or a gauge.
 Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)
-    Dim rows As Collection, i As Long, k As Long, row As Variant, pos As Long
+    Dim rows As Collection, i As Long, k As Long, c As Long, row As Variant, pos As Long
     Set hudRows = New Collection
+    hudStep = 1
     If Not HudSlots.Exists(sceneID) Then Exit Sub
     Set rows = HudSlots(sceneID)
     ' Slot order, ties impossible: Slot is unique in a scene.
@@ -948,19 +969,27 @@ Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)
         Next
     Next
     ReDim hudShown(1 To hudRows.Count)
-    With sh.Range(sh.Cells(HudTop - 1, panelColumn), sh.Cells(HudTop - 1, panelColumn + 1))
-        .Merge
-        .Value2 = "HUD"
-        .Interior.Color = ColorRaised
-        .Font.Color = ColorMuted
-        .Font.Size = 9
-        .Font.Bold = True
-    End With
+    ' Large values when the controls still fit under them.
+    If viewH >= 2 * hudRows.Count + 5 Then hudStep = 2
     For k = 1 To hudRows.Count
-        pos = HudTop + k - 1
+        pos = ViewTop + (k - 1) * hudStep
+        For c = panelColumn To panelColumn + 1
+            With sh.Cells(pos, c).Resize(hudStep, 1)
+                If hudStep > 1 Then .Merge
+                .Interior.Color = ColorCard
+                .VerticalAlignment = -4108
+            End With
+        Next
+        sh.Cells(pos, panelColumn).Resize(hudStep, 2).BorderAround LineStyle:=1, Weight:=2, Color:=ColorInk
         WriteText sh.Cells(pos, panelColumn), CStr(hudRows(k)("Label"))
-        sh.Cells(pos, panelColumn).Font.Color = ColorMuted
-        sh.Range(sh.Cells(pos, panelColumn), sh.Cells(pos, panelColumn + 1)).Interior.Color = ColorCard
+        With sh.Cells(pos, panelColumn + 1)
+            .HorizontalAlignment = -4152
+            .Font.Bold = True
+            .Font.Color = ColorGo
+            If hudStep > 1 Then .Font.Size = IIf(IsEmpty(hudRows(k)("MaxVariable")), 20, 12)
+            ' A number written as text is meant here: no green error mark.
+            .Errors(3).Ignore = True
+        End With
         hudShown(k) = vbNullChar
     Next
 End Sub
@@ -975,36 +1004,123 @@ Private Sub UpdateHud()
         Set row = hudRows(k)
         text = HudText(row)
         If text <> hudShown(k) Then
-            WriteText GameSheet().Cells(HudTop + k - 1, panelColumn + 1), text
+            WriteText GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1), text
             hudShown(k) = text
         End If
     Next
 End Sub
 
 Private Function HudText(ByVal row As Object) As String
-    Dim v As Variant, top As Double, filled As Long, share As Double
+    Dim v As Variant, top As Double, filled As Long, share As Double, boxes As Long
     v = VariableValue(row("Variable"))
     If IsEmpty(row("MaxVariable")) Then
         If VarType(v) = vbBoolean Then HudText = IIf(v, "TRUE", "FALSE") Else HudText = CStr(v)
         Exit Function
     End If
     top = VariableValue(row("MaxVariable"))
+    ' A small whole maximum, such as lives, gets one box each.
+    boxes = GaugeCells
+    If top >= 1 And top < GaugeCells And top = Int(top) Then boxes = top
     ' Clamp as a Double first: a huge ratio would overflow a Long.
-    If top > 0 Then share = GaugeCells * v / top + 0.5
+    If top > 0 Then share = boxes * v / top + 0.5
     If share < 0 Then share = 0
-    If share > GaugeCells Then share = GaugeCells
+    If share > boxes Then share = boxes
     filled = Int(share)
-    HudText = Replace(Space$(filled), " ", ChrW(&H25A0)) & Replace(Space$(GaugeCells - filled), " ", ChrW(&H25A1)) & " " & CStr(v) & " / " & CStr(top)
+    HudText = Replace(Space$(filled), " ", ChrW(&H25A0)) & Replace(Space$(boxes - filled), " ", ChrW(&H25A1)) & " " & CStr(v) & " / " & CStr(top)
 End Function
 
 ' For tests: the text of HUD slot k as drawn.
 Public Function HudShownText(ByVal k As Long) As String
-    HudShownText = GameSheet().Cells(HudTop + k - 1, panelColumn + 1).Text
+    HudShownText = GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1).Text
+End Function
+
+' The keys of the scene under the HUD, as many lines as the view's rows leave.
+Private Sub DrawControls(ByVal sh As Worksheet, ByVal sceneID As String)
+    Dim lines As Collection, top As Long, k As Long, n As Long
+    Set lines = ControlLines(sceneID)
+    top = ViewTop + hudRows.Count * hudStep + IIf(hudRows.Count > 0, 1, 0)
+    n = ViewTop + viewH - 1 - top
+    If n > lines.Count Then n = lines.Count
+    If n < 1 Then Exit Sub
+    With sh.Cells(top, panelColumn)
+        .Value2 = "操作"
+        .Font.Bold = True
+        .Font.Size = 9
+        .Font.Color = ColorMuted
+    End With
+    With sh.Cells(top + 1, panelColumn).Resize(n, 2)
+        .Interior.Color = ColorCard
+        .Borders.Color = ColorEdge
+        .Font.Size = 9
+        .VerticalAlignment = -4108
+        .Columns(1).Font.Bold = True
+        .Columns(1).Font.Color = ColorGo
+    End With
+    For k = 1 To n
+        WriteText sh.Cells(top + k, panelColumn), CStr(lines(k)(0))
+        WriteText sh.Cells(top + k, panelColumn + 1), CStr(lines(k)(1))
+    Next
+End Sub
+
+' Array(key, what it does) from Bindings: the moves on one line, then the other actions in
+' table order. An action with several keys shows the first.
+Private Function ControlLines(ByVal sceneID As String) As Collection
+    Dim firstKeys As Object, key As Variant, action As Variant, moves As String, lines As Collection
+    Set lines = New Collection
+    Set ControlLines = lines
+    If Not KeyBindings.Exists(sceneID) Then Exit Function
+    Set firstKeys = Dict()
+    For Each key In KeyBindings(sceneID).Keys
+        action = CStr(KeyBindings(sceneID)(key))
+        If Not firstKeys.Exists(action) Then firstKeys.Add action, KeyMark(CStr(key))
+    Next
+    For Each action In Array("MoveLeft", "MoveRight", "MoveUp", "MoveDown")
+        If firstKeys.Exists(action) Then
+            moves = moves & IIf(Len(moves) > 0, " ", "") & firstKeys(action)
+            firstKeys.Remove action
+        End If
+    Next
+    If Len(moves) > 0 Then lines.Add Array(moves, "移動")
+    For Each action In firstKeys.Keys
+        lines.Add Array(firstKeys(action), ActionLabel(CStr(action)))
+    Next
+End Function
+
+Private Function KeyMark(ByVal key As String) As String
+    Select Case key
+        Case "Left": KeyMark = ChrW(&H2190)
+        Case "Up": KeyMark = ChrW(&H2191)
+        Case "Right": KeyMark = ChrW(&H2192)
+        Case "Down": KeyMark = ChrW(&H2193)
+        Case "Escape": KeyMark = "Esc"
+        Case "MouseLeft": KeyMark = "クリック"
+        Case Else: KeyMark = key
+    End Select
+End Function
+
+' The engine's own action names in Japanese; a name of the project is shown as written.
+Private Function ActionLabel(ByVal action As String) As String
+    Select Case action
+        Case "Jump": ActionLabel = "ジャンプ"
+        Case "Fire": ActionLabel = "撃つ"
+        Case "Confirm": ActionLabel = "決定"
+        Case "Pause": ActionLabel = "一時停止"
+        Case "Wait": ActionLabel = "待つ"
+        Case Else: ActionLabel = action
+    End Select
+End Function
+
+' For tests: the lines under 操作, as "key,label|...".
+Public Function ControlsText(ByVal sceneID As String) As String
+    Dim line As Variant
+    For Each line In ControlLines(sceneID)
+        ControlsText = ControlsText & IIf(Len(ControlsText) > 0, "|", "") & line(0) & "," & line(1)
+    Next
 End Function
 
 Private Function MessageArea() As Range
     With GameSheet()
-        Set MessageArea = .Range(.Cells(ViewTop + 1, panelColumn), .Cells(ViewTop + 2, panelColumn + 1))
+        Set MessageArea = .Range(.Cells(2, ViewLeft), .Cells(2, panelColumn - 2))
     End With
 End Function
 

@@ -1,10 +1,10 @@
 Option Explicit
 
-' Home shows the validation status in D4, export and import in row 8, the templates in row 12
-' and one launcher per SceneSettings row from row 16. The launchers are rebuilt from the
-' tables, so a new scene never needs a hand-made button.
-Public Const HomeStatus As String = "D4"
-Private Const firstLauncherRow As Long = 16
+' scripts/home.ps1 draws Home on square cells: the logo, the validation status in BE3, the
+' templates and the file buttons. The launchers, one per SceneSettings row, go down the left
+' from row 21 and are rebuilt from the tables, so a new scene never needs a hand-made button.
+Public Const HomeStatus As String = "BE3"
+Private Const firstLauncherRow As Long = 21
 Private Const xlsxFilter As String = "Excel ブック (*.xlsx),*.xlsx"
 
 Public Sub ShowStatus(ByVal text As String)
@@ -88,8 +88,8 @@ End Sub
 
 Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry As Variant)
     Dim r As Long, area As Range, shp As Shape
-    r = firstLauncherRow + (slot \ 3) * 3
-    Set area = home.Range(Choose(slot Mod 3 + 1, "B", "D", "F") & r & ":" & Choose(slot Mod 3 + 1, "C", "E", "H") & r + 1)
+    r = firstLauncherRow + slot * 5
+    Set area = home.Range("B" & r & ":X" & r + 3)
     ' A play mark and the SceneID under the title, so a title such as 新しいシーン does not
     ' read as a command that makes a scene.
     Set shp = AddButton(home, area, ChrW(&H25B6) & " " & entry(1) & vbLf & entry(0), "LaunchFromHome", ColorGo)
@@ -97,8 +97,8 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
     shp.AlternativeText = entry(0)
     ' vbLf is a line break, not a paragraph: size the ID line by its characters.
     With shp.TextFrame2.TextRange
-        .Font.Size = 11
-        .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 8
+        .Font.Size = 15
+        .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 9
     End With
 End Sub
 

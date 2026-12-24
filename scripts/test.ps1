@@ -89,7 +89,7 @@ function Assert-Rejected($sheet,$address,$case) {
     Assert-Equal $wb.ActiveSheet.Name $sheet "$case sheet"
     Assert-Equal $excel.ActiveCell.Address(0,0) $address "$case cell"
     if ($debug.Range('B4').Text -notlike "$sheet!$address *") { throw "$case message: $($debug.Range('B4').Text)" }
-    Assert-Equal $homeTab.Range('D4').Text $debug.Range('B4').Text "$case home status"
+    Assert-Equal $homeTab.Range('BE3').Text $debug.Range('B4').Text "$case home status"
 }
 
 # --- Startup ---------------------------------------------------------------------------
@@ -98,14 +98,14 @@ $names = @(); foreach ($sheet in $wb.Worksheets) { $names += $sheet.Name }
 Assert-Equal ($names -join ',') 'Home,Scene,Game,Hierarchy,Inspector,Components,Prefabs,Assets,Animation,UI,Scripts,Variables,Functions,Input,Settings,Debug,Profiler,SaveData,CopilotGuide' 'tabs'
 Assert-Equal (Get-Launchers) 'Launch_Main=▶ 新しいシーン/Main' 'one launcher for the empty scene'
 Assert-Valid 'シーン 1 ・オブジェクト 0 ・ルール 0' 'empty project validates'
-Assert-Equal $homeTab.Range('D4').Text $debug.Range('B4').Text 'home status'
+Assert-Equal $homeTab.Range('BE3').Text $debug.Range('B4').Text 'home status'
 
 # --- Play, pause, resume, stop ---------------------------------------------------------
 Start-Budget 700
 $null = Invoke-With PlayScene 'Main'
 Wait-Clock 700
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'play opens Game'
-Assert-Equal $game.Range('B2').Text '新しいシーン' 'game title'
+Assert-Equal $game.Range('B1').Text '新しいシーン' 'game title'
 Assert-Equal (Invoke-Macro MessageText) 'プレイ中' 'panel message'
 $background = 22 + 256*24 + 65536*28
 Assert-Equal $game.Cells.Item(4,2).Interior.Color $background 'viewport top left'
@@ -169,8 +169,8 @@ $titleCell.Value2 = "'=1+1"
 Start-Budget 200
 $null = Invoke-With PlayScene 'Main'
 Wait-Clock 200
-Assert-Equal $game.Range('B2').Text '=1+1' 'title written as text'
-Assert-Equal $game.Range('B2').HasFormula 'False' 'no formula from table text'
+Assert-Equal $game.Range('B1').Text '=1+1' 'title written as text'
+Assert-Equal $game.Range('B1').HasFormula 'False' 'no formula from table text'
 $null = Invoke-Macro StopGame
 $titleCell.Value2 = '新しいシーン'
 
@@ -202,7 +202,7 @@ Start-Budget 500
 $null = Invoke-With PlayScene 'Maze'
 Wait-Clock 500
 Assert-Equal $wb.ActiveSheet.Name 'Game' 'turn scene plays'
-Assert-Equal $game.Range('B2').Text 'Maze' 'title falls back to SceneID'
+Assert-Equal $game.Range('B1').Text 'Maze' 'title falls back to SceneID'
 if ([int](Invoke-Macro CurrentSteps) -lt 5) { throw 'turn scene frame loop did not run' }
 $null = Invoke-Macro StopGame
 $turn.Delete()
@@ -598,7 +598,7 @@ function Clear-Stage3 {
     foreach ($t in @($rulesTable,$condTable,$varTable,$typesTable,$defaultsTable,$hudTable,$objectTable,$overrideTable)) { Clear-TableRows $t }
 }
 function Get-Var([string]$name) { Invoke-With VariableValue $name }
-function Get-Message { $game.Cells.Item(5, 23).Text }
+function Get-Message { Invoke-Macro MessageText }
 
 # Breakout from tables alone: 20 bricks, one ball under each column and a second ball in the
 # first column, so two balls hit the same brick in the same step.
@@ -754,7 +754,7 @@ Set-TableRows $rulesTable @(
 Set-TableRows $condTable @(@('Tick','Timer','EQ','T1'), @('Tock','Timer','EQ','T2'))
 Assert-Valid 'シーン 1 ・オブジェクト 2 ・ルール 3' 'timer rules validate'
 $null = Invoke-With PlayScene 'Main'
-Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 10) 3 / 3" 'full gauge'
+Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 3) 3 / 3" 'full gauge'
 $null = Invoke-With StepScene 4
 Assert-Equal (Invoke-With FlagValue 'Ready') 'False' 'timer not yet run out'
 Assert-Equal (Invoke-With HasActor 'Lamp') 'False' 'inactive object hidden'
@@ -763,7 +763,7 @@ Assert-Equal (Invoke-With FlagValue 'Ready') 'True' 'timer sets the flag after 1
 Assert-Equal (Invoke-With HasActor 'Lamp') 'True' 'SetActive shows the object'
 Assert-Equal (Invoke-With HasActor 'Wick') 'True' 'and its child'
 Assert-Equal $game.Shapes.Item('Actor_Lamp').Visible -1 'its shape is shown'
-Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 7)$([string][char]0x25A1 * 3) 2 / 3" 'gauge follows the variable'
+Assert-Equal (Invoke-With HudShownText 1) "$([string][char]0x25A0 * 2)$([string][char]0x25A1) 2 / 3" 'gauge follows the variable'
 $null = Invoke-With StepScene 5
 Assert-Equal (Get-LastLog) 'Main|GameOver' 'GameOver logged'
 Assert-Equal (Get-Actor Lamp DestroyedAt) 10 'switching it off and on does not cancel the Destroy'
@@ -1312,7 +1312,7 @@ Press MoveDown
 Assert-Equal (Get-Scene) 'Field' 'door leads to the field'
 Assert-Equal (Get-LastLog) 'Town|LoadScene' 'town run logged'
 Assert-Equal "$(Get-Var Gold)|$(Get-Var Mood)|$(Get-Var Turns)|$(Get-Flag DoorOpen)" '6|happy|0|True' 'Game scope and flags carry over, Scene scope restarts'
-Assert-Equal $game.Range('B2').Text 'Field' 'field drawn'
+Assert-Equal $game.Range('B1').Text 'Field' 'field drawn'
 Press Fire
 Assert-Equal (Get-Flag DoorOpen) 'False' 'flag cleared in the field'
 $null = Invoke-Macro Retry
@@ -1502,7 +1502,7 @@ if (-not $scriptDir) { $scriptDir = $PSScriptRoot }
 $templateDir = Join-Path (Split-Path $scriptDir) 'templates'
 $ioDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory $ioDir
-function Get-Status { $homeTab.Range('D4').Text }
+function Get-Status { $homeTab.Range('BE3').Text }
 function Import-Book([string]$path) { $null = Invoke-With ImportProject $path; Get-Status }
 function Assert-Imported([string]$path,$case) {
     $status = Import-Book $path
@@ -1545,9 +1545,11 @@ $steps = Invoke-Run StepPilot @(20000, 'Paddle', 'Ball', '', '', 0)
 Assert-Equal "$(Get-LastLog)|$(Get-Var Score)|$(Get-Var Lives)" 'Breakout|Win|300|3' "Breakout cleared in $steps steps"
 Assert-Imported (Join-Path $templateDir 'Platformer.xlsx') 'Platformer imports'
 $null = Invoke-With PlayScene 'Stage1'
-# The sky has no sprite: its color is on the view cells, and only the ground and blocks are shapes.
+# The sky has no sprite: it shows the scene's background, and only the ground and blocks are shapes.
 $tileShapes = @($game.Shapes | Where-Object { $_.Name -like 'MapTile_*' }).Count
-Assert-Equal "$tileShapes|$($game.Cells.Item(4,2).Interior.Color)" "48|$(Rgb 74 78 86)" 'Platformer draws no shapes for the sky'
+Assert-Equal "$tileShapes|$($game.Cells.Item(4,2).Interior.Color)" "48|$(Rgb 120 180 230)" 'Platformer draws no shapes for the sky'
+$arrows = "$([char]0x2190) $([char]0x2192) $([char]0x2191) $([char]0x2193)"
+Assert-Equal (Invoke-With ControlsText 'Stage1') "$arrows,移動|Space,ジャンプ|Enter,決定|Esc,一時停止" 'the keys beside the view'
 Set-Held @('MoveRight')
 $null = Invoke-With StepScene 70
 $floorTile = Get-Shape 'MapTile_12_15'
@@ -3239,7 +3241,7 @@ function New-FunctionTable([string]$name,[int]$row,[int]$column,$rows) {
     $table.Name = $name
     $table
 }
-function Get-Status { $homeTab.Range('D4').Text }
+function Get-Status { $homeTab.Range('BE3').Text }
 # Levels: NeedExp 0, 10, 20 and MaxHP 10, 15, 20, the later rows by formulas.
 $levels = New-FunctionTable Levels 6 2 @(
     ,@('Level','NeedExp','MaxHP')

@@ -57,7 +57,7 @@ Public Sub PrepareSceneSheet()
             .Interior.Color = ColorRaised
         End With
     Next
-    AddButton(sh, sh.Range("L4:O4"), "表示", "ShowSceneFromSheet", ColorPress).Name = "SceneShow"
+    AddButton(sh, sh.Range("L4:O4"), "表示", "ShowSceneFromSheet", ColorGo).Name = "SceneShow"
     AddButton(sh, sh.Range("P4:U4"), "配置を反映", "ApplySceneEdits", ColorGo).Name = "SceneApply"
     AddButton(sh, sh.Range("L5:O5"), "ここに置く", "PlaceObjectHere", ColorRaised).Name = "ScenePlace"
     AddButton(sh, sh.Range("P5:S5"), "消す", "DeleteSelectedObject", ColorRaised).Name = "SceneDelete"
@@ -163,11 +163,11 @@ Public Sub ShowScene(ByVal sceneID As String)
     area.Value2 = data
     With area
         .Font.Size = 8
-        .Font.Color = ColorMuted
+        .Font.Color = InkOn(RgbOf(s, "BG"))
         .HorizontalAlignment = -4108
         .VerticalAlignment = -4108
         .Interior.Color = RgbOf(s, "BG")
-        .Borders.Color = ColorCard
+        .Borders.Color = ColorEdge
     End With
     For r = 1 To h
         For c = 1 To w
@@ -206,15 +206,21 @@ Private Sub ClearEditor(ByVal sh As Worksheet)
     sh.Range(sh.Cells(1, StoreColumn), sh.Cells(2, StoreColumn)).ClearContents
 End Sub
 
-' A tile cell takes the color of its tile's Sprite; a code without one keeps the background.
+' A tile cell takes the color of its tile's Sprite. Without one a solid tile is gray and any
+' other keeps the background, as in play.
 Private Sub PaintTile(ByVal cell As Range, ByVal code As String, ByVal s As Object)
-    Dim spriteID As String
-    cell.Interior.Color = RgbOf(s, "BG")
-    If Not TileKinds.Exists(code) Then Exit Sub
-    spriteID = CStr(TileKinds(code)("SpriteID"))
-    If Len(spriteID) > 0 Then
-        If Sprites.Exists(spriteID) Then cell.Interior.Color = RgbOf(Sprites(spriteID), "")
+    Dim spriteID As String, color As Long
+    color = RgbOf(s, "BG")
+    If TileKinds.Exists(code) Then
+        spriteID = CStr(TileKinds(code)("SpriteID"))
+        If Len(spriteID) > 0 Then
+            If Sprites.Exists(spriteID) Then color = RgbOf(Sprites(spriteID), "")
+        ElseIf TileKinds(code)("Solid") Then
+            color = ColorTile
+        End If
     End If
+    cell.Interior.Color = color
+    cell.Font.Color = InkOn(color)
 End Sub
 
 ' Typing into the grid paints the cells again (ThisWorkbook.Workbook_SheetChange).
@@ -286,11 +292,11 @@ Private Sub DrawObject(ByVal sh As Worksheet, ByVal id As String)
         ' Nothing to see in play: a dashed frame with the ID.
         Set shp = sh.Shapes.AddShape(1, l, t, unitX, unitY)
         shp.Fill.Visible = False
-        shp.Line.ForeColor.RGB = ColorMuted
+        shp.Line.ForeColor.RGB = InkOn(RgbOf(Scenes(row("SceneID")), "BG"))
         shp.Line.DashStyle = 4
         shp.TextFrame2.TextRange.Text = id
         shp.TextFrame2.TextRange.Font.Size = 6
-        shp.TextFrame2.TextRange.Font.Fill.ForeColor.RGB = ColorInk
+        shp.TextFrame2.TextRange.Font.Fill.ForeColor.RGB = InkOn(RgbOf(Scenes(row("SceneID")), "BG"))
         shp.TextFrame2.MarginLeft = 0
         shp.TextFrame2.MarginRight = 0
         shp.TextFrame2.WordWrap = False
@@ -302,7 +308,7 @@ Private Sub DrawObject(ByVal sh As Worksheet, ByVal id As String)
         shp.Fill.Transparency = 0.6
         shp.Line.Visible = True
         shp.Line.DashStyle = 4
-        shp.Line.ForeColor.RGB = ColorMuted
+        shp.Line.ForeColor.RGB = InkOn(RgbOf(Scenes(row("SceneID")), "BG"))
         On Error GoTo 0
     End If
     shp.Placement = 3

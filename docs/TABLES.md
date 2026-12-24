@@ -25,10 +25,10 @@
 | Components・Overrides | ObjectID, Component, Property, Value | 個体ごとの上書きです。行を消すと、ひな型か Schema の値に戻ります。 |
 | Assets・Sprites | SpriteID, ImagePath, Shape, Red, Green, Blue, Glyph | ImagePath は PNG です。ブックのフォルダからの相対パスか、絶対パスで書きます。<br>空欄か読めないときは、Shape（Rect / RoundedRect / Oval / Triangle）と RGB（0〜255）の図形で表示します。<br>`Box` は Schema の既定の見た目なので残します。 |
 | Assets・Audio | AudioID, Kind, FilePath, Volume, Loop | Kind は BGM / SE、Volume は 0〜100 です。Loop を TRUE にできるのは BGM だけです。<br>ファイルがなくてもプレイは止まらず、Debug に警告を出します。 |
-| Assets・Tiles | TileCode, Name, Solid, SpriteID, Tag | Map シートに書く記号です。Solid が TRUE なら床や壁として当たります。<br>Tag を書いたタイルは、OnTileEnter・OnTileExit を起こします。 |
+| Assets・Tiles | TileCode, Name, Solid, SpriteID, Tag | Map シートに書く記号です。Solid が TRUE なら床や壁として当たります。<br>SpriteID が空欄のタイルは、Solid なら灰色、そうでなければシーンの背景色で表示します。<br>Tag を書いたタイルは、OnTileEnter・OnTileExit を起こします。 |
 | Animation・Clips | AnimID, FrameIndex, SpriteID, DurationMs | AnimID ごとに、FrameIndex 1 から順に繰り返します。 |
 | UI・Labels | SceneID, Title, Goal | Title は Home のボタン名、Goal は画面に出す目標です。 |
-| UI・HUD | SceneID, Slot, Label, Variable, MaxVariable | プレイ中に右に出す変数です。MaxVariable を書くとゲージになります。 |
+| UI・HUD | SceneID, Slot, Label, Variable, MaxVariable | プレイ中に右に出す変数です。MaxVariable を書くとゲージになります（最大が 5 以下の整数なら、その数だけ箱を並べます）。 |
 | UI・Dialogues | LineID, Speaker, Text, NextID | 会話の台詞です。NextID が空なら会話が終わります。<br>Text に `{Var.<変数名>}` と書くと、表示するときの変数の値になります（Scope が Actor の変数は書けません）。 |
 | UI・Choices | LineID, Order, ChoiceID, Label, NextID | 台詞の選択肢です。選ぶと NextID へ進み、OnChoice が発火します。<br>選択肢を付ける台詞は、Dialogues の NextID を空欄にします。Label にも `{Var.<変数名>}` を書けます。 |
 | Scripts・Rules | RuleID, SceneID, Order, Event, Source, Action, Target, Value, X, Y | 第 4 節 |
