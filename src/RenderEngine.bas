@@ -150,8 +150,11 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     dialogueTop = ViewTop + h + 3
     If dialogueTop < ViewTop + hudRows.Count * hudStep + 1 Then dialogueTop = ViewTop + hudRows.Count * hudStep + 1
     dialogueRows = 0
-    sh.Rows(dialogueTop).Font.Bold = True
-    sh.Rows(dialogueTop).Font.Color = ColorGo
+    ' The speaker. Only the box's columns: the debug panel shares its rows.
+    With sh.Range(sh.Cells(dialogueTop, ViewLeft), sh.Cells(dialogueTop, panelColumn + 1)).Font
+        .Bold = True
+        .Color = ColorGo
+    End With
     With sh.Range(sh.Cells(dialogueTop + 1, ViewLeft), sh.Cells(dialogueTop + 2, panelColumn + 1))
         .Merge
         .WrapText = True
