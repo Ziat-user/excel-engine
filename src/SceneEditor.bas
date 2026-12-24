@@ -62,8 +62,11 @@ Public Sub PrepareSceneSheet()
     AddButton(sh, sh.Range("L5:O5"), "ここに置く", "PlaceObjectHere", ColorRaised).Name = "ScenePlace"
     AddButton(sh, sh.Range("P5:S5"), "消す", "DeleteSelectedObject", ColorRaised).Name = "SceneDelete"
     AddButton(sh, sh.Range("T5:Z5"), "Inspector で開く", "OpenInspectorFromScene", ColorRaised).Name = "SceneInspect"
+    ' The note takes two lines.
+    sh.Rows(6).RowHeight = 30
     With sh.Range("B6:AD6")
         .Merge
+        .WrapText = True
         .Font.Color = ColorMuted
         .Font.Size = 9
         .HorizontalAlignment = -4131

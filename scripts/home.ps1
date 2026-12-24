@@ -3,7 +3,7 @@
 # list opens from column 75 (src/EditorUI.bas, src/ProjectIO.bas).
 
 # ColumnWidth is in characters of the Normal font; measure two widths to convert points.
-$cellPoints = 13.5
+$cellPoints = 12
 $probe = $homeTab.Columns.Item(1)
 $probe.ColumnWidth = 10
 $w10 = $probe.Width
@@ -58,8 +58,16 @@ function Set-Frame($range,[int]$color) {
         $line.Color = $color
     }
 }
+# Text without a panel, two rows tall so it is not cut off.
+function Set-Note($address,$value) {
+    $cell = $homeTab.Range($address)
+    $cell.Merge()
+    $cell.Value2 = $value
+    $cell.Font.Color = $muted
+}
 function Set-Heading($address,$value) {
     $cell = $homeTab.Range($address)
+    $cell.Merge()
     $cell.Value2 = $value
     $cell.Font.Bold = $true
     $cell.Font.Size = 11
@@ -72,13 +80,11 @@ Add-StatusColors $homeTab.Range('BE3:BT8')
 Set-Frame $homeTab.Range('BE3:BT8') $edgeLine
 Add-Action $homeTab 'BE10:BT12' '全体を検証' 'CheckProject' $go
 Add-Action $homeTab 'BE14:BT16' '＋ 新しいシーン' 'NewSceneFromHome' $raised
-$homeTab.Range('BE17').Value2 = 'バージョン 2.1'
-$homeTab.Range('BE17').Font.Color = $muted
+Set-Note 'BE17:BT18' 'バージョン 2.1'
 
-Set-Heading 'B19' '今の作品'
-Set-Heading 'AB19' 'テンプレート'
-$homeTab.Range('AJ19').Value2 = '選ぶと今の定義を置き換えます'
-$homeTab.Range('AJ19').Font.Color = $muted
+Set-Heading 'B19:X20' '今の作品'
+Set-Heading 'AB19:AJ20' 'テンプレート'
+Set-Note 'AK19:BT20' '選ぶと今の定義を置き換えます'
 $cards = @(
     @(21,28,'ブロック崩し','1 画面・パドル','home_breakout.png','TemplateBreakout'),
     @(21,51,'アクション','横スクロール','home_platformer.png','TemplatePlatformer'),
@@ -101,9 +107,8 @@ foreach ($entry in $cards) {
     Add-Action $homeTab $homeTab.Cells.Item($top + 6, $left + 11).Resize(3, 10).Address(0,0) '読み込む' $entry[5] $raised
 }
 
-Set-Heading 'AB43' '作品のファイル'
+Set-Heading 'AB43:BD44' '作品のファイル'
 Add-Action $homeTab 'AB45:AO47' '書き出し（.xlsx）' 'ExportFromHome' $raised
 Add-Action $homeTab 'AQ45:BD47' '読み込み（.xlsx）' 'ImportFromHome' $raised
 Add-Action $homeTab 'BF45:BT47' '一部を読み込む' 'ListPartsFromHome' $raised
-$homeTab.Range('AB49').Value2 = '1 テンプレートを選ぶ  →  2 遊ぶ  →  3 表を変える  →  4 検証'
-$homeTab.Range('AB49').Font.Color = $muted
+Set-Note 'AB48:BT49' '1 テンプレートを選ぶ  →  2 遊ぶ  →  3 表を変える  →  4 検証'

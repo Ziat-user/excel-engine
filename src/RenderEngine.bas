@@ -987,8 +987,6 @@ Private Sub PrepareHud(ByVal sh As Worksheet, ByVal sceneID As String)
             .Font.Bold = True
             .Font.Color = ColorGo
             If hudStep > 1 Then .Font.Size = IIf(IsEmpty(hudRows(k)("MaxVariable")), 20, 12)
-            ' A number written as text is meant here: no green error mark.
-            .Errors(3).Ignore = True
         End With
         hudShown(k) = vbNullChar
     Next
@@ -1004,7 +1002,11 @@ Private Sub UpdateHud()
         Set row = hudRows(k)
         text = HudText(row)
         If text <> hudShown(k) Then
-            WriteText GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1), text
+            With GameSheet().Cells(ViewTop + (k - 1) * hudStep, panelColumn + 1)
+                WriteText .Cells(1, 1), text
+                ' A number as text is meant here: no green error mark. Writing brings it back.
+                .Errors(3).Ignore = True
+            End With
             hudShown(k) = text
         End If
     Next
@@ -1054,6 +1056,7 @@ Private Sub DrawControls(ByVal sh As Worksheet, ByVal sceneID As String)
         .Font.Size = 9
         .VerticalAlignment = -4108
         .Columns(1).Font.Bold = True
+        .Columns(1).Font.Size = 11
         .Columns(1).Font.Color = ColorGo
     End With
     For k = 1 To n
@@ -1159,6 +1162,9 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
     area.Interior.Color = ColorCard
     area.Font.Size = 9
     For i = 1 To lines.Count
+        For c = 1 To DebugColumns
+            If IsNumeric(data(i, c)) Then area.Cells(i, c).Errors(3).Ignore = True
+        Next
         If debugKinds(i) = "head" Then
             With area.Rows(i)
                 .Interior.Color = ColorRaised
