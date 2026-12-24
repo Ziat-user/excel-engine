@@ -717,25 +717,42 @@ Private Sub PrepareTilePictures()
     Next
 End Sub
 
-' Keep a stable shape per occupied world cell. Large maps stay on the bounded cell renderer.
+' Keep a stable shape per world cell whose tile has a sprite. A tile without one is only
+' ColorEdge: when no cell of the map is blank, the view cells take that color and need no
+' shapes. A map that mixes both keeps the shapes, so the border between them scrolls smoothly.
+' Large maps stay on the bounded cell renderer.
 Private Function IndexMapTiles() As Boolean
-    Dim grid As Variant, r As Long, c As Long
+    Dim grid As Variant, r As Long, c As Long, filled As Long, blank As Boolean, bare As Boolean, bareShapes As Boolean
     grid = SceneMaps(sceneNow)
+    For r = 1 To WorldH
+        For c = 1 To WorldW
+            If Len(grid(r, c)) = 0 Then
+                blank = True
+            Else
+                filled = filled + 1
+                If filled > MaxTileShapes Then Exit Function
+                If IsEmpty(TileKinds(grid(r, c))("SpriteID")) Then bare = True
+            End If
+        Next
+    Next
+    bareShapes = bare And blank
     ReDim mapTiles(1 To MaxTileShapes)
     mapTileCount = 0
     For r = 1 To WorldH
         For c = 1 To WorldW
             If Len(grid(r, c)) > 0 Then
-                If mapTileCount = MaxTileShapes Then Exit Function
-                mapTileCount = mapTileCount + 1
-                With mapTiles(mapTileCount)
-                    .x = c
-                    .y = r
-                    .code = grid(r, c)
-                End With
+                If bareShapes Or Not IsEmpty(TileKinds(grid(r, c))("SpriteID")) Then
+                    mapTileCount = mapTileCount + 1
+                    With mapTiles(mapTileCount)
+                        .x = c
+                        .y = r
+                        .code = grid(r, c)
+                    End With
+                End If
             End If
         Next
     Next
+    If bare And Not blank Then GameSheet().Cells(ViewTop, ViewLeft).Resize(viewH, viewW).Interior.Color = ColorEdge
     IndexMapTiles = True
 End Function
 

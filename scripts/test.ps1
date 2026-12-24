@@ -1545,6 +1545,9 @@ $steps = Invoke-Run StepPilot @(20000, 'Paddle', 'Ball', '', '', 0)
 Assert-Equal "$(Get-LastLog)|$(Get-Var Score)|$(Get-Var Lives)" 'Breakout|Win|300|3' "Breakout cleared in $steps steps"
 Assert-Imported (Join-Path $templateDir 'Platformer.xlsx') 'Platformer imports'
 $null = Invoke-With PlayScene 'Stage1'
+# The sky has no sprite: its color is on the view cells, and only the ground and blocks are shapes.
+$tileShapes = @($game.Shapes | Where-Object { $_.Name -like 'MapTile_*' }).Count
+Assert-Equal "$tileShapes|$($game.Cells.Item(4,2).Interior.Color)" "48|$(Rgb 74 78 86)" 'Platformer draws no shapes for the sky'
 Set-Held @('MoveRight')
 $null = Invoke-With StepScene 70
 $floorTile = Get-Shape 'MapTile_12_15'
