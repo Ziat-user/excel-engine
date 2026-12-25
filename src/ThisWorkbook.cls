@@ -5,10 +5,16 @@ Private Sub Workbook_Open()
     CloseRememberedAudio
     ' A copy saved mid-play reopens on the editor instead of starting a run.
     If Me.ActiveSheet.Name = "Game" Then Me.Worksheets("Home").Activate
+    CentreHome
 End Sub
 
 Private Sub Workbook_SheetActivate(ByVal Sh As Object)
     If Sh.Name = "Game" Then PlayFirstScene
+    If Sh.Name = "Home" Then CentreHome
+End Sub
+
+Private Sub Workbook_WindowResize(ByVal Wn As Window)
+    CentreHome
 End Sub
 
 Private Sub Workbook_SheetDeactivate(ByVal Sh As Object)
