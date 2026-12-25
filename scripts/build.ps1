@@ -129,6 +129,7 @@ try {
         $excel.ActiveWindow.GridlineColor = Rgb 223 229 225
         $tab.Tab.Color = Get-TabColor $name
         # Game is laid out by RenderEngine.PrepareScreen on every Play, Home by home.ps1.
+        if ($name -eq 'Game') { $null = $tab.Range('B3').Select() }
         if ($name -in 'Game','Home') { continue }
         $tab.Columns.Item(1).ColumnWidth = 2
         $panel = $tab.Range('B1:Z40')
@@ -173,6 +174,8 @@ try {
     $homeTab.Activate()
     # The square columns are too narrow for headings of two letters.
     $excel.ActiveWindow.DisplayHeadings = $false
+    # A small cell: the wide margin cell A1 would show a large selection frame.
+    $null = $homeTab.Range('B2').Select()
     $wb.SaveAs($target,52)
     $wb.Close($false)
 } finally {

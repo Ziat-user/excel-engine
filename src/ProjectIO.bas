@@ -527,6 +527,7 @@ Public Sub ClearPartsList()
     With home.Cells(PartsTop - 2, PartsColumn).Resize(200, 4)
         .UnMerge
         .Clear
+        .Interior.Color = ColorCard
     End With
     home.Range(home.Cells(1, PartsStore), home.Cells(3, PartsStore)).ClearContents
     CentreHome

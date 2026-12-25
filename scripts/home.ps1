@@ -16,6 +16,10 @@ $homeTab.Cells.Font.Name = 'Yu Gothic UI'
 $homeTab.Cells.Font.Size = 9
 $homeTab.Cells.VerticalAlignment = -4108
 
+# The squares end where the page does. Around it the sheet is plain, because column A and row 1
+# are the margins that centre the page (CentreHome in src/EditorUI.bas).
+foreach ($address in 'A:A','1:1','BU:XFD','51:1048576') { $homeTab.Range($address).Interior.Color = $card }
+
 $letters = @{
     E = '11111','10000','10000','11110','10000','10000','11111'
     X = '10001','10001','01010','00100','01010','10001','10001'

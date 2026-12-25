@@ -175,13 +175,14 @@ End Sub
 ' Excel shows a sheet from its top left. Column A and row 1 take up half of the room the window
 ' leaves, so the screen sits in the middle. Cell addresses stay the same.
 
-' Points of cells the window shows, without the headings, the scroll bars and the tabs.
-Public Function RoomAcross() As Double
-    RoomAcross = (ThisWorkbook.Windows(1).UsableWidth - 45) * 100 / ThisWorkbook.Windows(1).Zoom
+' Points of cells the window shows. UsableWidth and UsableHeight leave out the scroll bars and
+' the tabs, but not the headings, which Home hides and Game shows.
+Public Function RoomAcross(ByVal headings As Boolean) As Double
+    RoomAcross = ThisWorkbook.Windows(1).UsableWidth * 100 / ThisWorkbook.Windows(1).Zoom - IIf(headings, 19.5, 0)
 End Function
 
-Public Function RoomDown() As Double
-    RoomDown = (ThisWorkbook.Windows(1).UsableHeight - 40) * 100 / ThisWorkbook.Windows(1).Zoom
+Public Function RoomDown(ByVal headings As Boolean) As Double
+    RoomDown = ThisWorkbook.Windows(1).UsableHeight * 100 / ThisWorkbook.Windows(1).Zoom - IIf(headings, 15, 0)
 End Function
 
 ' The margin before content of this size: 0 when it does not fit.
@@ -196,14 +197,14 @@ Private Sub CentreGame(ByVal sh As Worksheet, ByVal w As Long, ByVal h As Long)
     If ActiveSheet Is sh Then ActiveWindow.ScrollColumn = 1: ActiveWindow.ScrollRow = 1
     least = sh.Columns(1).Width
     size = sh.Cells(1, panelColumn + 2).Left - least
-    margin = CentreMargin(RoomAcross(), size)
+    margin = CentreMargin(RoomAcross(True), size)
     If margin > least Then SetColumnPoints sh, 1, 1, margin
-    ' The title, the message, a gap, the view and the goal line. The dialogue box opens below
-    ' them, so its rows stay in the window where they can.
+    ' The title, the message, a gap, the view and the goal line. In a project with
+    ' dialogues the box opens below them, so its rows stay in the window where they can.
     size = 34 + 38 + 18 + h * CellPoints + 36
-    room = RoomDown()
+    room = RoomDown(True)
     margin = CentreMargin(room, size)
-    If margin > room - size - 8 * 18 Then margin = room - size - 8 * 18
+    If DialogueLines.Count > 0 And margin > room - size - 8 * 18 Then margin = room - size - 8 * 18
     If margin > 409 - 34 Then margin = 409 - 34
     If margin > 0 Then sh.Rows(1).RowHeight = 34 + margin
 End Sub
@@ -1215,7 +1216,7 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
     debugRows = lines.Count
     ' Without room for the panel at the right, scroll the margin away.
     If ActiveSheet Is sh Then
-        If area.Left + area.Width > RoomAcross() Then ActiveWindow.ScrollColumn = ViewLeft
+        If area.Left + area.Width > RoomAcross(True) Then ActiveWindow.ScrollColumn = ViewLeft
     End If
     Application.ScreenUpdating = updating
     Exit Sub

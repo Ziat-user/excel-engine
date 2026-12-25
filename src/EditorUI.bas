@@ -120,8 +120,8 @@ Public Sub CentreHome()
     For Each shp In home.Shapes
         If shp.Name = "PartsImport" Then last = homeColumnsWithParts
     Next
-    across = CentreMargin(RoomAcross(), home.Cells(1, last + 1).Left - home.Cells(1, 2).Left)
-    down = CentreMargin(RoomDown(), home.Cells(homeRows + 1, 1).Top - home.Cells(2, 1).Top)
+    across = CentreMargin(RoomAcross(False), home.Cells(1, last + 1).Left - home.Cells(1, 2).Left)
+    down = CentreMargin(RoomDown(False), home.Cells(homeRows + 1, 1).Top - home.Cells(2, 1).Top)
     If across < homeCell Then across = homeCell
     If down < homeCell Then down = homeCell
     If down > 409 Then down = 409
