@@ -210,14 +210,14 @@ Private Sub CentreGame(ByVal sh As Worksheet, ByVal w As Long, ByVal h As Long)
     If margin > 0 Then sh.Rows(1).RowHeight = 34 + margin
 End Sub
 
-' Points the tallest dialogue box takes: the speaker, two rows of text and the choices.
+' Points the tallest dialogue box takes: the blank row above it, the speaker, two rows of text and the choices.
 Private Function DialogueRoom() As Double
     Dim key As Variant, most As Long
     If DialogueLines.Count = 0 Then Exit Function
     For Each key In DialogueChoices.Keys
         If DialogueChoices(key).Count > most Then most = DialogueChoices(key).Count
     Next
-    DialogueRoom = (3 + most) * 18
+    DialogueRoom = (4 + most) * 18
 End Function
 
 ' The viewport's frame and handle, drawn just outside its cells like a selected range.
@@ -965,7 +965,10 @@ Private Sub DrawDialogue()
         dialogueRows = 0
     End If
     lineID = DialogueLine()
-    If Len(lineID) = 0 Then Exit Sub
+    If Len(lineID) = 0 Then
+        ScrollToDialogue
+        Exit Sub
+    End If
     Set line = DialogueLines(lineID)
     If DialogueChoices.Exists(lineID) Then n = DialogueChoices(lineID).Count
     dialogueRows = 3 + n
@@ -973,6 +976,7 @@ Private Sub DrawDialogue()
         .Interior.Color = ColorCard
         .BorderAround LineStyle:=1, Weight:=2, Color:=ColorInk
     End With
+    ScrollToDialogue
     WriteText sh.Cells(dialogueTop, ViewLeft), CStr(line("Speaker"))
     text = Inserted(CStr(line("Text")))
     ' A line without choices goes on with Confirm.
@@ -982,6 +986,21 @@ Private Sub DrawDialogue()
         If k = DialogueCursor() Then mark = ChrW(&H25B6) & " " Else mark = "    "
         WriteText sh.Cells(dialogueTop + 2 + k, ViewLeft), mark & Inserted(CStr(DialogueChoices(lineID)(k)("Label")))
     Next
+End Sub
+
+' In a window too low for the open box, scroll down until all of it shows; back once it closes.
+Private Sub ScrollToDialogue()
+    Dim sh As Worksheet, r As Long, foot As Double
+    Set sh = GameSheet()
+    If Not ActiveSheet Is sh Then Exit Sub
+    r = 1
+    If dialogueRows > 0 Then
+        foot = sh.Rows(dialogueTop + dialogueRows).Top
+        Do While foot - sh.Rows(r).Top > RoomDown(True) And r < dialogueTop
+            r = r + 1
+        Loop
+    End If
+    If ActiveWindow.ScrollRow <> r Then ActiveWindow.ScrollRow = r
 End Sub
 
 ' {Var.<name>} replaced by the variable's value now (docs/段階10計画.md 2.3).
