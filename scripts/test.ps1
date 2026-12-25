@@ -3169,6 +3169,7 @@ if ($pane) {
     Assert-Equal (Invoke-With2 CellAtPixel $px $py) '6|2' 'screen pixels to the cell'
 } else { Write-Output 'CellAtPixel skipped: no window' }
 Assert-Equal (Invoke-With2 CellAtPixel -100000 -100000) '' 'a pixel off the view'
+Assert-Equal "$(Invoke-With2 CentreMargin 1000 600)|$(Invoke-With2 CentreMargin 500 600)" '200|0' 'the margin that centres a screen, none when it does not fit'
 $null = Invoke-Macro ClearInjectedMouse
 # A key held into the Retry action is held there, not pressed again.
 Press Pause

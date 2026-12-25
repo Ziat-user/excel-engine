@@ -99,13 +99,15 @@ Public Sub PrepareScreen(ByVal sceneID As String)
     sh.Columns(panelColumn + 1).ColumnWidth = 22
     sh.Cells(ViewTop, ViewLeft).Resize(h, w).Interior.Color = RgbOf(s, "BG")
     sh.Rows(1).RowHeight = 34
+    CentreGame sh, w, h
     With sh.Range(sh.Cells(1, ViewLeft), sh.Cells(1, panelColumn - 2))
         .Merge
         WriteText .Cells(1, 1), title
         .Font.Size = 18
         .Font.Bold = True
         .HorizontalAlignment = -4131
-        .VerticalAlignment = -4108
+        ' The row also holds the margin above, so the title sits at its foot.
+        .VerticalAlignment = -4107
     End With
     ' The message, over the viewport; Retry and Stop over the panel. Two lines fit.
     sh.Rows(2).RowHeight = 38
@@ -115,7 +117,7 @@ Public Sub PrepareScreen(ByVal sceneID As String)
         .Font.Bold = True
         .Font.Italic = True
         .Font.Color = ColorGo
-        .HorizontalAlignment = -4108
+        .HorizontalAlignment = -4152
         .VerticalAlignment = -4108
     End With
     With MessageArea()
@@ -167,6 +169,43 @@ Public Sub PrepareScreen(ByVal sceneID As String)
 problem:
     Application.ScreenUpdating = True
     Err.Raise Err.Number, , Err.Description
+End Sub
+
+' --- Centring ----------------------------------------------------------------------------------
+' Excel shows a sheet from its top left. Column A and row 1 take up half of the room the window
+' leaves, so the screen sits in the middle. Cell addresses stay the same.
+
+' Points of cells the window shows, without the headings, the scroll bars and the tabs.
+Public Function RoomAcross() As Double
+    RoomAcross = (ThisWorkbook.Windows(1).UsableWidth - 45) * 100 / ThisWorkbook.Windows(1).Zoom
+End Function
+
+Public Function RoomDown() As Double
+    RoomDown = (ThisWorkbook.Windows(1).UsableHeight - 40) * 100 / ThisWorkbook.Windows(1).Zoom
+End Function
+
+' The margin before content of this size: 0 when it does not fit.
+Public Function CentreMargin(ByVal room As Double, ByVal size As Double) As Double
+    If room > size Then CentreMargin = (room - size) / 2
+End Function
+
+' The view with the panel at its right. Measured at Play and Retry: a window resized during a
+' run keeps its margins until then, because the shapes are placed from them.
+Private Sub CentreGame(ByVal sh As Worksheet, ByVal w As Long, ByVal h As Long)
+    Dim size As Double, margin As Double, least As Double, room As Double
+    If ActiveSheet Is sh Then ActiveWindow.ScrollColumn = 1: ActiveWindow.ScrollRow = 1
+    least = sh.Columns(1).Width
+    size = sh.Cells(1, panelColumn + 2).Left - least
+    margin = CentreMargin(RoomAcross(), size)
+    If margin > least Then SetColumnPoints sh, 1, 1, margin
+    ' The title, the message, a gap, the view and the goal line. The dialogue box opens below
+    ' them, so its rows stay in the window where they can.
+    size = 34 + 38 + 18 + h * CellPoints + 36
+    room = RoomDown()
+    margin = CentreMargin(room, size)
+    If margin > room - size - 8 * 18 Then margin = room - size - 8 * 18
+    If margin > 409 - 34 Then margin = 409 - 34
+    If margin > 0 Then sh.Rows(1).RowHeight = 34 + margin
 End Sub
 
 ' The viewport's frame and handle, drawn just outside its cells like a selected range.
@@ -1174,6 +1213,10 @@ Public Sub DrawDebugPanel(ByVal lines As Collection)
         End If
     Next
     debugRows = lines.Count
+    ' Without room for the panel at the right, scroll the margin away.
+    If ActiveSheet Is sh Then
+        If area.Left + area.Width > RoomAcross() Then ActiveWindow.ScrollColumn = ViewLeft
+    End If
     Application.ScreenUpdating = updating
     Exit Sub
 failed:
@@ -1187,6 +1230,7 @@ Public Sub ClearDebugPanel()
         .Clear
     End With
     debugRows = 0
+    If ActiveSheet Is GameSheet() Then ActiveWindow.ScrollColumn = 1
 End Sub
 
 ' For tests: the lines of one section ("状態", "変数", "フラグ", "タイマー", "個体"), the cells
@@ -1288,5 +1332,6 @@ Public Sub SetColumnPoints(ByVal sh As Worksheet, ByVal first As Long, ByVal las
     w20 = probe.Width
     units = 10 + (points - w10) * 10 / (w20 - w10)
     If units < 0.5 Then units = 0.5
+    If units > 255 Then units = 255
     sh.Range(sh.Columns(first), sh.Columns(last)).ColumnWidth = units
 End Sub

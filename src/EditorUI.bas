@@ -5,6 +5,11 @@ Option Explicit
 ' from row 21 and are rebuilt from the tables, so a new scene never needs a hand-made button.
 Public Const HomeStatus As String = "BE3"
 Private Const firstLauncherRow As Long = 21
+' What scripts/home.ps1 fills: up to BT49, or CD with the parts list, on cells of 12 points.
+Private Const homeColumns As Long = 72
+Private Const homeColumnsWithParts As Long = 82
+Private Const homeRows As Long = 49
+Private Const homeCell As Double = 12
 Private Const xlsxFilter As String = "Excel ブック (*.xlsx),*.xlsx"
 
 Public Sub ShowStatus(ByVal text As String)
@@ -100,6 +105,33 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
         .Font.Size = 15
         .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 9
     End With
+End Sub
+
+' Home in the middle of the window (RenderEngine, Centring). An open parts list counts too.
+' Nothing is written when the margins already fit, which keeps Undo and a copied range.
+Public Sub CentreHome()
+    Dim home As Worksheet, shp As Shape, last As Long, across As Double, down As Double, saved As Boolean, updating As Boolean
+    updating = Application.ScreenUpdating
+    saved = ThisWorkbook.Saved
+    On Error GoTo done
+    Set home = ThisWorkbook.Worksheets("Home")
+    If Not ActiveSheet Is home Then Exit Sub
+    last = homeColumns
+    For Each shp In home.Shapes
+        If shp.Name = "PartsImport" Then last = homeColumnsWithParts
+    Next
+    across = CentreMargin(RoomAcross(), home.Cells(1, last + 1).Left - home.Cells(1, 2).Left)
+    down = CentreMargin(RoomDown(), home.Cells(homeRows + 1, 1).Top - home.Cells(2, 1).Top)
+    If across < homeCell Then across = homeCell
+    If down < homeCell Then down = homeCell
+    If down > 409 Then down = 409
+    If Abs(home.Columns(1).Width - across) < 2 And Abs(home.Rows(1).RowHeight - down) < 2 Then Exit Sub
+    Application.ScreenUpdating = False
+    SetColumnPoints home, 1, 1, across
+    home.Rows(1).RowHeight = down
+done:
+    Application.ScreenUpdating = updating
+    If saved Then ThisWorkbook.Saved = True
 End Sub
 
 Public Sub ExportFromHome()

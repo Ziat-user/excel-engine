@@ -511,6 +511,7 @@ Private Sub WritePartsList(ByVal path As String, ByVal lines As Collection)
     WriteText home.Cells(2, PartsStore), FileStamp(path)
     WriteText home.Cells(3, PartsStore), Checksum(DefinitionHash())
     home.Columns(PartsStore).Hidden = True
+    CentreHome
 End Sub
 
 Private Function FileStamp(ByVal path As String) As String
@@ -528,6 +529,7 @@ Public Sub ClearPartsList()
         .Clear
     End With
     home.Range(home.Cells(1, PartsStore), home.Cells(3, PartsStore)).ClearContents
+    CentreHome
 End Sub
 
 ' The rows of the list marked TRUE, after checking that neither side changed since.
