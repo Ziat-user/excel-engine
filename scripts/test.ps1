@@ -1190,6 +1190,7 @@ $audioRows = @(
     ,@('Short','BGM',(Join-Path $soundDir 'short.wav'),0,$true)
     ,@('Hit','SE',(Join-Path $soundDir 'hit.wav'),0,$false)
     ,@('Ping','SE',(Join-Path $soundDir 'ping.wav'),0,$false)
+    ,@('Once','BGM',(Join-Path $soundDir 'once.wav'),0,$false)
 )
 Set-TableRows $audioTable $audioRows
 Set-TableRows $lineTable @(
@@ -1413,17 +1414,15 @@ Assert-Equal (Invoke-With AudioState ee_bgm) 'playing' 'BGM loops'
 $null = Invoke-Macro StopGame
 # Without Loop it ends; entering the same scene again plays it from the top. This clip is 3
 # seconds long: the scene change and the calls before the check can take longer than the 300 ms
-# one, which would then have ended a second time.
-$audioTable.DataBodyRange.Cells.Item(2, 3).Value2 = (Join-Path $soundDir 'once.wav')
-$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $false
+# one, which would then have ended a second time. The wait is fixed: with a version that polled
+# Excel for the end instead, Excel crashed on closing after every full run.
+$bandRow.Range.Cells.Item(1, 13).Value2 = 'Once'
 $null = Invoke-With PlayScene 'Band'
-$waited = [Diagnostics.Stopwatch]::StartNew()
-while ((Invoke-With AudioState ee_bgm) -eq 'playing' -and $waited.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 100 }
+Start-Sleep -Milliseconds 4500
 Assert-Equal (Invoke-With AudioState ee_bgm) 'stopped' 'BGM without Loop ends'
 Press Confirm
 Assert-Equal "$(Get-LastLog)|$(Invoke-With AudioState ee_bgm)" 'Band|LoadScene|playing' 'the ended BGM plays again'
 $null = Invoke-Macro StopGame
-Set-TableRows $audioTable $audioRows
 $bandRow.Range.Cells.Item(1, 14).Value2 = $false
 $null = Invoke-With PlayScene 'Band'
 Assert-Equal "$(Invoke-Macro OpenAudioAliases)|$(Invoke-With AudioState ee_bgm)" '|' 'AudioEnabled FALSE opens nothing'
