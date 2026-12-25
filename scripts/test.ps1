@@ -1581,8 +1581,16 @@ Assert-Equal "$(Get-Actor Slime1 Alive)|$(Get-Var Life)" 'False|3' 'the hero sto
 $null = Invoke-Macro StopGame
 Assert-Imported (Join-Path $templateDir 'TopDownShooter.xlsx') 'TopDownShooter imports'
 $null = Invoke-With PlayScene 'Shooter'
+# The records of Breakout and Platformer, played above, belong to those games.
+Assert-Equal (Invoke-With HudShownText 3) '0' 'TopDownShooter starts without another template''s record'
 $steps = Invoke-Run StepPilot @(12000, 'Ship', 'Enemy', '', 'Fire', 6)
 Assert-Equal "$(Get-LastLog)|$(Get-Var Score)" 'Shooter|Win|1000' "TopDownShooter cleared in $steps steps"
+$records = @{}
+foreach ($row in $wb.Sheets.Item('SaveData').ListObjects.Item('Saves').DataBodyRange.Rows) {
+    if ($row.Cells.Item(1,2).Text -eq 'Persistent') { $records[$row.Cells.Item(1,3).Text] = $row.Cells.Item(1,4).Value2 }
+}
+Assert-Equal "$($records['BreakoutBest'])|$($records['ShooterBest'])" '300|1000' 'each template keeps its own record'
+if ($records['PlatformerBest'] -lt 3 -or $records['PlatformerBest'] -ge 300) { throw "Platformer's record is $($records['PlatformerBest'])" }
 Assert-Imported (Join-Path $templateDir 'DungeonRPG.xlsx') 'DungeonRPG imports'
 $null = Invoke-With PlayScene 'Town'
 # The door is locked until the elder hands over the key.

@@ -179,7 +179,7 @@
   - Home からの Play はいつも新しいゲームです。
   - LoadScene では、Scope が Game の変数とフラグを持ち越し、Scene の変数を Initial に戻します。
   - Scope が Actor の変数は、個体ごとに 1 つずつ値を持ち、シーンの開始と Spawn で Initial になります。Source のあるルールの `Var.<名前>` は Self の値です。Source のないルールと HUD では使えません。
-  - Scope が Persistent の変数は、Play・Retry・LoadScene で戻らず、遊び終えたときと SaveGame で SaveData に書かれ、次の Play で読まれます（ハイスコア）。セーブには入りません。
+  - Scope が Persistent の変数は、Play・Retry・LoadScene で戻らず、遊び終えたときと SaveGame で SaveData に書かれ、次の Play で読まれます（ハイスコア）。セーブには入りません。値は変数名で見分け、読み込みで定義を入れ替えても残るので、作品ごとに違う名前（`BreakoutBest` など）を付けます。
   - Retry は、そのシーンに入ったときの状態に戻します。Persistent の変数は戻しません。
 - **マウス**：OnClick・`MouseLeft`・`Mouse.` を使うシーンでは、プレイ中に Game シートを保護して、セルを選べないようにします。右ボタンは使えません。
 
