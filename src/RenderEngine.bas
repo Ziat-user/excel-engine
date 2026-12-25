@@ -193,7 +193,7 @@ End Function
 ' The view with the panel at its right. Measured at Play and Retry: a window resized during a
 ' run keeps its margins until then, because the shapes are placed from them.
 Private Sub CentreGame(ByVal sh As Worksheet, ByVal w As Long, ByVal h As Long)
-    Dim size As Double, margin As Double, least As Double, room As Double
+    Dim size As Double, margin As Double, least As Double, room As Double, box As Double
     If ActiveSheet Is sh Then ActiveWindow.ScrollColumn = 1: ActiveWindow.ScrollRow = 1
     least = sh.Columns(1).Width
     size = sh.Cells(1, panelColumn + 2).Left - least
@@ -204,10 +204,21 @@ Private Sub CentreGame(ByVal sh As Worksheet, ByVal w As Long, ByVal h As Long)
     size = 34 + 38 + 18 + h * CellPoints + 36
     room = RoomDown(True)
     margin = CentreMargin(room, size)
-    If DialogueLines.Count > 0 And margin > room - size - 8 * 18 Then margin = room - size - 8 * 18
+    box = DialogueRoom()
+    If margin > room - size - box Then margin = room - size - box
     If margin > 409 - 34 Then margin = 409 - 34
     If margin > 0 Then sh.Rows(1).RowHeight = 34 + margin
 End Sub
+
+' Points the tallest dialogue box takes: the speaker, two rows of text and the choices.
+Private Function DialogueRoom() As Double
+    Dim key As Variant, most As Long
+    If DialogueLines.Count = 0 Then Exit Function
+    For Each key In DialogueChoices.Keys
+        If DialogueChoices(key).Count > most Then most = DialogueChoices(key).Count
+    Next
+    DialogueRoom = (3 + most) * 18
+End Function
 
 ' The viewport's frame and handle, drawn just outside its cells like a selected range.
 Private Sub DrawViewFrame(ByVal view As Range)
