@@ -1181,8 +1181,7 @@ Set-TableRows $tileTable @(,@('#','壁',$true,'Wall',''))
 $soundDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory $soundDir
 Write-Wav (Join-Path $soundDir 'song.wav') 5000
-Write-Wav (Join-Path $soundDir 'short.wav') 300
-Write-Wav (Join-Path $soundDir 'once.wav') 3000
+Write-Wav (Join-Path $soundDir 'short.wav') 1000
 Write-Wav (Join-Path $soundDir 'hit.wav') 5000
 Write-Wav (Join-Path $soundDir 'ping.wav') 5000
 $audioRows = @(
@@ -1190,7 +1189,6 @@ $audioRows = @(
     ,@('Short','BGM',(Join-Path $soundDir 'short.wav'),0,$true)
     ,@('Hit','SE',(Join-Path $soundDir 'hit.wav'),0,$false)
     ,@('Ping','SE',(Join-Path $soundDir 'ping.wav'),0,$false)
-    ,@('Once','BGM',(Join-Path $soundDir 'once.wav'),0,$false)
 )
 Set-TableRows $audioTable $audioRows
 Set-TableRows $lineTable @(
@@ -1406,23 +1404,22 @@ $null = Invoke-With StepScene 3
 $null = Invoke-Macro StopGame
 Assert-Equal (Get-LastLog) 'Band|Stop' 'missing BGM does not stop the run'
 Set-TableRows $audioTable $audioRows
-# A 300 ms BGM with Loop is still playing after it would have ended.
+# A 1 second BGM with Loop is still playing after it would have ended.
 $bandRow.Range.Cells.Item(1, 13).Value2 = 'Short'
 $null = Invoke-With PlayScene 'Band'
-Start-Sleep -Milliseconds 900
+Start-Sleep -Milliseconds 1600
 Assert-Equal (Invoke-With AudioState ee_bgm) 'playing' 'BGM loops'
 $null = Invoke-Macro StopGame
-# Without Loop it ends; entering the same scene again plays it from the top. This clip is 3
-# seconds long: the scene change and the calls before the check can take longer than the 300 ms
-# one, which would then have ended a second time. The wait is fixed: with a version that polled
-# Excel for the end instead, Excel crashed on closing after every full run.
-$bandRow.Range.Cells.Item(1, 13).Value2 = 'Once'
+# Without Loop it ends; entering the same scene again plays it from the top. The clip has to
+# outlast the scene change and the calls before the check, or it has ended a second time.
+$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $false
 $null = Invoke-With PlayScene 'Band'
-Start-Sleep -Milliseconds 4500
+Start-Sleep -Milliseconds 1600
 Assert-Equal (Invoke-With AudioState ee_bgm) 'stopped' 'BGM without Loop ends'
 Press Confirm
 Assert-Equal "$(Get-LastLog)|$(Invoke-With AudioState ee_bgm)" 'Band|LoadScene|playing' 'the ended BGM plays again'
 $null = Invoke-Macro StopGame
+$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $true
 $bandRow.Range.Cells.Item(1, 14).Value2 = $false
 $null = Invoke-With PlayScene 'Band'
 Assert-Equal "$(Invoke-Macro OpenAudioAliases)|$(Invoke-With AudioState ee_bgm)" '|' 'AudioEnabled FALSE opens nothing'
