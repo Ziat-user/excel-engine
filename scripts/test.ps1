@@ -1182,6 +1182,7 @@ $soundDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory $soundDir
 Write-Wav (Join-Path $soundDir 'song.wav') 5000
 Write-Wav (Join-Path $soundDir 'short.wav') 300
+Write-Wav (Join-Path $soundDir 'once.wav') 3000
 Write-Wav (Join-Path $soundDir 'hit.wav') 5000
 Write-Wav (Join-Path $soundDir 'ping.wav') 5000
 $audioRows = @(
@@ -1410,15 +1411,19 @@ $null = Invoke-With PlayScene 'Band'
 Start-Sleep -Milliseconds 900
 Assert-Equal (Invoke-With AudioState ee_bgm) 'playing' 'BGM loops'
 $null = Invoke-Macro StopGame
-# Without Loop it ends; entering the same scene again plays it from the top.
+# Without Loop it ends; entering the same scene again plays it from the top. This clip is 3
+# seconds long: the scene change and the calls before the check can take longer than the 300 ms
+# one, which would then have ended a second time.
+$audioTable.DataBodyRange.Cells.Item(2, 3).Value2 = (Join-Path $soundDir 'once.wav')
 $audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $false
 $null = Invoke-With PlayScene 'Band'
-Start-Sleep -Milliseconds 900
+$waited = [Diagnostics.Stopwatch]::StartNew()
+while ((Invoke-With AudioState ee_bgm) -eq 'playing' -and $waited.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 100 }
 Assert-Equal (Invoke-With AudioState ee_bgm) 'stopped' 'BGM without Loop ends'
 Press Confirm
 Assert-Equal "$(Get-LastLog)|$(Invoke-With AudioState ee_bgm)" 'Band|LoadScene|playing' 'the ended BGM plays again'
 $null = Invoke-Macro StopGame
-$audioTable.DataBodyRange.Cells.Item(2, 5).Value2 = $true
+Set-TableRows $audioTable $audioRows
 $bandRow.Range.Cells.Item(1, 14).Value2 = $false
 $null = Invoke-With PlayScene 'Band'
 Assert-Equal "$(Invoke-Macro OpenAudioAliases)|$(Invoke-With AudioState ee_bgm)" '|' 'AudioEnabled FALSE opens nothing'
