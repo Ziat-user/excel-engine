@@ -8,15 +8,15 @@ Public FailAddress As String
 Public SourceBook As Workbook
 
 ' Theme colors as BGR longs, matching scripts/build.ps1.
-Public Const ColorChrome As Long = &H171514
-Public Const ColorCard As Long = &H312D2B
-Public Const ColorRaised As Long = &H403B38
-Public Const ColorEdge As Long = &H564E4A
-Public Const ColorInk As Long = &HE4DFDC
-Public Const ColorMuted As Long = &H99918C
-Public Const ColorPress As Long = &HBA702D
-Public Const ColorGo As Long = &H4F8B2E
-Public Const ColorHalt As Long = &H4446C4
+Public Const ColorChrome As Long = &HEFF2EE
+Public Const ColorCard As Long = &HFFFFFF
+Public Const ColorRaised As Long = &HE8EEE4
+Public Const ColorEdge As Long = &HA6B09F
+Public Const ColorInk As Long = &H1A2015
+Public Const ColorMuted As Long = &H525A4C
+Public Const ColorGo As Long = &H417C10
+' A solid tile without a Sprite, so a wall is never invisible.
+Public Const ColorTile As Long = &H564E4A
 
 Public Function Dict() As Object
     Set Dict = CreateObject("Scripting.Dictionary")
@@ -145,6 +145,17 @@ Public Sub WriteText(ByVal target As Range, ByVal text As String)
     target.Value2 = text
 End Sub
 
+' WriteText, but a plain number goes in as a number, which Excel does not mark as a mistake.
+' The mark itself cannot be switched off on a protected sheet.
+Public Sub WriteShown(ByVal target As Range, ByVal text As String)
+    If Len(text) <= 10 And CStr(Val(text)) = text Then
+        target.NumberFormat = "General"
+        target.Value2 = CDbl(text)
+    Else
+        WriteText target, text
+    End If
+End Sub
+
 ' Shape names and MCI aliases ignore case, so IDs used for them must differ in more than case.
 Public Sub ClaimID(ByVal seen As Object, ByVal row As Object, ByVal column As String)
     RequireAt Not seen.Exists(LCase$(row(column))), row, column, column & " が重複しています（大文字・小文字だけの違いも不可）"
@@ -212,13 +223,19 @@ Public Function AppendRow(ByVal tbl As ListObject) As Range
     Set AppendRow = tbl.ListRows.Add.Range
 End Function
 
+' Dark or white text, whichever reads better on the color.
+Public Function InkOn(ByVal color As Long) As Long
+    If (color And 255) * 0.3 + (color \ 256 And 255) * 0.59 + (color \ 65536 And 255) * 0.11 < 128 Then InkOn = vbWhite Else InkOn = ColorInk
+End Function
+
+' ColorRaised is a plain button: white with an ink outline.
 Public Function AddButton(ByVal sh As Worksheet, ByVal area As Range, ByVal caption As String, ByVal macro As String, ByVal fillColor As Long) As Shape
     Dim shp As Shape
     Set shp = sh.Shapes.AddShape(5, area.Left, area.Top, area.Width, area.Height)
-    shp.Adjustments.Item(1) = 0.12
-    shp.Fill.ForeColor.RGB = fillColor
+    shp.Adjustments.Item(1) = 0
+    shp.Fill.ForeColor.RGB = IIf(fillColor = ColorRaised, ColorCard, fillColor)
     If fillColor = ColorRaised Then
-        shp.Line.ForeColor.RGB = ColorEdge
+        shp.Line.ForeColor.RGB = ColorInk
         shp.Line.Weight = 0.75
     Else
         shp.Line.Visible = False

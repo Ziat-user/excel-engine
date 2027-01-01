@@ -21,7 +21,7 @@ function Add-DefinitionTable($sheet,$name,[int]$column,$caption,$rows) {
     $null = $area.GetType().InvokeMember("Value2", [Reflection.BindingFlags]::SetProperty, $null, $area, (, $matrix))
     $list = $sheet.ListObjects.Add(1,$area,$null,1)
     $list.Name = $name
-    $list.TableStyle = 'EngineDark'
+    $list.TableStyle = 'EngineTable'
     $list.ShowAutoFilter = $false
     # Keep one blank row so validation lists and the first entry have a row to sit in.
     if ($list.ListRows.Count -eq 0) { $null = $list.ListRows.Add() }

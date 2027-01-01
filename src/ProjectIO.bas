@@ -19,8 +19,9 @@ Private Const SceneTables As String = "Settings SceneSettings|UI Labels|UI HUD|I
 Private Const TableParts As String = "Prefabs=Prefabs Types,Prefabs Defaults|Sprites=Assets Sprites|Audio=Assets Audio|Tiles=Assets Tiles|Clips=Animation Clips|Dialogues=UI Dialogues,UI Choices|Variables=Variables GameVariables|Functions=Functions Functions"
 ' Home holds the list from K3 and, in a hidden column, the file and the stamps it was made with.
 Private Const PartsTop As Long = 5
-Private Const PartsColumn As Long = 11
-Private Const PartsStore As Long = 60
+' Right of the last template on Home (scripts/home.ps1).
+Private Const PartsColumn As Long = 75
+Private Const PartsStore As Long = 90
 
 Public Sub ExportProject(ByVal path As String)
     On Error GoTo problem
@@ -489,6 +490,7 @@ Private Sub WritePartsList(ByVal path As String, ByVal lines As Collection)
     End With
     Set area = home.Cells(PartsTop - 1, PartsColumn).Resize(lines.Count + 1, 4)
     area.NumberFormat = "@"
+    area.Font.Size = 8
     area.Rows(1).Value2 = Array("種類", "名前", "状態", "取り込む")
     area.Rows(1).Font.Bold = True
     area.Rows(1).Interior.Color = ColorRaised
@@ -509,6 +511,7 @@ Private Sub WritePartsList(ByVal path As String, ByVal lines As Collection)
     WriteText home.Cells(2, PartsStore), FileStamp(path)
     WriteText home.Cells(3, PartsStore), Checksum(DefinitionHash())
     home.Columns(PartsStore).Hidden = True
+    CentreHome
 End Sub
 
 Private Function FileStamp(ByVal path As String) As String
@@ -524,8 +527,10 @@ Public Sub ClearPartsList()
     With home.Cells(PartsTop - 2, PartsColumn).Resize(200, 4)
         .UnMerge
         .Clear
+        .Interior.Color = ColorCard
     End With
     home.Range(home.Cells(1, PartsStore), home.Cells(3, PartsStore)).ClearContents
+    CentreHome
 End Sub
 
 ' The rows of the list marked TRUE, after checking that neither side changed since.
@@ -1046,7 +1051,7 @@ Private Sub WriteFunctions(ByVal image As Variant)
         Set tbl = sh.ListObjects.Add(1, sh.Range(parts(1)), , 1)
         tbl.Name = parts(0)
         On Error Resume Next
-        tbl.TableStyle = "EngineDark"
+        tbl.TableStyle = "EngineTable"
         On Error GoTo 0
         tbl.ShowAutoFilter = False
     Next
@@ -1110,7 +1115,7 @@ Private Sub AddMap(ByVal image As Variant)
     Set tbl = sh.ListObjects.Add(1, top.Resize(IIf(rows > 0, rows, 1) + 1, UBound(names) + 1), , 1)
     tbl.Name = image(1)
     On Error Resume Next
-    tbl.TableStyle = "EngineDark"
+    tbl.TableStyle = "EngineTable"
     On Error GoTo 0
     tbl.ShowAutoFilter = False
     WriteTable tbl, image(4)

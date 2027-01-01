@@ -124,7 +124,7 @@ Private Function TableText(ByVal entry As String) As String
         Case "Components Overrides": TableText = "個体ごとの部品の値の上書き。行を消すとひな型か Schema の値に戻る"
         Case "Assets Sprites": TableText = "見た目。ImagePath に PNG（ブックのフォルダからの相対パスか絶対パス）。空欄か読めないときは Shape（Rect / RoundedRect / Oval / Triangle）と Red・Green・Blue（0〜255）の図形。Glyph は図形に重ねる 1 文字"
         Case "Assets Audio": TableText = "音。Kind は BGM / SE、FilePath は WAV か MP3、Volume は 0〜100、Loop は BGM だけ TRUE にできる。ファイルがなくても止まらない"
-        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目（画像の Sprite なら画像で描く）。Tag を書くと、そのタイルに触れたときに OnTileEnter・OnTileExit が起きる（条件 TileTag で見る）"
+        Case "Assets Tiles": TableText = "タイルマップの記号。TileCode をマップのセルに書く。Solid が TRUE なら床や壁として当たる。SpriteID は見た目（画像の Sprite なら画像で描く）。空欄なら、Solid は灰色、ほかはシーンの背景色。Tag を書くと、そのタイルに触れたときに OnTileEnter・OnTileExit が起きる（条件 TileTag で見る）"
         Case "Animation Clips": TableText = "アニメーション。AnimID ごとに FrameIndex 1 から順に、SpriteID の絵を DurationMs ずつ見せて繰り返す（PlayAnimOnce なら 1 回で止まり OnAnimEnd）"
         Case "UI Labels": TableText = "シーンの題（Home のボタン名）と目標の文"
         Case "UI HUD": TableText = "プレイ中に右に出す変数。Slot は 1 からの表示順。MaxVariable を書くとゲージで表示"

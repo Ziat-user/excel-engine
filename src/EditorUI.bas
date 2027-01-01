@@ -1,10 +1,15 @@
 Option Explicit
 
-' Home shows the validation status in D4, export and import in row 8, the templates in row 12
-' and one launcher per SceneSettings row from row 16. The launchers are rebuilt from the
-' tables, so a new scene never needs a hand-made button.
-Public Const HomeStatus As String = "D4"
-Private Const firstLauncherRow As Long = 16
+' scripts/home.ps1 draws Home on square cells: the logo, the validation status in BE3, the
+' templates and the file buttons. The launchers, one per SceneSettings row, go down the left
+' from row 21 and are rebuilt from the tables, so a new scene never needs a hand-made button.
+Public Const HomeStatus As String = "BE3"
+Private Const firstLauncherRow As Long = 21
+' What scripts/home.ps1 fills: up to BT49, or CD with the parts list, on cells of 12 points.
+Private Const homeColumns As Long = 72
+Private Const homeColumnsWithParts As Long = 82
+Private Const homeRows As Long = 49
+Private Const homeCell As Double = 12
 Private Const xlsxFilter As String = "Excel ブック (*.xlsx),*.xlsx"
 
 Public Sub ShowStatus(ByVal text As String)
@@ -88,8 +93,8 @@ End Sub
 
 Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry As Variant)
     Dim r As Long, area As Range, shp As Shape
-    r = firstLauncherRow + (slot \ 3) * 3
-    Set area = home.Range(Choose(slot Mod 3 + 1, "B", "D", "F") & r & ":" & Choose(slot Mod 3 + 1, "C", "E", "H") & r + 1)
+    r = firstLauncherRow + slot * 5
+    Set area = home.Range("B" & r & ":X" & r + 3)
     ' A play mark and the SceneID under the title, so a title such as 新しいシーン does not
     ' read as a command that makes a scene.
     Set shp = AddButton(home, area, ChrW(&H25B6) & " " & entry(1) & vbLf & entry(0), "LaunchFromHome", ColorGo)
@@ -97,9 +102,36 @@ Private Sub AddLauncher(ByVal home As Worksheet, ByVal slot As Long, ByVal entry
     shp.AlternativeText = entry(0)
     ' vbLf is a line break, not a paragraph: size the ID line by its characters.
     With shp.TextFrame2.TextRange
-        .Font.Size = 11
-        .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 8
+        .Font.Size = 15
+        .Characters(Len(.Text) - Len(entry(0)) + 1, Len(entry(0))).Font.Size = 9
     End With
+End Sub
+
+' Home in the middle of the window (RenderEngine, Centring). An open parts list counts too.
+' Nothing is written when the margins already fit, which keeps Undo and a copied range.
+Public Sub CentreHome()
+    Dim home As Worksheet, shp As Shape, last As Long, across As Double, down As Double, saved As Boolean, updating As Boolean
+    updating = Application.ScreenUpdating
+    saved = ThisWorkbook.Saved
+    On Error GoTo done
+    Set home = ThisWorkbook.Worksheets("Home")
+    If Not ActiveSheet Is home Then Exit Sub
+    last = homeColumns
+    For Each shp In home.Shapes
+        If shp.Name = "PartsImport" Then last = homeColumnsWithParts
+    Next
+    across = CentreMargin(RoomAcross(False), home.Cells(1, last + 1).Left - home.Cells(1, 2).Left)
+    down = CentreMargin(RoomDown(False), home.Cells(homeRows + 1, 1).Top - home.Cells(2, 1).Top)
+    If across < homeCell Then across = homeCell
+    If down < homeCell Then down = homeCell
+    If down > 409 Then down = 409
+    If Abs(home.Columns(1).Width - across) < 2 And Abs(home.Rows(1).RowHeight - down) < 2 Then Exit Sub
+    Application.ScreenUpdating = False
+    SetColumnPoints home, 1, 1, across
+    home.Rows(1).RowHeight = down
+done:
+    Application.ScreenUpdating = updating
+    If saved Then ThisWorkbook.Saved = True
 End Sub
 
 Public Sub ExportFromHome()

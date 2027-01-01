@@ -76,7 +76,7 @@ try {
             $null = $area.GetType().InvokeMember('Value2', [Reflection.BindingFlags]::SetProperty, $null, $area, (, $matrix))
             $map = $sheet.ListObjects.Add(1, $area, $null, 1)
             $map.Name = "Map_$scene"
-            $map.TableStyle = 'EngineDark'
+            $map.TableStyle = 'EngineTable'
             $map.ShowAutoFilter = $false
             $sheet.Range($sheet.Cells.Item(1,2), $sheet.Cells.Item(1,1 + $w)).EntireColumn.ColumnWidth = 4.5
             $sheet.Cells.Item(2,2).Value2 = "Map_$scene    /    1 マスに 1 つの TileCode（Assets の Tiles）"
@@ -92,17 +92,17 @@ try {
                 }
                 $ftable = $fsheet.ListObjects.Add(1, $top.Resize($rows.Count, $rows[0].Count), $null, 1)
                 $ftable.Name = $fname
-                $ftable.TableStyle = 'EngineDark'
+                $ftable.TableStyle = 'EngineTable'
                 $ftable.ShowAutoFilter = $false
             }
         }
         $null = $excel.Run("${book}CheckProject")
-        $status = $wb.Sheets.Item('Home').Range('D4').Text
+        $status = $wb.Sheets.Item('Home').Range('BE3').Text
         if ($status -notlike '検証 OK*') { throw "$template does not validate: $status" }
         $target = Join-Path $outDir "$template.xlsx"
         if (Test-Path $target) { Remove-Item $target }
         $null = $excel.Run("${book}ExportProject", $target)
-        $status = $wb.Sheets.Item('Home').Range('D4').Text
+        $status = $wb.Sheets.Item('Home').Range('BE3').Text
         if ($status -notlike '書き出しました*') { throw "$template was not exported: $status" }
         Write-Output "$template -> $target"
         $wb.Close($false)
