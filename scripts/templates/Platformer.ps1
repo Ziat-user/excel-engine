@@ -110,9 +110,9 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
         HUD = @(
             ,@('Stage1',1,'コイン','Coins','')
             ,@('Stage1',2,'ライフ','Life','LifeMax')
-            ,@('Stage1',3,'最多','Best','')
+            ,@('Stage1',3,'最多','PlatformerBest','')
         )
-        Dialogues = @(,@('Paused','','一時停止中　コイン {Var.Coins}　最多 {Var.Best}',''))
+        Dialogues = @(,@('Paused','','一時停止中　コイン {Var.Coins}　最多 {Var.PlatformerBest}',''))
         Choices = @(
             ,@('Paused',1,'Go','続ける','')
             ,@('Paused',2,'Again','やり直す','')
@@ -138,7 +138,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Goal','Stage1',1,'OnTriggerEnter','Goal','PlaySE','Clear','','','')
             ,@('Goal','Stage1',2,'OnTriggerEnter','Goal','Win','','','','')
             ,@('Down','Stage1',1,'OnAfterUpdate','','GameOver','','','','')
-            ,@('Record','Stage1',1,'OnAfterUpdate','','SetVariable','Best','Var.Coins','','')
+            ,@('Record','Stage1',1,'OnAfterUpdate','','SetVariable','PlatformerBest','Var.Coins','','')
             ,@('Menu','Stage1',1,'OnPause','','ShowDialogue','','Paused','','')
             ,@('Go','Stage1',1,'OnChoice','','Resume','','','','')
             ,@('Again','Stage1',1,'OnChoice','','Retry','','','','')
@@ -156,7 +156,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Fall','Other.Tag','EQ','Player')
             ,@('Goal','Other.Tag','EQ','Player')
             ,@('Down','Var.Life','LE',0)
-            ,@('Record','Var.Coins','GT','Var.Best')
+            ,@('Record','Var.Coins','GT','Var.PlatformerBest')
             ,@('Go','Choice','EQ','Go')
             ,@('Again','Choice','EQ','Again')
         )
@@ -164,7 +164,7 @@ foreach ($g in $gaps) { $n++; $pitWidths += ,@("Pit$n",'Body','W',($g[1] - $g[0]
             ,@('Coins','Number',0,'Scene')
             ,@('Life','Number',3,'Scene')
             ,@('LifeMax','Number',3,'Scene')
-            ,@('Best','Number',0,'Persistent')
+            ,@('PlatformerBest','Number',0,'Persistent')
         )
         Bindings = @(
             ,@('Stage1','MoveLeft','Left')
